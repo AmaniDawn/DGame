@@ -19,7 +19,7 @@ namespace GameLogic
         /// <summary>
         /// 已加载的帧动画资源池缓存，键为资源定位地址。
         /// </summary>
-        private readonly Dictionary<string, FrameSpritePool> m_frameSpritePools = new Dictionary<string, FrameSpritePool>();
+        private readonly Dictionary<string, (FrameSpritePool Pool, int Users)> m_frameSpritePools = new();
 
         /// <summary>
         /// 使用缩放时间的场景帧动画代理列表。
@@ -239,37 +239,50 @@ namespace GameLogic
         }
 
         /// <summary>
-        /// 获取FrameSpritePool资源。
+        /// 获取一份帧池引用；调用方用同一地址 ReleaseFrameSpritePool。
         /// </summary>
         /// <param name="location">资源定位地址。</param>
         /// <returns>帧动画资源池；加载失败时返回null。</returns>
-        public async UniTask<FrameSpritePool> GetFrameSpritePool(string location, CancellationToken ct)
+        public async UniTask<FrameSpritePool> AcquireFrameSpritePool(string location, CancellationToken ct)
         {
-            if (!m_frameSpritePools.TryGetValue(location, out var pool))
+            if (!m_frameSpritePools.TryGetValue(location, out var entry))
             {
-                var goCfg = await GameModule.ResourceModule.LoadAssetAsync<GameObject>(location, ct);
-                if (goCfg != null)
+                var asset = await GameModule.ResourceModule.LoadAssetAsync<GameObject>(location, ct);
+                if (asset == null)
                 {
-                    pool = goCfg.GetComponent<FrameSpritePool>();
-                    m_frameSpritePools[location] = pool;
+                    return null;
+                }
+                if (ct.IsCancellationRequested || !asset.TryGetComponent(out FrameSpritePool pool))
+                {
+                    GameModule.ResourceModule.UnloadAsset(asset);
+                    return null;
+                }
+                // 多个代理可同时首次请求同一地址，缓存只持有一份底层引用。
+                if (m_frameSpritePools.TryGetValue(location, out entry))
+                {
+                    GameModule.ResourceModule.UnloadAsset(asset);
+                }
+                else
+                {
+                    entry = (pool, 0);
                 }
             }
-            return pool;
+            m_frameSpritePools[location] = (entry.Pool, entry.Users + 1);
+            return entry.Pool;
         }
 
-        /// <summary>
-        /// 清空所有FrameSpritePool缓存资源。
-        /// </summary>
-        private void ClearAll()
+        public void ReleaseFrameSpritePool(string location)
         {
-            foreach (var pool in m_frameSpritePools.Values)
+            var entry = m_frameSpritePools[location];
+            if (entry.Users == 1)
             {
-                if (pool != null)
-                {
-                    GameModule.ResourceModule.UnloadAsset(pool.gameObject);
-                }
+                m_frameSpritePools.Remove(location);
+                GameModule.ResourceModule.UnloadAsset(entry.Pool.gameObject);
             }
-            m_frameSpritePools.Clear();
+            else
+            {
+                m_frameSpritePools[location] = (entry.Pool, entry.Users - 1);
+            }
         }
 
         /// <summary>
@@ -312,7 +325,11 @@ namespace GameLogic
                 m_unscaledUIAnimators[i].UpdateIndex = -1;
             }
             m_unscaledUIAnimators.Clear();
-            ClearAll();
+            foreach (var entry in m_frameSpritePools.Values)
+            {
+                GameModule.ResourceModule.UnloadAsset(entry.Pool.gameObject);
+            }
+            m_frameSpritePools.Clear();
         }
     }
 }
