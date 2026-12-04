@@ -134,7 +134,8 @@ namespace DGame
             return false;
         }
 
-        private async UniTask<bool> EnsureCapacityAsync(int targetCapacity, CancellationToken ct)
+        /// <summary>补足池中实例，不改动已存在的池配置。</summary>
+        public async UniTask<bool> EnsureCapacityAsync(int targetCapacity, CancellationToken ct)
         {
             if (IsDestroyed || MarkedForDestroy)
             {

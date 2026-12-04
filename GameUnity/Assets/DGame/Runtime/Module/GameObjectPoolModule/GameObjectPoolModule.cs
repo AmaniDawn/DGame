@@ -334,7 +334,15 @@ namespace DGame
         {
             if (TryGetGameObjectPool(location, out var pool))
             {
-                pool.MarkedForDestroy = true;
+                if (pool.SpawnedCount == 0)
+                {
+                    m_poolDict.Remove(location);
+                    pool.Destroy();
+                }
+                else
+                {
+                    pool.MarkedForDestroy = true;
+                }
             }
         }
 
