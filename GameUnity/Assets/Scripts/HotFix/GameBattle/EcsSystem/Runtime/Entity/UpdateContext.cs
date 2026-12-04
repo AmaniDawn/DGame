@@ -1,4 +1,3 @@
-using DGame;
 using DGame.FixedPoint;
 
 namespace GameBattle
