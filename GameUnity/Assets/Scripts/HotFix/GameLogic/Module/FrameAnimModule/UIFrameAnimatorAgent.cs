@@ -195,22 +195,27 @@ namespace GameLogic
                 DLogger.Error($"请检查模型配置表，模型配置表为空");
                 return;
             }
-            m_curCfgLocation = modelConfig.FrameCfgLocation;
+            var location = modelConfig.FrameCfgLocation;
             try
             {
-                var frameSpritePool = await FrameSpriteMgr.Instance.GetFrameSpritePool(m_curCfgLocation, ct);
+                var frameSpritePool = await FrameSpriteMgr.Instance.AcquireFrameSpritePool(location, ct);
                 if (ct.IsCancellationRequested || version != m_initVersion || m_isDestroy)
                 {
+                    if (frameSpritePool != null)
+                    {
+                        FrameSpriteMgr.Instance.ReleaseFrameSpritePool(location);
+                    }
                     return;
                 }
 
                 if (frameSpritePool == null)
                 {
-                    DLogger.Error($"没有找到帧动画配置文件: {m_curCfgLocation}");
+                    DLogger.Error($"没有找到帧动画配置文件: {location}");
                     return;
                 }
 
                 m_frameSpritePool = frameSpritePool;
+                m_curCfgLocation = location;
             }
             catch (OperationCanceledException)
             {
@@ -254,7 +259,7 @@ namespace GameLogic
             m_isStarted = false;
             m_isSetFirstFrame = false;
             m_isBindDisplayImage = false;
-            m_frameSpritePool = null;
+            ReleaseFramePool();
             if (m_image != null)
             {
                 m_image.sprite = null;
@@ -551,7 +556,7 @@ namespace GameLogic
             m_isInit = false;
             m_isDestroy = true;
             m_isStarted = false;
-            m_frameSpritePool = null;
+            ReleaseFramePool();
             SetImageSize(true);
             if (m_image != null)
             {
@@ -561,7 +566,6 @@ namespace GameLogic
             m_curFrameAnimName = UIFrameAnimState.Idle;
             m_changeFrameAnimName = UIFrameAnimState.Idle;
             // m_deathFrameAnimName = UIFrameAnimState.Death;
-            m_curCfgLocation = string.Empty;
             m_isBindDisplayImage = false;
             m_deathSpeed = 1.0f;
             m_uiModelScale = Vector3.one;
@@ -575,6 +579,16 @@ namespace GameLogic
                 m_animClips[i]?.OnDestroy();
                 m_animClips[i] = null;
             }
+        }
+
+        private void ReleaseFramePool()
+        {
+            if (m_frameSpritePool != null && FrameSpriteMgr.IsValid)
+            {
+                FrameSpriteMgr.Instance.ReleaseFrameSpritePool(m_curCfgLocation);
+            }
+            m_frameSpritePool = null;
+            m_curCfgLocation = null;
         }
 
         #endregion
