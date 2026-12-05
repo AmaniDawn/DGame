@@ -1,0 +1,6 @@
+interface:
+  display_name: "Fantasy"
+  short_description: "Fantasy-Next 服务端与客户端开发知识：Scene 线程模型、协议、处理器、实体与数据库"
+  default_prompt: "使用 $fantasy，先区分 DGame Unity、独立 .NET 客户端和服务端 Scene，再用对应运行端的示例说明协议与生命周期。"
+policy:
+  allow_implicit_invocation: true

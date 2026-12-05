@@ -1,14 +1,14 @@
 using System;
 using Fantasy;
-using Fantasy.Async;
+using Fantasy.Tasks;
 using Fantasy.Network;
-using Fantasy.Network.Interface;
 
 namespace Hotfix;
 
 /// <summary>
 /// 处理客户端加入房间请求。
 /// </summary>
+[Message("Gate")]
 public sealed class C2G_JoinRoomRequestHandler : MessageRPC<C2G_JoinRoomRequest, G2C_JoinRoomResponse>
 {
     protected override async FTask Run(Session session, C2G_JoinRoomRequest request, G2C_JoinRoomResponse response, Action reply)
@@ -46,7 +46,7 @@ public sealed class C2G_JoinRoomRequestHandler : MessageRPC<C2G_JoinRoomRequest,
             return;
         }
 
-        var innerResponse = await session.Scene.Call(gameSceneConfig.Address, playerData.ToJoinRoomRequest(request.RoomId));
+        var innerResponse = await session.Scene.PeerMessenger.Call(gameSceneConfig.PeerId, playerData.ToJoinRoomRequest(request.RoomId));
         if (innerResponse is not G2Game_JoinRoomResponse joinRoomResponse)
         {
             response.ErrorCode = ErrorCode.ROOM_NOT_FOUND;
@@ -67,7 +67,7 @@ public sealed class C2G_JoinRoomRequestHandler : MessageRPC<C2G_JoinRoomRequest,
             CaptainRoleId = (ulong)joinRoomResponse.CaptainRoleId,
         };
         response.PlayerCount = joinRoomResponse.PlayerCount;
-        response.PlayerInfos = joinRoomResponse.PlayerInfos.ToCSRoomPlayerInfos();
+        response.PlayerInfos.AddRange(joinRoomResponse.PlayerInfos.ToCSRoomPlayerInfos());
         playerDataFlagComponent.SetRoom(joinRoomResponse.RoomId);
     }
 }

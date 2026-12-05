@@ -1,0 +1,33 @@
+option (NetworkProtocol) = "Authentication";
+
+message C2A_RegisterRequest // IRequest,A2C_RegisterResponse
+{
+    string UserName = 1;
+    string Password = 2;
+}
+
+message A2C_RegisterResponse // IResponse
+{
+}
+
+message C2A_LoginRequest // IRequest,A2C_LoginResponse
+{
+    string UserName = 1;
+    string Password = 2;
+    uint32 LoginType = 3;
+}
+
+message A2C_LoginResponse // IResponse
+{
+    long RoleID = 1;
+    string Token = 2;
+    repeatedList CSServerInfo ServerInfoList = 3; // 服务器信息列表
+    repeatedList int RecentServerList = 4; // 最近登录服务器列表ID
+    repeatedList CSRecentServerRoleInfo RecentServerRoleInfoList = 5; // 最近登录服务器对应的角色摘要
+}
+
+message C2A_RecordRecentServer // IMessage
+{
+    long RoleID = 1;
+    int ServerID = 2; /// 服务器ID
+}

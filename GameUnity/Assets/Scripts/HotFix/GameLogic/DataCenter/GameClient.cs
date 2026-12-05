@@ -1,16 +1,15 @@
 ﻿using System;
 using System.Collections.Generic;
-using System.IO;
-using System.Net.NetworkInformation;
+using System.Linq;
 using System.Reflection;
+using System.Threading.Tasks;
+using Cysharp.Threading.Tasks;
 using DGame;
 using Fantasy;
-using Fantasy.Async;
-using Fantasy.Helper;
-using Fantasy.InnerMessage;
+using Fantasy.Assembly;
 using Fantasy.Network;
-using Fantasy.Network.Interface;
-using Fantasy.Serialize;
+using Fantasy.Tasks;
+using UnityEngine;
 
 namespace GameLogic
 {
@@ -57,38 +56,29 @@ namespace GameLogic
 
     public sealed class GameClient : Singleton<GameClient>, IUpdate
     {
-        private readonly NetworkProtocolType ProtocolType = NetworkProtocolType.KCP;
-        private string m_lastAddress = string.Empty;
-        private int m_lastPort = 0;
-        private float m_lastLogDisconnectErrTime = 0f;
+        private const NetworkProtocolType ProtocolType = NetworkProtocolType.KCP;
+
+        /// <summary>
+        /// 心跳间隔 3秒（小于服务器检测间隔 5 秒）
+        /// </summary>
+        private const int HeartBeatInterval = 3000;
+
+        /// <summary>
+        /// 心跳超时 3秒，实际超时 = 3000 + 3000 = 6000ms（6 秒），小于服务器的 8 秒
+        /// </summary>
+        private const int HeartBeatTimeOut = 3000;
+
         private ClientConnectWatcher m_clientConnectWatcher;
-        private FTask<bool> m_connectTask;
-
-        /// <summary>
-        /// 心跳间隔 3秒（小于服务器检测间隔5秒）
-        /// </summary>
-        private int m_heartBeatInterval = 3000;
-
-        /// <summary>
-        /// 心跳超时 3秒
-        /// 实际超时 = 3000 + 3000 = 6000ms (6秒) 小于 服务器8秒
-        /// </summary>
-        private int m_heartBeatTimeOut = 3000;
-
-        /// <summary>
-        /// 检测与服务器连接超时频率 4秒
-        /// </summary>
-        private int m_heartBeatIntervalTimeOut = 4000;
+        private string m_lastAddress = string.Empty;
+        private int m_lastPort;
+        private float m_lastLogDisconnectErrTime;
+        private Session m_session;
+        private bool m_connecting;
 
         /// <summary>
         /// 网络连接状态
         /// </summary>
         public GameClientStatus Status { get; set; } = GameClientStatus.StatusInit;
-
-        /// <summary>
-        /// Fantasy 网络框架的 Scene 网络由此驱动
-        /// </summary>
-        public Scene Scene { get; private set; }
 
         /// <summary>
         /// 网络连接是否正常
@@ -100,43 +90,40 @@ namespace GameLogic
         /// </summary>
         public int LastNetErrorCode { get; private set; }
 
+        /// <summary>
+        /// 是否打印每条收发消息的内容，只在 Debug 包和编辑器里生效。
+        /// </summary>
+        public bool EnableLogMessage { get; set; } = true;
+
         protected override void OnInit()
         {
             m_clientConnectWatcher = new ClientConnectWatcher(this);
-            ProtoBufHelper.OnReceiveMessage = OnReceiveMessage;
-            ProtoBufHelper.OnSendMessage = OnSendMessage;
+            MessageLogger.OnSendMessage += OnSendMessage;
+            MessageLogger.OnReceiveMessage += OnReceiveMessage;
         }
 
-        #region ProtocolLogHelper
-        
-        public bool EnableLogMessage { get; set; } = true;
-
-        private void OnSendMessage(Type type, object obj)
+        private void OnSendMessage(Session session, IMessage message)
         {
-            if (obj == null || type == null)
+            if (message != null && !IgnoreLogMessage())
             {
-                return;
-            }
-            
-            if (!IgnoreLogMessage(type))
-            {
-                Log.Debug($"[{DateTime.Now:HH:mm:ss}][c-s] Send {type.Name}\n{SafeToJson(obj)}");
+                DLogger.Log($"[{DateTime.Now:HH:mm:ss}][c-s] Send {message.GetType().Name}\n{SafeToJson(message)}");
             }
         }
 
-        private void OnReceiveMessage(Type type, object obj)
+        private void OnReceiveMessage(Session session, IMessage message)
         {
-            if (obj == null || type == null)
+            if (message != null && !IgnoreLogMessage())
             {
-                return;
-            }
-            
-            if (!IgnoreLogMessage(type))
-            {
-                Log.Debug($"[{DateTime.Now:HH:mm:ss}][s-c] Recv {type.Name}\n{SafeToJson(obj)}");
+                DLogger.Log($"[{DateTime.Now:HH:mm:ss}][s-c] Recv {message.GetType().Name}\n{SafeToJson(message)}");
             }
         }
-        
+
+        /// <summary>
+        /// 消息内容日志只在 Debug 包和编辑器里、并且打开了开关时才打印。
+        /// </summary>
+        private bool IgnoreLogMessage()
+            => !UnityEngine.Debug.isDebugBuild || !EnableLogMessage;
+
         private string SafeToJson(object obj)
         {
             try
@@ -149,36 +136,55 @@ namespace GameLogic
             }
         }
 
-        private bool IgnoreLogMessage(Type type)
-            => !UnityEngine.Debug.isDebugBuild || !EnableLogMessage 
-                || type == typeof(PingRequest) || type == typeof(PingResponse);
-        
-        #endregion
-        
         /// <summary>
         /// 异步初始化 Fantasy 网络框架
         /// </summary>
-        /// <param name="assemblies">热更程序集</param>
+        /// <param name="assemblies">热更程序集。编辑器下没有热更程序集时传空列表，改为在已加载的程序集里查找。</param>
         public async FTask InitAsync(List<Assembly> assemblies)
         {
-            // ⚠️ 重要: 手动加载程序集必须手动触发 Fantasy 注册
-            // RuntimeInitializeOnLoadMethod 只在 Unity 启动时自动执行一次
-            // 手动加载的 DLL 不会触发 RuntimeInitializeOnLoadMethod
-            // 调用 Assembly.EnsureLoaded() 来触发该程序集中的 Fantasy 框架注册
-            if (assemblies != null && assemblies.Count > 0)
+            // 使用 Fantasy 的热更程序集。它们的协议和消息处理器由源码生成器生成，
+            // 需要执行各程序集的初始化类注册给框架；注册完成后再启动客户端，之后创建的连接才能认识这些协议。
+            foreach (var assemblyName in FantasyAssemblyNames)
             {
-                foreach (var assembly in assemblies)
-                {
-                    assembly.EnsureLoaded();
-                }
+                await RegisterAssembly(assemblyName, assemblies);
             }
-            // 1. 初始化 Fantasy 框架
-            await Fantasy.Platform.Unity.Entry.Initialize();
-            // 2. 创建一个 Scene (客户端场景)
-            // Scene 是 Fantasy 框架的核心容器,所有功能都在 Scene 下运行
-            // SceneRuntimeMode.MainThread 表示在 Unity 主线程运行
-            Scene = await Scene.Create(SceneRuntimeMode.MainThread);
+
+            // 框架日志转给 DLogger，和项目日志共用同一套开关。
+            Client.Start(new DGameFantasyLog());
             DLogger.Info("Fantasy 初始化完成!");
+        }
+
+        /// <summary>
+        /// 使用 Fantasy 的热更程序集：GameProto 定义协议，GameLogic 订阅业务推送。
+        /// </summary>
+        private static readonly string[] FantasyAssemblyNames = { "GameProto", "GameLogic" };
+
+        private static async Task RegisterAssembly(string assemblyName, List<Assembly> assemblies)
+        {
+            // 优先用加载进来的热更程序集；编辑器下它们由 Unity 直接加载，按名字查找。
+            var assembly = assemblies?.FirstOrDefault(a => a.GetName().Name == assemblyName);
+            if (assembly == null)
+            {
+                assembly = AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(a => a.GetName().Name == assemblyName);
+            }
+
+            if (assembly == null)
+            {
+                DLogger.Error($"[GameClient] 找不到程序集 {assemblyName}，它里面的协议和消息处理器不会注册。");
+                return;
+            }
+
+            // 初始化类的名字规则：程序集名里的 - 和 . 换成 _，再加 _AssemblyInitializer。
+            var initializerName = "Fantasy.Generated." + assemblyName.Replace('-', '_').Replace('.', '_') + "_AssemblyInitializer";
+            var type = assembly.GetType(initializerName);
+            if (type == null)
+            {
+                DLogger.Error($"[GameClient] 程序集 {assemblyName} 里没有 Fantasy 的初始化类 {initializerName}，" +
+                              "它里面的协议和消息处理器不会注册。请在 Unity 菜单 Fantasy → 程序集注册 里打开这个程序集。");
+                return;
+            }
+
+            await ((IAssemblyInitializer)Activator.CreateInstance(type)).Initialize();
         }
 
         /// <summary>
@@ -189,34 +195,7 @@ namespace GameLogic
         /// <param name="reconnect">是否重连</param>
         public void Connect(string address, int port, bool reconnect = false)
         {
-            if (Status == GameClientStatus.StatusConnected || Status == GameClientStatus.StatusLogin ||
-                Status == GameClientStatus.StatusEnter)
-            {
-                return;
-            }
-
-            // 关闭重连监控
-            if (!reconnect)
-            {
-                SetWatchReconnect(false);
-            }
-
-            if (reconnect)
-            {
-                GameEvent.Get<ICommonUI>().ShowWaitingUI(WaitingUISeq.LOGINWORLD_SEQID, G.R("正在重连"));
-            }
-            else
-            {
-                GameEvent.Get<ICommonUI>().ShowWaitingUI(WaitingUISeq.LOGINWORLD_SEQID, string.Empty);
-            }
-
-            m_lastAddress = address;
-            m_lastPort = port;
-            Status = reconnect ? GameClientStatus.StatusReconnect : GameClientStatus.StatusInit;
-            if (Scene.Session == null || Scene.Session.IsDisposed)
-            {
-                Scene.Connect($"{address}:{port}", ProtocolType, OnConnectComplete, OnConnectFail, OnConnectDisconnect, false);
-            }
+            ConnectAsync(address, port, reconnect).Coroutine();
         }
 
         /// <summary>
@@ -225,14 +204,14 @@ namespace GameLogic
         /// <param name="address">ip地址</param>
         /// <param name="port">端口号</param>
         /// <param name="reconnect">是否重连</param>
-        /// <returns></returns>
+        /// <returns>连接成功返回 true</returns>
         public async FTask<bool> ConnectAsync(string address, int port, bool reconnect = false)
         {
-            // 防止重复多次重连
-            if (m_connectTask != null && !m_connectTask.IsCompleted)
+            // 防止重复多次连接
+            if (m_connecting)
             {
                 DLogger.Warning("Connecting... Please do not initiate the connection again.");
-                return await m_connectTask;
+                return false;
             }
 
             if (Status == GameClientStatus.StatusConnected || Status == GameClientStatus.StatusLogin ||
@@ -259,39 +238,34 @@ namespace GameLogic
             m_lastAddress = address;
             m_lastPort = port;
             Status = reconnect ? GameClientStatus.StatusReconnect : GameClientStatus.StatusInit;
-            // 创建待完成的 Task
-            m_connectTask = FTask<bool>.Create();
-            if (Scene.Session == null || Scene.Session.IsDisposed)
+            m_connecting = true;
+            try
             {
-                Scene.Connect($"{address}:{port}", ProtocolType, OnConnectComplete, OnConnectFail, OnConnectDisconnect, false);
+                // 连接失败或超时会抛出异常
+                var session = await Session.Connect($"{address}:{port}", ProtocolType, heartbeatInterval: HeartBeatInterval, heartbeatTimeout: HeartBeatInterval + HeartBeatTimeOut);
+                m_session = session;
+                session.Disconnected += OnConnectDisconnect;
+                OnConnectComplete();
+                return true;
             }
-            return await m_connectTask;
+            catch (Exception e)
+            {
+                DLogger.Info($"[GameClient] Connected to server fail: {e.Message}");
+                OnConnectFail();
+                return false;
+            }
+            finally
+            {
+                m_connecting = false;
+            }
         }
 
         /// <summary>
         /// 开启心跳检测
+        /// <remarks>心跳在连接时已经由框架启动，这里只保留给原有调用方。</remarks>
         /// </summary>
         public void StartHeartbeat()
         {
-            if (Scene == null || Scene.IsDisposed || Scene.Session == null || Scene.Session.IsDisposed)
-            {
-                return;
-            }
-
-            var session = Scene.Session;
-            var heartbeatComponent = session.GetComponent<SessionHeartbeatComponent>();
-            if (heartbeatComponent != null)
-            {
-                // 组件已存在，先停止再启动（重连场景）
-                heartbeatComponent.Stop();
-                heartbeatComponent.Start(m_heartBeatInterval, m_heartBeatTimeOut, m_heartBeatIntervalTimeOut);
-            }
-            else
-            {
-                // 组件不存在，添加新组件（首次登录场景）
-                session.AddComponent<SessionHeartbeatComponent>().Start(m_heartBeatInterval, m_heartBeatTimeOut,
-                    m_heartBeatIntervalTimeOut);
-            }
         }
 
         /// <summary>
@@ -299,13 +273,14 @@ namespace GameLogic
         /// </summary>
         public void Disconnect()
         {
-            m_connectTask?.SetResult(false);
-            m_connectTask = null;
             SetWatchReconnect(false);
-            if (Scene != null && !Scene.IsDisposed && Scene.Session != null && !Scene.Session.IsDisposed)
+            if (m_session != null)
             {
-                Scene.Session.Dispose();
+                m_session.Disconnected -= OnConnectDisconnect;
+                m_session.Dispose();
+                m_session = null;
             }
+            Status = GameClientStatus.StatusClose;
         }
 
         /// <summary>
@@ -320,7 +295,7 @@ namespace GameLogic
             }
 
             Disconnect();
-            m_clientConnectWatcher?.Reconnect();
+            m_clientConnectWatcher.Reconnect();
             ConnectAsync(m_lastAddress, m_lastPort, true).Coroutine();
         }
 
@@ -329,7 +304,7 @@ namespace GameLogic
         /// </summary>
         public void CheckClientVersion()
         {
-            m_clientConnectWatcher?.CheckClientVersion();
+            m_clientConnectWatcher.CheckClientVersion().Forget();
         }
 
         /// <summary>
@@ -339,61 +314,64 @@ namespace GameLogic
         /// <param name="needWatch">是否需要监控</param>
         public void SetWatchReconnect(bool needWatch)
         {
-            if (m_clientConnectWatcher == null)
-            {
-                return;
-            }
             m_clientConnectWatcher.Enabled = needWatch;
         }
 
         private void OnConnectComplete()
         {
-            m_connectTask?.SetResult(true);
-            m_connectTask = null;
             GameEvent.Get<ICommonUI>().FinishWaiting(WaitingUISeq.LOGINWORLD_SEQID);
-            // 如果是重连，直接进入 Enter 状态并启动心跳
+            // 如果是重连，直接进入 Enter 状态
             if (Status == GameClientStatus.StatusReconnect)
             {
                 Status = GameClientStatus.StatusEnter;
-                StartHeartbeat();
             }
             else
             {
                 Status = GameClientStatus.StatusConnected;
             }
+
             DLogger.Info("[GameClient] Connected to server success");
         }
 
         private void OnConnectFail()
         {
-            m_connectTask?.SetResult(false);
-            m_connectTask = null;
             GameModule.UIModule.ShowTipsUI(G.R("进入服务器失败，请重试"));
             GameEvent.Get<ICommonUI>().FinishWaiting(WaitingUISeq.LOGINWORLD_SEQID);
             Status = GameClientStatus.StatusClose;
-            DLogger.Info("[GameClient] Connected to server fail");
         }
 
-        private void OnConnectDisconnect()
+        private void OnConnectDisconnect(Session session, SessionDisconnectReason reason)
         {
-            m_connectTask?.SetResult(false);
-            m_connectTask = null;
+            // 自己主动断开时不处理
+            if (reason == SessionDisconnectReason.Local)
+            {
+                return;
+            }
 
-            if (Status == GameClientStatus.StatusEnter && UIModule.IsValid)
+            if (ReferenceEquals(m_session, session))
+            {
+                m_session = null;
+            }
+
+            if (Status == GameClientStatus.StatusLogin && UIModule.IsValid)
+            {
+                GameModule.UIModule.ShowTipsUI(G.R("进入服务器失败，请重试"));
+            }
+            else if (Status == GameClientStatus.StatusEnter && UIModule.IsValid)
             {
                 GameModule.UIModule.ShowTipsUI(G.R("连接已断开"));
             }
-            
+
             GameEvent.Get<ICommonUI>().FinishWaiting();
             Status = GameClientStatus.StatusClose;
-            DLogger.Info("[GameClient] Disconnected to server");
+            DLogger.Info($"[GameClient] Disconnected to server, reason: {reason}");
         }
 
         /// <summary>
         /// 网络状态是否可以发送消息给服务器
         /// </summary>
         /// <param name="protocolCode">网络协议码</param>
-        /// <returns></returns>
+        /// <returns>可以发送返回 true</returns>
         public bool IsStatusCanSendMsg(uint protocolCode)
         {
             bool canSend = false;
@@ -403,10 +381,12 @@ namespace GameLogic
                 canSend = protocolCode == OuterOpcode.C2A_LoginRequest
                     || protocolCode == OuterOpcode.C2G_LoginRequest;
             }
+
             if (Status == GameClientStatus.StatusRegister)
             {
                 canSend = protocolCode == OuterOpcode.C2A_RegisterRequest;
             }
+
             if (Status == GameClientStatus.StatusEnter)
             {
                 canSend = true;
@@ -430,19 +410,17 @@ namespace GameLogic
         /// </summary>
         /// <typeparam name="T">消息类型，必须实现 IMessage 接口</typeparam>
         /// <param name="message">要发送的消息实例</param>
-        /// <param name="rpcID">RPC ID</param>
-        /// <param name="routeID">路由 ID，用于消息路由</param>
-        public void Send<T>(T message, uint rpcID = 0, long routeID = 0) where T : IMessage
+        public void Send<T>(T message) where T : IMessage
         {
-            if (!CheckSceneIsValid())
+            if (!CheckSessionIsValid())
             {
-                Log.Error("Send Message Failed Because Session Is Null");
+                DLogger.Error("Send Message Failed Because Session Is Null");
                 return;
             }
 
-            if (IsStatusCanSendMsg(rpcID))
+            if (IsStatusCanSendMsg(message.OpCode()))
             {
-                Scene.Session.Send(message, rpcID, routeID);
+                m_session.Send(message);
             }
         }
 
@@ -451,66 +429,43 @@ namespace GameLogic
         /// </summary>
         /// <typeparam name="T">请求类型，必须实现 IRequest 接口</typeparam>
         /// <param name="request">请求实例</param>
-        /// <param name="routeId">路由 ID，用于消息路由</param>
-        /// <returns>服务器的响应结果</returns>
-        public async FTask<IResponse> Call<T>(T request, long routeId = 0) where T : IRequest
+        /// <returns>调用方负责 Dispose 的服务器响应；无法发送时返回 null。</returns>
+        public async FTask<IResponse> Call<T>(T request) where T : IRequest
         {
-            if (!CheckSceneIsValid())
+            if (!CheckSessionIsValid())
             {
                 return null;
             }
 
             if (IsStatusCanSendMsg(request.OpCode()))
             {
-                return await Scene.Session.Call(request, routeId);
+                return await m_session.Call(request);
             }
 
             return null;
         }
 
-        private bool CheckSceneIsValid()
+        private bool CheckSessionIsValid()
         {
-            if (Scene == null || Scene.Session == null || Scene.Session.IsDisposed)
-            {
-                return false;
-            }
-
-            return true;
+            return m_session != null && !m_session.IsDisposed;
         }
 
         protected override void OnDestroy()
         {
             Disconnect();
-            m_clientConnectWatcher = null;
-            Scene?.Dispose();
+            MessageLogger.OnSendMessage -= OnSendMessage;
+            MessageLogger.OnReceiveMessage -= OnReceiveMessage;
+            Client.ClearMsgHandlers();
         }
 
         /// <summary>
-        /// 注册网络消息处理器
+        /// 注册服务器推送消息的处理回调
         /// </summary>
-        /// <param name="protocolCode">协议码</param>
-        /// <param name="ctx">消息处理回调</param>
-        public void RegisterMsgHandler(uint protocolCode, Action<IMessage> ctx)
+        /// <typeparam name="T">推送消息的类型</typeparam>
+        /// <param name="handler">消息处理回调。回调执行完后消息会被框架回收，不要保存传进来的消息对象。</param>
+        public void RegisterMsgHandler<T>(Action<T> handler) where T : IMessage
         {
-            if (Scene == null || Scene.IsDisposed)
-            {
-                return;
-            }
-            Scene.MessageDispatcherComponent?.RegisterMsgHandler(protocolCode, ctx);
-        }
-
-        /// <summary>
-        /// 取消注册网络消息处理器
-        /// </summary>
-        /// <param name="protocolCode">协议码</param>
-        /// <param name="ctx">消息处理回调</param>
-        public void UnRegisterMsgHandler(uint protocolCode, Action<IMessage> ctx)
-        {
-            if (Scene == null || Scene.IsDisposed)
-            {
-                return;
-            }
-            Scene.MessageDispatcherComponent?.UnRegisterMsgHandler(protocolCode, ctx);
+            Client.RegisterMsgHandler(handler);
         }
 
         /// <summary>
@@ -518,7 +473,7 @@ namespace GameLogic
         /// </summary>
         public void OnUpdate()
         {
-            m_clientConnectWatcher?.Update();
+            m_clientConnectWatcher.Update();
         }
     }
 }

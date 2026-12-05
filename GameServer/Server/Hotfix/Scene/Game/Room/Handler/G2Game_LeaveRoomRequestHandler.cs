@@ -1,11 +1,12 @@
 using System;
 using Fantasy;
-using Fantasy.Async;
-using Fantasy.Network.Interface;
+using Fantasy.Network;
+using Fantasy.Tasks;
 
 namespace Hotfix;
 
-public sealed class G2Game_LeaveRoomRequestHandler : AddressRPC<Scene, G2Game_LeaveRoomRequest, G2Game_LeaveRoomResponse>
+[Message("Game")]
+public sealed class G2Game_LeaveRoomRequestHandler : PeerRPC<Scene, G2Game_LeaveRoomRequest, G2Game_LeaveRoomResponse>
 {
     protected override async FTask Run(Scene entity, G2Game_LeaveRoomRequest request, G2Game_LeaveRoomResponse response, Action reply)
     {
@@ -15,14 +16,7 @@ public sealed class G2Game_LeaveRoomRequestHandler : AddressRPC<Scene, G2Game_Le
             return;
         }
 
-        if (!entity.TryGetRoom(request.RoomId, out var roomScene) || roomScene == null)
-        {
-            response.ErrorCode = ErrorCode.SUCCESS;
-            return;
-        }
-
-        var roomComponent = roomScene.GetComponent<RoomComponent>();
-        if (roomComponent == null)
+        if (!entity.TryGetRoom(request.RoomId, out var roomComponent))
         {
             response.ErrorCode = ErrorCode.SUCCESS;
             return;

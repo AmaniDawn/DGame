@@ -1,277 +1,163 @@
-# Fantasy 服务器框架更新注意事项
+# Fantasy-Next 客户端框架更新注意事项
 
-## Fantasy 框架更新后需要手动修改的内容
+## Fantasy 框架更新后需要手动合并的内容
 
-> 更新 Fantasy 框架时，以下修改可能会被覆盖，需要人工确认功能是否正常，如不正常，需要手动重新添加以确保功能的正确性。
+### 1. Client.cs - 注册和清理推送回调
 
----
+**文件位置**: `Assets/Scripts/HotFix/Fantasy-Next.Unity/Runtime/Core/Client.cs`
 
-### 1. Scene.cs - MessageDispatcherComponent 属性修改
+**修改内容**: 在 `Fantasy.Client` 中增加按消息类型注册回调的能力，供业务入口 `GameClient.RegisterMsgHandler<T>` 调用。订阅属于客户端，切服或重连时继续有效。
 
-**文件位置**: `Assets/Scripts/HotFix/Fantasy.Unity/Runtime/Core/Scene/Scene.cs`
+#### 1.1 添加订阅表和注册方法
 
-**修改内容**: 将 `MessageDispatcherComponent` 属性改为 `public`
-
-```csharp
-/// <summary>
-/// Scene下的网络消息派发组件 改成 public 方便客户端通过GameClient和协议号直接监听服务器数据的下发
-/// </summary>
-public MessageDispatcherComponent MessageDispatcherComponent { get; internal set; }
-```
-
----
-
-### 2. MessageDispatcherComponent.cs - 添加客户端消息注册支持
-
-**文件位置**: `Assets/Scripts/HotFix/Fantasy.Unity/Runtime/Core/Network/Message/Dispatcher/MessageDispatcherComponent.cs`
-
-#### 2.1 添加字段和方法（在类的适当位置）
+在 `Client` 类中添加以下成员，文件需引用 `System.Collections.Generic` 和 `Fantasy.Network`。同一类型可注册多个回调；在每个回调内捕获异常，避免一个回调报错后跳过后续订阅者。
 
 ```csharp
-#if FANTASY_UNITY
-        /*
-         * 方便客户端通过 GameClient RegisterMsgHandler 注册的回调
-         * 客户端可以通过 GameClient 和协议号直接监听服务器数据的下发
-         */
+private static readonly Dictionary<Type, Action<IMessage>> PushHandlers = new();
 
-        public readonly Dictionary<uint, List<Action<IMessage>>> MsgHandles = new Dictionary<uint, List<Action<IMessage>>>();
+public static void RegisterMsgHandler<T>(Action<T> handler) where T : IMessage
+{
+    CheckMainThread();
+    if (handler == null)
+    {
+        return;
+    }
 
-        public void RegisterMsgHandler(uint protocolCode, Action<IMessage> ctx)
+    PushHandlers.TryGetValue(typeof(T), out var handlers);
+    PushHandlers[typeof(T)] = handlers + Invoke;
+
+    void Invoke(IMessage message)
+    {
+        try
         {
-            if (!MsgHandles.ContainsKey(protocolCode))
-            {
-                MsgHandles[protocolCode] = new List<Action<IMessage>>();
-            }
-
-            MsgHandles[protocolCode].Add(ctx);
+            handler((T)message);
         }
-
-        public void UnRegisterMsgHandler(uint protocolCode, Action<IMessage> ctx)
+        catch (Exception e)
         {
-            if (MsgHandles.TryGetValue(protocolCode, out var handle))
-            {
-                handle.Remove(ctx);
-            }
+            Log.Error(e);
         }
-#endif
+    }
+}
+
+internal static bool TryGetPushHandlers(Type messageType, out Action<IMessage> handlers) =>
+    PushHandlers.TryGetValue(messageType, out handlers);
+
+public static void ClearMsgHandlers()
+{
+    CheckMainThread();
+    PushHandlers.Clear();
+}
 ```
 
-#### 2.2 修改消息派发逻辑
+#### 1.2 在客户端关闭时清理
 
-在 `MessageHandler()` 方法的消息处理部分，**在现有逻辑之前**添加：
-
-```csharp
-#if FANTASY_UNITY
-            // 先触发通过 GameClient RegisterMsgHandler 注册的回调
-            // 方便客户端通过 GameClient 和协议号直接监听服务器数据的下发
-            if (MsgHandles.TryGetValue(protocolCode, out var handlers))
-            {
-                for (int i = handlers.Count - 1; i >= 0; i--)
-                {
-                    var handler = handlers[i];
-                    try
-                    {
-                        handler.Invoke((IMessage)message);
-                    }
-                    catch (Exception e)
-                    {
-                        Log.Error($"MsgHandler error, protocolCode:{protocolCode}, error:{e}");
-                    }
-                }
-                return;
-            }
-#endif
-```
+在 `Client.Close()` 的 `Session.CloseAll()` 后调用 `ClearMsgHandlers()`。业务入口 `GameClient.OnDestroy()` 也要清理订阅；单条 Session 断开时不要清理。
 
 ---
 
-### 3. Log.cs - 确认条件宏定义与 DLogger 保持一致
+### 2. MessageDispatcher.cs - 优先分发给业务订阅者
 
-**文件位置**: `Assets/Scripts/HotFix/Fantasy.Unity/Runtime/Core/Log/Log.cs`
+**文件位置**: `Assets/Scripts/HotFix/Fantasy-Next.Unity/Runtime/Core/Network/Message/Dispatcher/MessageDispatcher.cs`
 
-**检查内容**: 确认 `Debug`、`Info`、`Warning`、`Error` 方法的 `[Conditional]` 属性与 `DGame.DLogger` 保持一致（`Trace` 和 `TraceInfo` 除外）
+**修改内容**: 在 `MessageHandler` 开头保留原有的 `protocolCode` 取值，紧接着插入以下订阅分支。原生 Handler 的查找仍放在此分支之后：
 
-#### 各日志级别应包含的 Conditional 属性：
-
-**Debug 方法**:
 ```csharp
-[Conditional("ENABLE_DGAME_LOG")]
-[Conditional("ENABLE_DGAME_DEBUG_LOG")]
-[Conditional("ENABLE_DGAME_DEBUG_AND_ABOVE_LOG")]
-public static void Debug(string msg) { ... }
+var known = _opCodeDictionary.TryGetValue(protocolCode, out var type);
+
+if (known && Client.TryGetPushHandlers(type, out var subscribers))
+{
+    var message = session.ProtoBufSerialize.Deserialize(type, packStream);
+    try
+    {
+        MessageLogger.RaiseReceive(session, message);
+        subscribers(message);
+    }
+    finally
+    {
+        if (message.AutoReturn)
+        {
+            message.Dispose();
+        }
+    }
+    return;
+}
 ```
 
-**Info 方法**:
+命中订阅后直接返回，避免同一条推送被处理两次。未命中时保留原生 Handler。将方法末尾原本的第二次类型查找改为 `if (known)`：没有 Handler 的已知推送仍报 `Found Unhandled Message` 并断开连接，未知协议仍忽略。RPC 响应按 `RpcId` 返回给原请求。
+
+**业务用法**: 在模块的 `OnInit` 中注册一次，不用再写 `[Message]` 转发类。回调只读取所需字段，不要保存会被回收的消息对象。
+
 ```csharp
-[Conditional("ENABLE_DGAME_LOG")]
-[Conditional("ENABLE_DGAME_INFO_LOG")]
-[Conditional("ENABLE_DGAME_DEBUG_AND_ABOVE_LOG")]
-[Conditional("ENABLE_DGAME_INFO_AND_ABOVE_LOG")]
-public static void Info(string msg) { ... }
+GameClient.Instance.RegisterMsgHandler<G2C_FuncOpenNotify>(OnFuncOpenNotify);
 ```
 
-**Warning 方法**:
-```csharp
-[Conditional("ENABLE_DGAME_LOG")]
-[Conditional("ENABLE_DGAME_WARNING_LOG")]
-[Conditional("ENABLE_DGAME_DEBUG_AND_ABOVE_LOG")]
-[Conditional("ENABLE_DGAME_INFO_AND_ABOVE_LOG")]
-[Conditional("ENABLE_DGAME_WARNING_AND_ABOVE_LOG")]
-public static void Warning(string msg) { ... }
-```
-
-**Error 方法**:
-```csharp
-[Conditional("ENABLE_DGAME_LOG")]
-[Conditional("ENABLE_DGAME_ERROR_LOG")]
-[Conditional("ENABLE_DGAME_DEBUG_AND_ABOVE_LOG")]
-[Conditional("ENABLE_DGAME_INFO_AND_ABOVE_LOG")]
-[Conditional("ENABLE_DGAME_WARNING_AND_ABOVE_LOG")]
-[Conditional("ENABLE_DGAME_ERROR_AND_ABOVE_LOG")]
-public static void Error(string msg) { ... }
-```
-
-> **参考文件**: `DGame/Runtime/Core/DGameLog/DLogger.cs`
+`GameStart` 在打开登录界面前调用 `DataCenterSys.Instance.Active()`，确保首次连接前完成订阅。四条尚未接入玩法的战斗推送在 `Assets/Scripts/HotFix/GameLogic/NetworkMgr/BattleNetMgr.cs` 中注册；实现玩法时替换对应的空回调即可。
 
 ---
 
-### 4. Obfuz 包引用检查
+### 3. MessageLogger.cs - 添加协议收发日志
 
-**检查内容**: 确认项目是否引入了 Obfuz 的包
+**文件位置**: `Assets/Scripts/HotFix/Fantasy-Next.Unity/Runtime/Core/Network/Message/MessageLogger.cs`
+
+**修改内容**: 保留本仓库新增的 `Fantasy.Network.MessageLogger`。对业务层公开两个事件，由框架内部在消息对象仍有效时触发：
+
+```csharp
+public static event Action<Session, IMessage> OnSendMessage;
+public static event Action<Session, IMessage> OnReceiveMessage;
+```
+
+`RaiseSend` 和 `RaiseReceive` 通过私有方法 `Raise` 调用对应事件。日志监听器的异常只记入 `Log.Error`，不影响收发。
+
+**修改位置**: 以下文件均位于 `Assets/Scripts/HotFix/Fantasy-Next.Unity/Runtime/Core/Network/`。
+
+1. `Session/Session.cs`：在 `_network.Send` 前触发发送日志。`Send` 使用 `MessageLogger.RaiseSend(this, message)`，`Call` 使用 `MessageLogger.RaiseSend(this, request)`。
+2. `Message/Dispatcher/ClientMessageScheduler.cs`：RPC 响应反序列化成功后、回调返回前，调用 `MessageLogger.RaiseReceive(_session, aResponse)`。
+3. `Message/Dispatcher/Interface/IMessageHandler.cs`：原生 `Message<T>.Handle` 确认消息类型后，在 `Run` 前调用 `MessageLogger.RaiseReceive(session, messageObject)`。
+4. `Message/Dispatcher/MessageDispatcher.cs`：业务订阅走第 2 节的 `RaiseReceive`，不再进入原生 Handler。
+
+**检查方式**: 在编辑器或开发包中开启 `GameClient.EnableLogMessage`，一次业务发送或接收应只打印一条消息内容日志；心跳和握手不打印。
+
+---
+
+## DGame 项目接入检查
+
+### 4. DGameFantasyLog.cs - 将框架日志交给 DLogger
+
+**文件位置**: `Assets/Scripts/HotFix/GameLogic/DataCenter/DGameFantasyLog.cs`
+
+**检查内容**: `DGameFantasyLog` 实现 Fantasy 的 `ILog`，将框架日志转交给 `DLogger`。升级后如 `ILog` 签名有变化，在适配器中补齐；启动时由 `GameClient.InitAsync` 传入：
+
+```csharp
+Client.Start(new DGameFantasyLog());
+```
+
+协议消息内容使用第 3 节的事件：`GameClient.OnInit` 订阅，`OnDestroy` 取消订阅。
+
+---
+
+### 5. GameClient.cs 和 csc.rsp - 核对热更程序集注册
+
+**文件位置**:
+
+- `Assets/Scripts/HotFix/GameLogic/DataCenter/GameClient.cs`
+- `Assets/Scripts/HotFix/GameProto/csc.rsp`
+- `Assets/Scripts/HotFix/GameLogic/csc.rsp`
 
 **检查步骤**:
 
-1. **检查 packages-lock.json 文件**
-   - 打开 Unity 项目根目录下的 `Packages/packages-lock.json` 文件
-   - 搜索 `com.code-philosophy.obfuz` 关键字
-   - 如果找到该引用，说明项目已引入 Obfuz 包
-
-   ```bash
-   # 或使用命令快速检查
-   grep "com.code-philosophy.obfuz" Packages/packages-lock.json
-   ```
-
-2. **添加 Obfuz.Runtime 引用**
-   - 如果项目引用了 Obfuz 包，需要在 `Fantasy.Unity.asmdef` 文件和 `Fantasy.Editor.asmdef` 文件中添加对 `Obfuz.Runtime` 的引用
-
-**修改方式**:
-
-- 在 `Assets/Scripts/HotFix/Fantasy.Unity/Editor/Runtime/Fantasy.Editor.asmdef` 文件的 `references` 数组中添加：
-
-```json
-{
-    "name": "Fantasy.Editor",
-    "references": [
-        "Fantasy.Unity",
-        "Obfuz.Runtime"
-    ],
-    ...
-}
-```
-
-- 在 `Assets/Scripts/HotFix/Fantasy.Unity/Fantasy.Unity.asmdef` 文件的 `references` 数组中添加：
-
-
-```json
-{
-    "name": "Fantasy.Unity",
-    "references": [
-        "Obfuz.Runtime"
-    ],
-    ...
-}
-```
-
-> **检查结果示例**:
->
-> ```json
-> // packages-lock.json 中存在以下内容则需添加引用
-> "com.code-philosophy.obfuz": {
-> "version": "https://github.com/focus-creative-games/obfuz.git",
-> "depth": 0,
-> "source": "git",
-> ...
-> }
-> ```
+1. `GameProto` 和 `GameLogic` 各自的 `csc.rsp` 均包含 `-define:FANTASY`，用于启用 Fantasy 源码生成器。
+2. `GameClient.FantasyAssemblyNames` 包含这两个程序集。新增使用 Fantasy 的热更程序集时，同时更新此名单和新程序集的 `csc.rsp`。
+3. 热更 DLL 加载后，`GameClient.InitAsync` 逐个等待 `RegisterAssembly` 执行对应的 `*_AssemblyInitializer.Initialize()`，再启动 `Client`。本工程不依赖 `FantasySettings.asset` 自动登记这两个程序集。
 
 ---
 
-### 5. csc.rsp - 补充 Fantasy Unity 程序集引用
+### 6. HybridCLR、Obfuz 和热更 DLL 列表 - 核对程序集名称
 
-**文件位置**: `Assets/Scripts/HotFix/Fantasy.Unity/csc.rsp`
+**检查内容**: 以 `Assets/Scripts/HotFix/Fantasy-Next.Unity/Fantasy-Next.Unity.asmdef` 的 `name` 为准。当前名称是 `Fantasy-Next.Unity`，三个配置中的写法如下：
 
-**修改内容**: 显式引用项目内的 `System.Collections.Immutable.dll`，避免 Fantasy Unity 编译时无法解析 `System.Collections.Immutable` 类型；保留 `System.Threading.Tasks.Extensions.dll` 引用。
-
-```text
--define:FANTASY_UNITY
--r:"Assets/Scripts/HotFix/Fantasy.Unity/Runtime/Plugins/Other/System.Collections.Immutable.dll"
--r:System.Threading.Tasks.Extensions.dll
-```
-
-**检查方式**:
-
-1. 确认 `Assets/Scripts/HotFix/Fantasy.Unity/Runtime/Plugins/Other/System.Collections.Immutable.dll` 文件存在。
-2. 确认 `csc.rsp` 同时包含项目内 `System.Collections.Immutable.dll` 和 `System.Threading.Tasks.Extensions.dll` 两条引用。
-3. 重新编译 Fantasy Unity 相关程序集，确认不再出现 `System.Collections.Immutable` 类型或程序集解析错误。
-
----
-
-### 6. ProtoBufHelper.cs - 添加协议消息日志回调支持
-
-**文件位置**: `Assets/Scripts/HotFix/Fantasy.Unity/Runtime/Core/Serialize/Pack/ProtoBufPack/ProtoBufHelper.cs`
-
-**修改内容**: 添加协议消息的收发日志回调，方便在运行时记录和监控网络协议数据。
-
-#### 5.1 添加 ProtocolLogHelper 区域（在文件末尾 `#endregion` 之前）
-
-```csharp
-#region ProtocolLogHelper
-
-public static Action<Type, object> OnReceiveMessage { get; set; }
-
-public static Action<Type, object> OnSendMessage { get; set; }
-
-#endregion
-```
-
-#### 5.2 修改 Deserialize 方法（添加接收消息回调）
-
-```csharp
-/// <inheritdoc/>
-public object Deserialize(Type type, MemoryStreamBuffer buffer)
-{
-    var obj = _deserializes[type.TypeHandle](buffer);
-    OnReceiveMessage?.Invoke(type, obj);
-    return obj;
-}
-```
-
-#### 5.3 修改 Serialize 方法（添加发送消息回调）
-
-```csharp
-/// <inheritdoc/>
-public void Serialize(Type type, object @object, IBufferWriter<byte> buffer)
-{
-    OnSendMessage?.Invoke(type, @object);
-    _serializes[type.TypeHandle](buffer, @object);
-}
-```
-
----
-
-### 7. UnitySessionHeartbeatComponent.cs - 心跳消息不受时间缩放影响
-
-**文件位置**: `Assets/Scripts/HotFix/Fantasy.Unity/Runtime/Core/Network/Session/Component/UnitySessionHeartbeatComponent.cs`
-
-**修改内容**: 将客户端心跳发送和超时检测从 `TimerComponent.Unity` 改为 `TimerComponent.Net`，并同步使用 `Net.Remove` 停止计时器。
-
-`TimerComponent.Unity` 基于 Unity 的 `Time.time` 调度，会受到 `Time.timeScale` 影响；`TimerComponent.Net` 基于 `TimeHelper.Now` 的系统实时时钟，游戏暂停、慢放或加速时仍会按真实时间发送 `PingRequest` 并执行超时检测。
-
-**检查结果**:
-
-- `dotnet build GameUnity/Fantasy.Unity.csproj --no-restore`：编译成功，0 个错误
-- `dotnet build GameUnity/GameLogic.csproj --no-restore`：编译成功，0 个错误
-- 构建中的 6 个 `UnityFormatters.cs` `CS9074` 警告为已有警告，与本次心跳修改无关
+- `ProjectSettings/HybridCLRSettings.asset`：`hotUpdateAssemblies` 包含 `Fantasy-Next.Unity`。
+- `ProjectSettings/Obfuz.asset`：`nonObfuscatedButReferencingObfuscatedAssemblies` 包含 `Fantasy-Next.Unity`。
+- `Assets/DGame/Runtime/Setting/UpdateSettings.asset`：`HotUpdateAssemblies` 包含 `Fantasy-Next.Unity.dll`（带扩展名）。
 
 ---
 
@@ -279,12 +165,9 @@ public void Serialize(Type type, object @object, IBufferWriter<byte> buffer)
 
 更新 Fantasy 框架后，请确认：
 
-- [ ] Scene.cs 中 `MessageDispatcherComponent` 已改为 `public`
-- [ ] MessageDispatcherComponent.cs 中已添加 `#if FANTASY_UNITY` 代码块
-- [ ] `MessageHandler()` 方法中已添加客户端回调触发逻辑
-- [ ] **Fantasy.Log 中 `Debug`、`Info`、`Warning`、`Error` 方法已添加条件宏定义**（`Trace` 和 `TraceInfo` 除外），防止打包输出相关的Debug代码
-- [ ] 检查项目是否引入了 Obfuz 包，如果引用了，在 `Fantasy.Unity` 程序集和 `Fantasy.Editor` 程序集中添加 `Obfuz.Runtime` 引用
-- [ ] `Fantasy.Unity/csc.rsp` 已显式引用项目内的 `System.Collections.Immutable.dll`，并保留 `System.Threading.Tasks.Extensions.dll` 引用
-- [ ] **ProtoBufHelper.cs 中已添加协议日志回调支持**，用于协议消息的收发日志记录
-- [ ] `UnitySessionHeartbeatComponent.cs` 的心跳发送和超时检测使用 `TimerComponent.Net`，不受 `Time.timeScale` 影响
-- [ ] 编译无错误
+- [ ] 切服、重连不会清空或重复注册推送回调；完整关闭客户端后订阅已清理。
+- [ ] 一条推送只走业务订阅或原生 Handler 其中之一；登录 RPC 仍返回给原请求。
+- [ ] 业务消息每次收发只打印一次；框架日志通过 `DGameFantasyLog` 输出。
+- [ ] 两个热更程序集均生成并执行初始化器，三个配置中的框架程序集名称一致。
+- [ ] Unity 脚本编译无错误；PlayMode 用例 `DGame.Tests.FantasyPushTests.PushAcrossReconnectAndLoginRpc` 通过。
+- [ ] 连接实际业务服，确认能登录并收到服务器推送。

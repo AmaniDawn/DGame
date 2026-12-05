@@ -1,0 +1,6 @@
+interface:
+  display_name: "Fantasy Add Message"
+  short_description: "DGame 协议开发：双端导出、服务端处理器、客户端推送订阅和 RPC"
+  default_prompt: "使用 $fantasy-add-message 新增 DGame 协议，核对双端导出；服务端按 Scene 写处理器，客户端推送用 RegisterMsgHandler<T>，RPC 由调用方释放响应。"
+policy:
+  allow_implicit_invocation: true

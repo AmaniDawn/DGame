@@ -168,8 +168,8 @@ namespace GameLogic
             {
                 var newValue = playerData.Gold;
                 UpdateCurrencyData((int)CurrencyType.CURRENCY_GOLD, newValue);
-                GameEvent.Get<IPlayerLogicEvent>().OnMainPlayerGoldChange(oldDiamond, newValue);
-                GameEvent.Get<IPlayerLogicEvent>().OnMainPlayerCurrencyChange(CurrencyType.CURRENCY_GOLD, oldDiamond, newValue);
+                GameEvent.Get<IPlayerLogicEvent>().OnMainPlayerGoldChange(oldGold, newValue);
+                GameEvent.Get<IPlayerLogicEvent>().OnMainPlayerCurrencyChange(CurrencyType.CURRENCY_GOLD, oldGold, newValue);
             }
 
             var oldStam = GetCurrency(CurrencyType.CURRENCY_STAM);
@@ -177,8 +177,8 @@ namespace GameLogic
             {
                 var newValue = playerData.Stam;
                 UpdateCurrencyData((int)CurrencyType.CURRENCY_STAM, newValue);
-                GameEvent.Get<IPlayerLogicEvent>().OnMainPlayerStamChange(oldDiamond, newValue);
-                GameEvent.Get<IPlayerLogicEvent>().OnMainPlayerCurrencyChange(CurrencyType.CURRENCY_STAM, oldDiamond, newValue);
+                GameEvent.Get<IPlayerLogicEvent>().OnMainPlayerStamChange(oldStam, newValue);
+                GameEvent.Get<IPlayerLogicEvent>().OnMainPlayerCurrencyChange(CurrencyType.CURRENCY_STAM, oldStam, newValue);
             }
 
             var oldExp = GetCurrency(CurrencyType.CURRENCY_EXP);
@@ -186,8 +186,8 @@ namespace GameLogic
             {
                 var newValue = playerData.Exp;
                 UpdateCurrencyData((int)CurrencyType.CURRENCY_EXP, newValue);
-                GameEvent.Get<IPlayerLogicEvent>().OnMainPlayerExpChange(oldDiamond, newValue);
-                GameEvent.Get<IPlayerLogicEvent>().OnMainPlayerCurrencyChange(CurrencyType.CURRENCY_EXP, oldDiamond, newValue);
+                GameEvent.Get<IPlayerLogicEvent>().OnMainPlayerExpChange(oldExp, newValue);
+                GameEvent.Get<IPlayerLogicEvent>().OnMainPlayerCurrencyChange(CurrencyType.CURRENCY_EXP, oldExp, newValue);
             }
 
             if (LastAddStamTime != playerData.LastAddStamTime)

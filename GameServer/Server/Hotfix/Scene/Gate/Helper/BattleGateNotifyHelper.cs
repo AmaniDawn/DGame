@@ -6,76 +6,83 @@ namespace Hotfix;
 
 public static class BattleGateNotifyHelper
 {
-    public static void BroadcastBattleLoading(this Scene scene, List<long> sessionRuntimeIds)
+    public static void BroadcastBattleLoading(this Scene scene, List<UInt128> sessionPeerIds)
     {
-        if (sessionRuntimeIds == null || sessionRuntimeIds.Count == 0)
+        if (sessionPeerIds == null || sessionPeerIds.Count == 0)
         {
             return;
         }
 
-        foreach (var sessionRuntimeId in sessionRuntimeIds)
+        foreach (var sessionPeerId in sessionPeerIds)
         {
-            if (!scene.TryGetEntity<Session>(sessionRuntimeId, out var targetSession) || targetSession == null)
+            if (scene.TryGetEntity<Session>(sessionPeerId, out var targetSession))
             {
-                continue;
+                targetSession.Send(S2C_NotifyBattleLoading.Create());
             }
-
-            targetSession.Send(new S2C_NotifyBattleLoading());
         }
     }
 
     public static void BroadcastEnterBattle(this Scene scene, G2Game_StartBattleResponse response)
     {
-        if (response == null || response.SessionRuntimeIds == null || response.SessionRuntimeIds.Count == 0)
+        if (response == null || response.SessionPeerIds == null || response.SessionPeerIds.Count == 0)
         {
             return;
         }
 
-        foreach (var sessionRuntimeId in response.SessionRuntimeIds)
+        foreach (var sessionPeerId in response.SessionPeerIds)
         {
-            if (!scene.TryGetEntity<Session>(sessionRuntimeId, out var targetSession) || targetSession == null)
+            if (scene.TryGetEntity<Session>(sessionPeerId, out var targetSession))
             {
-                continue;
+                targetSession.Send(response.ToEnterBattleNotify());
             }
-
-            targetSession.Send(response.ToEnterBattleNotify());
         }
     }
 
     private static S2C_NotifyEnterBattle ToEnterBattleNotify(this G2Game_StartBattleResponse response)
-        => new()
-        {
-            RandSeed = response.RandSeed,
-            PlayerCount = response.PlayerCount,
-            IsHaveRoomInfo = response.RoomId > 0 ? (byte)1 : (byte)0,
-            RoomInfoList = response.RoomId > 0
-                ? new CSRoomInfo
-                {
-                    RoomId = response.RoomId,
-                    RoomSeq = response.RoomSeq,
-                    CaptainRoleId = response.CaptainPlayerId,
-                }
-                : null,
-            BattleStatus = response.BattleStatus,
-            IsGuide = response.IsGuide,
-            StartTime = response.StartTime,
-            BattleGID = response.BattleGID,
-            MultiPlayerBattle = response.MultiPlayerBattle,
-            CaptainPlayerId = response.CaptainPlayerId,
-            PlayerDataList = ClonePlayerDataList(response.PlayerDataList),
-            Chapter = response.Chapter?.Clone(),
-            Stage = response.Stage,
-            MapID = response.MapID,
-        };
-
-    private static List<CSLevelPlayerData> ClonePlayerDataList(List<CSLevelPlayerData> source)
     {
-        if (source == null || source.Count == 0)
+        var notify = S2C_NotifyEnterBattle.Create();
+        notify.RandSeed = response.RandSeed;
+        notify.PlayerCount = response.PlayerCount;
+        notify.IsHaveRoomInfo = response.RoomId > 0 ? (byte)1 : (byte)0;
+        if (response.RoomId > 0)
         {
-            return new List<CSLevelPlayerData>();
+            var roomInfo = CSRoomInfo.Create();
+            roomInfo.RoomId = response.RoomId;
+            roomInfo.RoomSeq = response.RoomSeq;
+            roomInfo.CaptainRoleId = response.CaptainPlayerId;
+            notify.RoomInfoList = roomInfo;
         }
 
-        var result = new List<CSLevelPlayerData>(source.Count);
+        notify.BattleStatus = response.BattleStatus;
+        notify.IsGuide = response.IsGuide;
+        notify.StartTime = response.StartTime;
+        notify.BattleGID = response.BattleGID;
+        notify.MultiPlayerBattle = response.MultiPlayerBattle;
+        notify.CaptainPlayerId = response.CaptainPlayerId;
+        ToCSPlayerDataList(response.PlayerDataList, notify.PlayerDataList);
+        if (response.Chapter != null)
+        {
+            var chapter = CSChapterInfo.Create();
+            chapter.ChapterID = response.Chapter.ChapterID;
+            chapter.Difficult = response.Chapter.Difficult;
+            notify.Chapter = chapter;
+        }
+
+        notify.Stage = response.Stage;
+        notify.MapID = response.MapID;
+        return notify;
+    }
+
+    /// <summary>
+    /// 把内网协议里的玩家战斗数据转成客户端协议的数据。
+    /// </summary>
+    private static void ToCSPlayerDataList(List<InnerLevelPlayerData> source, List<CSLevelPlayerData> result)
+    {
+        if (source == null)
+        {
+            return;
+        }
+
         foreach (var playerData in source)
         {
             if (playerData == null)
@@ -83,78 +90,70 @@ public static class BattleGateNotifyHelper
                 continue;
             }
 
-            result.Add(playerData.Clone());
+            var target = CSLevelPlayerData.Create();
+            if (playerData.PlayerShowData != null)
+            {
+                var show = playerData.PlayerShowData;
+                var showData = CSMiniRoleBaseShowData.Create();
+                showData.Uin = show.Uin;
+                showData.RoleID = show.RoleID;
+                showData.WorldID = show.WorldID;
+                showData.Online = show.Online;
+                showData.FightVal = show.FightVal;
+                showData.VIPLevel = show.VIPLevel;
+                showData.RoleName = show.RoleName;
+                showData.Sex = show.Sex;
+                showData.Head = show.Head;
+                showData.HeadSex = show.HeadSex;
+                showData.HeadURL = show.HeadURL;
+                showData.HeadFrame = show.HeadFrame;
+                target.PlayerShowData = showData;
+            }
+
+            if (playerData.PlayerBattleData != null)
+            {
+                var battle = playerData.PlayerBattleData;
+                var battleData = CSBattlePlayerData.Create();
+                battleData.RoleID = battle.RoleID;
+                if (battle.PlayerBaseData != null)
+                {
+                    var baseData = battle.PlayerBaseData;
+                    var targetBaseData = CSBattlePlayerBaseData.Create();
+                    targetBaseData.PlayerLevel = baseData.PlayerLevel;
+                    targetBaseData.BodyType = baseData.BodyType;
+                    targetBaseData.FashionID = baseData.FashionID;
+                    targetBaseData.WeaponFashionID = baseData.WeaponFashionID;
+                    targetBaseData.CreateRoleDays = baseData.CreateRoleDays;
+                    targetBaseData.FailureCount = baseData.FailureCount;
+                    if (baseData.AttrData != null)
+                    {
+                        var attrData = baseData.AttrData;
+                        var targetAttrData = CSUnitBattleAttrData.Create();
+                        targetAttrData.Atk = attrData.Atk;
+                        targetAttrData.Hp = attrData.Hp;
+                        targetAttrData.MaxHp = attrData.MaxHp;
+                        targetAttrData.MoveSpeed = attrData.MoveSpeed;
+                        targetBaseData.AttrData = targetAttrData;
+                    }
+
+                    battleData.PlayerBaseData = targetBaseData;
+                }
+
+                if (battle.PlayerRunData != null)
+                {
+                    var runData = battle.PlayerRunData;
+                    var targetRunData = CSLevelUnitRunData.Create();
+                    targetRunData.Hp = runData.Hp;
+                    targetRunData.Level = runData.Level;
+                    targetRunData.Exp = runData.Exp;
+                    targetRunData.Gold = runData.Gold;
+                    battleData.PlayerRunData = targetRunData;
+                }
+
+                target.PlayerBattleData = battleData;
+            }
+
+            result.Add(target);
         }
-
-        return result;
     }
-
-    private static CSChapterInfo Clone(this CSChapterInfo source)
-        => new()
-        {
-            ChapterID = source.ChapterID,
-            Difficult = source.Difficult,
-        };
-
-    private static CSLevelPlayerData Clone(this CSLevelPlayerData source)
-        => new()
-        {
-            PlayerShowData = source.PlayerShowData?.Clone(),
-            PlayerBattleData = source.PlayerBattleData?.Clone(),
-        };
-
-    private static CSMiniRoleBaseShowData Clone(this CSMiniRoleBaseShowData source)
-        => new()
-        {
-            Uin = source.Uin,
-            RoleID = source.RoleID,
-            WorldID = source.WorldID,
-            Online = source.Online,
-            FightVal = source.FightVal,
-            VIPLevel = source.VIPLevel,
-            RoleName = source.RoleName,
-            Sex = source.Sex,
-            Head = source.Head,
-            HeadSex = source.HeadSex,
-            HeadURL = source.HeadURL,
-            HeadFrame = source.HeadFrame,
-        };
-
-    private static CSBattlePlayerData Clone(this CSBattlePlayerData source)
-        => new()
-        {
-            RoleID = source.RoleID,
-            PlayerBaseData = source.PlayerBaseData?.Clone(),
-            PlayerRunData = source.PlayerRunData?.Clone(),
-        };
-
-    private static CSBattlePlayerBaseData Clone(this CSBattlePlayerBaseData source)
-        => new()
-        {
-            PlayerLevel = source.PlayerLevel,
-            BodyType = source.BodyType,
-            FashionID = source.FashionID,
-            WeaponFashionID = source.WeaponFashionID,
-            CreateRoleDays = source.CreateRoleDays,
-            FailureCount = source.FailureCount,
-            AttrData = source.AttrData?.Clone(),
-        };
-
-    private static CSLevelUnitRunData Clone(this CSLevelUnitRunData source)
-        => new()
-        {
-            Hp = source.Hp,
-            Level = source.Level,
-            Exp = source.Exp,
-            Gold = source.Gold,
-        };
-
-    private static CSUnitBattleAttrData Clone(this CSUnitBattleAttrData source)
-        => new()
-        {
-            Atk = source.Atk,
-            Hp = source.Hp,
-            MaxHp = source.MaxHp,
-            MoveSpeed = source.MoveSpeed,
-        };
 }

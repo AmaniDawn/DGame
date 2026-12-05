@@ -49,9 +49,9 @@ public static class RoomBattleHelper
 
     public static void FillBattleLoadingSessions(this G2Game_StartBattleResponse response, RoomComponent roomComponent)
     {
-        response.SessionRuntimeIds = roomComponent.GetOrderedPlayers()
-            .Where(static player => player.SessionRuntimeId != 0)
-            .Select(static player => player.SessionRuntimeId)
+        response.SessionPeerIds = roomComponent.GetOrderedPlayers()
+            .Where(static player => player.SessionPeerId != 0)
+            .Select(static player => player.SessionPeerId)
             .Distinct()
             .ToList();
     }
@@ -90,22 +90,17 @@ public static class RoomBattleHelper
             : players.Count > 0 ? (ulong)players[0].RoleId : 0;
         response.Stage = 1;
         response.MapID = chapterConfig.MapID;
-        response.SessionRuntimeIds = players
-            .Where(static player => player.SessionRuntimeId != 0)
-            .Select(static player => player.SessionRuntimeId)
+        response.SessionPeerIds = players
+            .Where(static player => player.SessionPeerId != 0)
+            .Select(static player => player.SessionPeerId)
             .Distinct()
             .ToList();
-        response.PlayerDataList = new List<CSLevelPlayerData>(players.Count);
-        for (var i = 0; i < players.Count; i++)
-        {
-            response.PlayerDataList.Add(players[i].ToCSLevelPlayerData(i + 1));
-        }
+        response.PlayerDataList.AddRange(players.Select((player, index) => player.ToInnerLevelPlayerData(index + 1)));
 
-        response.Chapter = new CSChapterInfo
-        {
-            ChapterID = chapterConfig.ChapterID,
-            Difficult = chapterConfig.Difficult,
-        };
+        var chapter = InnerChapterInfo.Create();
+        chapter.ChapterID = chapterConfig.ChapterID;
+        chapter.Difficult = chapterConfig.Difficult;
+        response.Chapter = chapter;
     }
 
     private static int BuildBattleRandSeed(RoomComponent roomComponent)
@@ -114,49 +109,43 @@ public static class RoomBattleHelper
     private static ulong BuildBattleGid(RoomComponent roomComponent)
         => ((ulong)(uint)roomComponent.RoomId << 32) | (uint)roomComponent.RoomSeq;
 
-    private static CSLevelPlayerData ToCSLevelPlayerData(this RoomPlayerInfo playerInfo, int playerId)
+    private static InnerLevelPlayerData ToInnerLevelPlayerData(this RoomPlayerInfo playerInfo, int playerId)
     {
         var maxHp = BuildMaxHp(playerInfo);
-        return new CSLevelPlayerData
-        {
-            PlayerShowData = new CSMiniRoleBaseShowData
-            {
-                RoleID = (ulong)playerInfo.RoleId,
-                WorldID = (uint)Math.Max(playerInfo.ServerId, 0),
-                Online = 1,
-                FightVal = playerInfo.FightValue,
-                RoleName = playerInfo.RoleName,
-                Sex = playerInfo.Sex,
-                Head = (uint)Math.Max(playerInfo.HeadId, 0),
-            },
-            PlayerBattleData = new CSBattlePlayerData
-            {
-                RoleID = (ulong)playerInfo.RoleId,
-                PlayerBaseData = new CSBattlePlayerBaseData
-                {
-                    PlayerLevel = (int)playerInfo.Level,
-                    BodyType = (byte)ToRoleBodyType(playerInfo.Sex),
-                    FashionID = 0,
-                    WeaponFashionID = 0,
-                    CreateRoleDays = 0,
-                    FailureCount = 0,
-                    AttrData = new CSUnitBattleAttrData
-                    {
-                        Atk = BuildAtk(playerInfo),
-                        Hp = maxHp,
-                        MaxHp = maxHp,
-                        MoveSpeed = 5,
-                    },
-                },
-                PlayerRunData = new CSLevelUnitRunData
-                {
-                    Hp = maxHp,
-                    Level = (int)playerInfo.Level,
-                    Exp = 0,
-                    Gold = 0,
-                },
-            },
-        };
+
+        var showData = InnerMiniRoleBaseShowData.Create();
+        showData.RoleID = (ulong)playerInfo.RoleId;
+        showData.WorldID = (uint)Math.Max(playerInfo.ServerId, 0);
+        showData.Online = 1;
+        showData.FightVal = playerInfo.FightValue;
+        showData.RoleName = playerInfo.RoleName;
+        showData.Sex = playerInfo.Sex;
+        showData.Head = (uint)Math.Max(playerInfo.HeadId, 0);
+
+        var attrData = InnerUnitBattleAttrData.Create();
+        attrData.Atk = BuildAtk(playerInfo);
+        attrData.Hp = maxHp;
+        attrData.MaxHp = maxHp;
+        attrData.MoveSpeed = 5;
+
+        var baseData = InnerBattlePlayerBaseData.Create();
+        baseData.PlayerLevel = (int)playerInfo.Level;
+        baseData.BodyType = (byte)ToRoleBodyType(playerInfo.Sex);
+        baseData.AttrData = attrData;
+
+        var runData = InnerLevelUnitRunData.Create();
+        runData.Hp = maxHp;
+        runData.Level = (int)playerInfo.Level;
+
+        var battleData = InnerBattlePlayerData.Create();
+        battleData.RoleID = (ulong)playerInfo.RoleId;
+        battleData.PlayerBaseData = baseData;
+        battleData.PlayerRunData = runData;
+
+        var playerData = InnerLevelPlayerData.Create();
+        playerData.PlayerShowData = showData;
+        playerData.PlayerBattleData = battleData;
+        return playerData;
     }
 
     private static int BuildAtk(RoomPlayerInfo playerInfo)

@@ -1,12 +1,12 @@
-﻿using Fantasy;
-using Fantasy.Async;
+using Fantasy;
+using Fantasy.Tasks;
 using Fantasy.Network;
-using Fantasy.Network.Interface;
 using GameProto;
 // ReSharper disable InconsistentNaming
 
 namespace Hotfix;
 
+[Message("Authentication")]
 public sealed class C2A_LoginRequestHandler : MessageRPC<C2A_LoginRequest, A2C_LoginResponse>
 {
     protected override async FTask Run(Session session, C2A_LoginRequest request, A2C_LoginResponse response, Action reply)

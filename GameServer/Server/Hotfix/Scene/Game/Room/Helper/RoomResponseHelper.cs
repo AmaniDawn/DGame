@@ -20,7 +20,7 @@ public static class RoomResponseHelper
         response.RoomSeq = roomComponent.RoomSeq;
         response.PlayerCount = roomComponent.GetPlayerCount();
         response.CaptainRoleId = roomComponent.CaptainRoleId;
-        response.PlayerInfos = new List<InnerRoomPlayerInfo>();
+        response.PlayerInfos.Clear();
 
         foreach (var playerInfo in roomComponent.GetOrderedPlayers())
         {
@@ -39,7 +39,7 @@ public static class RoomResponseHelper
         response.RoomSeq = roomComponent.RoomSeq;
         response.PlayerCount = roomComponent.GetPlayerCount();
         response.CaptainRoleId = roomComponent.CaptainRoleId;
-        response.PlayerInfos = new List<InnerRoomPlayerInfo>();
+        response.PlayerInfos.Clear();
 
         foreach (var playerInfo in roomComponent.GetOrderedPlayers())
         {
@@ -48,29 +48,25 @@ public static class RoomResponseHelper
     }
 
     /// <summary>
-    /// 将服内房间玩家信息转换为客户端协议对象列表。
+    /// 将服内房间玩家信息转换为客户端协议对象。
     /// </summary>
     /// <param name="playerInfos">服内房间玩家列表。</param>
     /// <returns>客户端房间玩家列表。</returns>
-    public static List<CSRoomPlayerInfo> ToCSRoomPlayerInfos(this List<InnerRoomPlayerInfo>? playerInfos)
+    public static IEnumerable<CSRoomPlayerInfo> ToCSRoomPlayerInfos(this List<InnerRoomPlayerInfo>? playerInfos)
     {
-        var result = new List<CSRoomPlayerInfo>();
         if (playerInfos == null)
         {
-            return result;
+            yield break;
         }
 
         foreach (var playerInfo in playerInfos)
         {
-            result.Add(new CSRoomPlayerInfo
-            {
-                RoleId = (ulong)playerInfo.RoleId,
-                RoleName = playerInfo.RoleName,
-                Level = playerInfo.Level,
-                FightValue = playerInfo.FightValue,
-            });
+            var player = CSRoomPlayerInfo.Create();
+            player.RoleId = (ulong)playerInfo.RoleId;
+            player.RoleName = playerInfo.RoleName;
+            player.Level = playerInfo.Level;
+            player.FightValue = playerInfo.FightValue;
+            yield return player;
         }
-
-        return result;
     }
 }

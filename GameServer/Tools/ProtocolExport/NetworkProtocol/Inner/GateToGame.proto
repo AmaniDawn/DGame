@@ -1,0 +1,158 @@
+option (NetworkProtocol) = "Gate,Game";
+
+message G2Game_CreateRoomRequest // IPeerRequest,G2Game_CreateRoomResponse
+{
+    long RoleId = 1;
+    long AccountId = 2;
+    int ServerId = 3;
+    UInt128 SessionPeerId = 4;
+    string RoleName = 5;
+    int HeadId = 6;
+    byte Sex = 7;
+    uint Level = 8;
+    uint FightValue = 9;
+    int PlayerCount = 10;
+}
+
+message G2Game_CreateRoomResponse // IPeerResponse
+{
+    int RoomId = 1;
+    int RoomSeq = 2;
+    int PlayerCount = 3;
+    repeated InnerRoomPlayerInfo PlayerInfos = 4;
+    long CaptainRoleId = 5;
+}
+
+message G2Game_JoinRoomRequest // IPeerRequest,G2Game_JoinRoomResponse
+{
+    int RoomId = 1;
+    long RoleId = 2;
+    long AccountId = 3;
+    int ServerId = 4;
+    UInt128 SessionPeerId = 5;
+    string RoleName = 6;
+    int HeadId = 7;
+    byte Sex = 8;
+    uint Level = 9;
+    uint FightValue = 10;
+}
+
+message G2Game_JoinRoomResponse // IPeerResponse
+{
+    int RoomId = 1;
+    int RoomSeq = 2;
+    int PlayerCount = 3;
+    repeated InnerRoomPlayerInfo PlayerInfos = 4;
+    long CaptainRoleId = 5;
+}
+
+message G2Game_LeaveRoomRequest // IPeerRequest,G2Game_LeaveRoomResponse
+{
+    int RoomId = 1;
+    long RoleId = 2;
+}
+
+message G2Game_LeaveRoomResponse // IPeerResponse
+{
+}
+
+message G2Game_StartBattleRequest // IPeerRequest,G2Game_StartBattleResponse
+{
+    int RoomId = 1;
+    long RoleId = 2;
+}
+
+message G2Game_BattleLoadDoneRequest // IPeerRequest,G2Game_StartBattleResponse
+{
+    int RoomId = 1;
+    long RoleId = 2;
+}
+
+message G2Game_StartBattleResponse // IPeerResponse
+{
+    repeated UInt128 SessionPeerIds = 1;
+    int RoomId = 2;
+    int RoomSeq = 3;
+    int RandSeed = 4;
+    int PlayerCount = 5;
+    int BattleStatus = 6;
+    byte IsGuide = 7;
+    uint StartTime = 8;
+    ulong BattleGID = 9;
+    byte MultiPlayerBattle = 10;
+    ulong CaptainPlayerId = 11;
+    repeated InnerLevelPlayerData PlayerDataList = 12;
+    InnerChapterInfo Chapter = 13;
+    int Stage = 14;
+    int MapID = 15;
+}
+
+message InnerRoomPlayerInfo
+{
+    long RoleId = 1;
+    string RoleName = 2;
+    uint Level = 3;
+    uint FightValue = 4;
+}
+
+message InnerBattlePlayerBaseData
+{
+    int PlayerLevel = 1;
+    byte BodyType = 2;
+    uint FashionID = 3;
+    uint WeaponFashionID = 4;
+    int CreateRoleDays = 5;
+    int FailureCount = 6;
+    InnerUnitBattleAttrData AttrData = 7;
+}
+
+message InnerBattlePlayerData
+{
+    ulong RoleID = 1;
+    InnerBattlePlayerBaseData PlayerBaseData = 2;
+    InnerLevelUnitRunData PlayerRunData = 3;
+}
+
+message InnerChapterInfo
+{
+    int ChapterID = 1;
+    int Difficult = 2;
+}
+
+message InnerLevelPlayerData
+{
+    InnerMiniRoleBaseShowData PlayerShowData = 1;
+    InnerBattlePlayerData PlayerBattleData = 2;
+}
+
+message InnerLevelUnitRunData
+{
+    int Hp = 1;
+    int Level = 2;
+    int Exp = 3;
+    int Gold = 4;
+}
+
+message InnerMiniRoleBaseShowData
+{
+    uint Uin = 1;
+    ulong RoleID = 2;
+    uint WorldID = 3;
+    byte Online = 4;
+    ulong FightVal = 5;
+    uint VIPLevel = 6;
+    string RoleName = 7;
+    byte Sex = 8;
+    uint Head = 9;
+    byte HeadSex = 10;
+    string HeadURL = 11;
+    uint HeadFrame = 12;
+}
+
+message InnerUnitBattleAttrData
+{
+    int Atk = 1;
+    int Hp = 2;
+    int MaxHp = 3;
+    int MoveSpeed = 4;
+}

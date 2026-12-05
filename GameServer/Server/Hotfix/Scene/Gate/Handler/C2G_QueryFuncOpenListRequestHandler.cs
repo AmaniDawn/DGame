@@ -1,11 +1,11 @@
 using System;
 using Fantasy;
-using Fantasy.Async;
+using Fantasy.Tasks;
 using Fantasy.Network;
-using Fantasy.Network.Interface;
 
 namespace Hotfix;
 
+[Message("Gate")]
 public sealed class C2G_QueryFuncOpenListRequestHandler : MessageRPC<C2G_QueryFuncOpenListRequest, G2C_QueryFuncOpenListResponse>
 {
     protected override async FTask Run(Session session, C2G_QueryFuncOpenListRequest request, G2C_QueryFuncOpenListResponse response, Action reply)

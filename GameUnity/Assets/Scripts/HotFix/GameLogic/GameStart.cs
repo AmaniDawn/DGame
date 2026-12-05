@@ -102,6 +102,8 @@ public partial class GameStart
         {
             // 初始化 Fantasy 网络模块
             await GameClient.Instance.InitAsync(m_hotfixAssembly);
+            // 数据模块在 OnInit 订阅推送，首次连接之前就要准备好接收。
+            DataCenterSys.Instance.Active();
             GameModule.UIModule.ShowWindowAsync<MainLoginUI>();
         }
     }

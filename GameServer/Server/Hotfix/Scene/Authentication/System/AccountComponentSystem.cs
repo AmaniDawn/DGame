@@ -1,5 +1,5 @@
 ﻿using Fantasy;
-using Fantasy.Entitas.Interface;
+using Fantasy.Entitas;
 
 namespace Hotfix;
 

@@ -1,7 +1,7 @@
 ﻿using System.IdentityModel.Tokens.Jwt;
 using System.Security.Cryptography;
 using Fantasy;
-using Fantasy.Entitas.Interface;
+using Fantasy.Entitas;
 using GameProto;
 using Microsoft.IdentityModel.Tokens;
 #pragma warning disable CS8625 // 无法将 null 字面量转换为非 null 的引用类型。
@@ -11,6 +11,7 @@ namespace Hotfix;
 /// <summary>
 /// AccountManagerComponent 的 Awake生命周期
 /// </summary>
+[Entity("Authentication,Gate")]
 public sealed class AccountJwtComponentAwakeSystem : AwakeSystem<AccountJwtComponent>
 {
     protected override void Awake(AccountJwtComponent self)
@@ -22,6 +23,7 @@ public sealed class AccountJwtComponentAwakeSystem : AwakeSystem<AccountJwtCompo
 /// <summary>
 /// AccountManagerComponent 的 Destroy
 /// </summary>
+[Entity("Authentication,Gate")]
 public sealed class AccountJwtComponentDestroySystem : DestroySystem<AccountJwtComponent>
 {
     protected override void Destroy(AccountJwtComponent self)
@@ -65,6 +67,7 @@ public static class AccountJwtComponentSystem
     /// <returns>签名后的JWT Token</returns>
     public static string GenerateJwtToken(this AccountJwtComponent self, long roleId, string roleName)
     {
+        var signingCredentials = self.SigningCredentials ?? throw new InvalidOperationException("Account JWT signing credentials are not initialized.");
         var now = DateTime.UtcNow;
         var jwtPayload = new JwtPayload()
         {
@@ -75,7 +78,7 @@ public static class AccountJwtComponentSystem
             ["aid"] = roleId,                                        
             ["aName"] = roleName,
         };
-        var jwtSecurityToken = new JwtSecurityToken(new JwtHeader(self.SigningCredentials), jwtPayload);
+        var jwtSecurityToken = new JwtSecurityToken(new JwtHeader(signingCredentials), jwtPayload);
         return new JwtSecurityTokenHandler().WriteToken(jwtSecurityToken);
     }
 

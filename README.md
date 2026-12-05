@@ -159,7 +159,7 @@
 
 ## 🤖 AI 协作开发（Claude Code / Codex）
 
-本仓库使用共享的 Agent Skills，技能位于 `.agents/skills/dgame-dev/`、`.agents/skills/unity-cli/` 和 `.agents/skills/luban-dev/`。Claude Code 与 Codex 都先读取 `AGENTS.md`，再按任务读取对应 `SKILL.md`；Unity 工程内还要读取 `GameUnity/AGENTS.md`。
+本仓库使用共享的 Agent Skills，技能位于 `.agents/skills/dgame-dev/`、`.agents/skills/unity-cli/` 和 `.agents/skills/luban-dev/`；Fantasy 开发见 [fantasy](.agents/skills/fantasy/SKILL.md)。Claude Code 与 Codex 都先读取 `AGENTS.md`，再按任务读取对应 `SKILL.md`；Unity 工程内还要读取 `GameUnity/AGENTS.md`。
 
 ### 推荐工作流
 

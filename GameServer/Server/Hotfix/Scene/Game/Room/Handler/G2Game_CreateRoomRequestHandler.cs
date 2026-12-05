@@ -1,12 +1,13 @@
 using System;
 using Fantasy;
-using Fantasy.Async;
+using Fantasy.Network;
+using Fantasy.Tasks;
 using Fantasy.Helper;
-using Fantasy.Network.Interface;
 
 namespace Hotfix;
 
-public sealed class G2Game_CreateRoomRequestHandler : AddressRPC<Scene, G2Game_CreateRoomRequest, G2Game_CreateRoomResponse>
+[Message("Game")]
+public sealed class G2Game_CreateRoomRequestHandler : PeerRPC<Scene, G2Game_CreateRoomRequest, G2Game_CreateRoomResponse>
 {
     protected override async FTask Run(Scene entity, G2Game_CreateRoomRequest request, G2Game_CreateRoomResponse response, Action reply)
     {
@@ -16,14 +17,7 @@ public sealed class G2Game_CreateRoomRequestHandler : AddressRPC<Scene, G2Game_C
             return;
         }
 
-        var roomScene = await entity.CreateRoom(request.PlayerCount);
-        var roomComponent = roomScene.GetComponent<RoomComponent>();
-        if (roomComponent == null)
-        {
-            response.ErrorCode = ErrorCode.ROOM_CREATE_FAILED;
-            return;
-        }
-
+        var roomComponent = await entity.CreateRoom(request.PlayerCount);
         roomComponent.CaptainRoleId = request.RoleId;
 
         var playerInfo = request.ToRoomPlayerInfo();

@@ -55,13 +55,47 @@ namespace GameLogic
             {
                 return;
             }
-            ServerInfoList.AddRange(response.ServerInfoList);
+
+            // 响应里的对象会被 Fantasy 回收并重复利用，这里保存一份自己的数据。
+            if (response.ServerInfoList != null)
+            {
+                foreach (var serverInfo in response.ServerInfoList)
+                {
+                    if (serverInfo == null)
+                    {
+                        continue;
+                    }
+
+                    ServerInfoList.Add(new CSServerInfo
+                    {
+                        ServerID = serverInfo.ServerID,
+                        Name = serverInfo.Name,
+                        Group = serverInfo.Group,
+                        Address = serverInfo.Address,
+                        Port = serverInfo.Port,
+                        Recommend = serverInfo.Recommend,
+                        State = serverInfo.State,
+                    });
+                }
+            }
 
             if (response.RecentServerRoleInfoList != null)
             {
-                RecentServerRoleInfoList.AddRange(response.RecentServerRoleInfoList);
+                foreach (var roleInfo in response.RecentServerRoleInfoList)
+                {
+                    if (roleInfo == null)
+                    {
+                        continue;
+                    }
+
+                    RecentServerRoleInfoList.Add(new CSRecentServerRoleInfo
+                    {
+                        ServerID = roleInfo.ServerID,
+                        Level = roleInfo.Level,
+                    });
+                }
             }
-            
+
             if (m_quickAuthSaveData != null)
             {
                 m_quickAuthSaveData.Token = response.Token;

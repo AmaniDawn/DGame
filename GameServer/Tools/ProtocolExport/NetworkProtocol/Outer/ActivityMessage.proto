@@ -1,0 +1,10 @@
+option (NetworkProtocol) = "Gate";
+
+message CSActivityOpenEntry
+{
+    int ActivityId = 1; /// 活动ID
+    int ActivityType = 2; /// 活动类型
+    uint OpenTime = 3; /// 开始时间
+    uint EndTime = 4; /// 结束时间
+    uint DelayTime = 5; /// 延迟消失时间
+}

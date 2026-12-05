@@ -1,5 +1,5 @@
 using DGame;
-using Fantasy.Async;
+using Fantasy.Tasks;
 
 namespace GameLogic
 {

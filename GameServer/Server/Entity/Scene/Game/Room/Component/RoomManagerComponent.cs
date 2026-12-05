@@ -13,7 +13,7 @@ public sealed class RoomManagerComponent : Entity
     public int NextRoomId = 1;
 
     /// <summary>
-    /// 房间 ID -> 房间子场景。
+    /// 房间 ID -> 房间实体。
     /// </summary>
-    public readonly Dictionary<int, SubScene> RoomScenes = new Dictionary<int, SubScene>();
+    public readonly Dictionary<int, EntityReference<RoomComponent>> Rooms = new Dictionary<int, EntityReference<RoomComponent>>();
 }

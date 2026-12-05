@@ -55,6 +55,6 @@ public struct AccountLoginResult
 /// <summary>
 /// 账号管理组件
 /// </summary>
-public class AccountManagerComponent : Entity
+public sealed class AccountManagerComponent : Entity
 {
 }

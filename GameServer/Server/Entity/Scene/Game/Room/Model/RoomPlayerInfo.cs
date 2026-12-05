@@ -21,9 +21,9 @@ public sealed class RoomPlayerInfo
     public int ServerId { get; set; }
 
     /// <summary>
-    /// 玩家当前 SessionRuntimeId。
+    /// 玩家当前 Session 的 PeerId。
     /// </summary>
-    public long SessionRuntimeId { get; set; }
+    public UInt128 SessionPeerId { get; set; }
 
     /// <summary>
     /// 角色名称。

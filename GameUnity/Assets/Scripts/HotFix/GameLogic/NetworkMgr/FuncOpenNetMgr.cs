@@ -1,8 +1,8 @@
 using System.Collections.Generic;
 using DGame;
 using Fantasy;
-using Fantasy.Async;
-using Fantasy.Network.Interface;
+using Fantasy.Network;
+using Fantasy.Tasks;
 using GameProto;
 
 namespace GameLogic
@@ -11,7 +11,7 @@ namespace GameLogic
     {
         public override void OnInit()
         {
-            GameClient.Instance.RegisterMsgHandler(OuterOpcode.G2C_FuncOpenNotify, OnFuncOpenNotify);
+            GameClient.Instance.RegisterMsgHandler<G2C_FuncOpenNotify>(OnFuncOpenNotify);
             GameEvent.AddEventListener(ILoginUI_Event.OnLoginGateSuccess, OnLoginGateSuccess);
             GameEvent.AddEventListener(IPlayerLogicEvent_Event.OnMainPlayerLevelChange, OnMainPlayerLevelChange);
         }
@@ -31,19 +31,14 @@ namespace GameLogic
             RequestFuncOpenList().Coroutine();
         }
 
-        private void OnFuncOpenNotify(IMessage message)
+        private void OnFuncOpenNotify(G2C_FuncOpenNotify message)
         {
-            if (message is not G2C_FuncOpenNotify notify)
-            {
-                return;
-            }
-
-            FuncOpenMgr.Instance.SyncOpenFuncList(notify.NewOpenFuncList, true);
+            FuncOpenMgr.Instance.SyncOpenFuncList(message.NewOpenFuncList, true);
         }
 
         public async FTask RequestFuncOpenList()
         {
-            var response = await GameClient.Instance.Call(new C2G_QueryFuncOpenListRequest());
+            using var response = await GameClient.Instance.Call(C2G_QueryFuncOpenListRequest.Create());
             if (response is not G2C_QueryFuncOpenListResponse funcOpenResponse)
             {
                 return;

@@ -1,5 +1,5 @@
 using Fantasy;
-using Fantasy.Async;
+using Fantasy.Tasks;
 using Fantasy.Database;
 using Fantasy.Entitas;
 

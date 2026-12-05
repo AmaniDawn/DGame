@@ -1,6 +1,6 @@
 using Fantasy;
-using Fantasy.Async;
-using Fantasy.Entitas.Interface;
+using Fantasy.Tasks;
+using Fantasy.Entitas;
 using GameProto;
 
 // ReSharper disable ConditionIsAlwaysTrueOrFalseAccordingToNullableAPIContract
@@ -111,11 +111,10 @@ public static class PlayerDataFlagComponentSystem
             return;
         }
 
-        var response = await self.Scene.Call(gameSceneConfig.Address, new G2Game_LeaveRoomRequest
-        {
-            RoomId = roomId,
-            RoleId = playerData.Id,
-        });
+        var leaveRequest = G2Game_LeaveRoomRequest.Create();
+        leaveRequest.RoomId = roomId;
+        leaveRequest.RoleId = playerData.Id;
+        var response = await self.Scene.PeerMessenger.Call(gameSceneConfig.PeerId, leaveRequest);
 
         if (response is not G2Game_LeaveRoomResponse leaveResponse || leaveResponse.ErrorCode != ErrorCode.SUCCESS)
         {

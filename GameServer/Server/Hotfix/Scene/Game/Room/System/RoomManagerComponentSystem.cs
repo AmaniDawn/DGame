@@ -1,36 +1,39 @@
 using Fantasy;
-using Fantasy.Async;
-using Fantasy.Entitas.Interface;
+using Fantasy.Entitas;
 using Fantasy.Helper;
+using Fantasy.Tasks;
 using System.Diagnostics.CodeAnalysis;
 
 namespace Hotfix;
 
 /// <summary>
-/// RoomManagerComponent 销毁时负责清理托管的房间子场景。
+/// RoomManagerComponent 销毁时负责清理托管的房间实体。
 /// </summary>
 public sealed class RoomManagerComponentDestroySystem : DestroySystem<RoomManagerComponent>
 {
     protected override void Destroy(RoomManagerComponent self)
     {
-        foreach (var roomScene in self.RoomScenes.Values.ToList())
+        foreach (var room in self.Rooms.Values)
         {
-            roomScene.Dispose();
+            // EntityReference 取值时核对 PeerId，房间已销毁时得到 null。
+            var entity = room.Value;
+            entity?.Dispose();
         }
 
-        self.RoomScenes.Clear();
+        self.Rooms.Clear();
+        self.NextRoomId = 1;
     }
 }
 
 public static class RoomManagerComponentSystem
 {
     /// <summary>
-    /// 创建一个自动分配房间 ID 的房间子场景。
+    /// 创建一个自动分配房间 ID 的房间。
     /// </summary>
     /// <param name="self">房间管理组件。</param>
     /// <param name="playerCount">房间初始玩家数量。</param>
-    /// <returns>新创建的房间子场景。</returns>
-    public static async FTask<SubScene> CreateRoom(this RoomManagerComponent self, int playerCount)
+    /// <returns>新创建的房间实体。</returns>
+    public static FTask<RoomComponent> CreateRoom(this RoomManagerComponent self, int playerCount)
     {
         if (playerCount <= 0)
         {
@@ -40,44 +43,48 @@ public static class RoomManagerComponentSystem
         var roomSeq = self.NextRoomId;
         var sceneConfigId = self.Scene.SceneConfigId;
         var roomId = RoomIdHelper.CreateRoomId(sceneConfigId, roomSeq);
-        while (self.RoomScenes.ContainsKey(roomId))
+        while (self.Rooms.ContainsKey(roomId))
         {
             roomSeq++;
             roomId = RoomIdHelper.CreateRoomId(sceneConfigId, roomSeq);
         }
 
         self.NextRoomId = roomSeq + 1;
-        return await self.CreateRoom(roomId, playerCount);
+        return FTask<RoomComponent>.FromResult(self.CreateRoom(roomId, playerCount));
     }
 
     /// <summary>
-    /// 获取指定房间的子场景。
+    /// 获取指定房间。
     /// </summary>
     /// <param name="self">房间管理组件。</param>
     /// <param name="roomId">业务房间 ID。</param>
-    /// <returns>存在则返回房间子场景，否则返回 null。</returns>
-    public static SubScene? Get(this RoomManagerComponent self, int roomId)
-        => self.RoomScenes.TryGetValue(roomId, out var roomScene) ? roomScene : null;
+    /// <returns>存在则返回房间实体，否则返回 null。</returns>
+    public static RoomComponent? Get(this RoomManagerComponent self, int roomId)
+        // EntityReference 取值时核对 PeerId，房间已销毁时得到 null。
+        => self.Rooms.TryGetValue(roomId, out var room) ? room.Value : null;
 
     /// <summary>
-    /// 尝试获取指定房间的子场景。
+    /// 尝试获取指定房间。
     /// </summary>
     /// <param name="self">房间管理组件。</param>
     /// <param name="roomId">业务房间 ID。</param>
-    /// <param name="roomScene">输出的房间子场景。</param>
+    /// <param name="room">输出的房间实体。</param>
     /// <returns>查找到房间时返回 true。</returns>
-    public static bool TryGet(this RoomManagerComponent self, int roomId, [NotNullWhen(true)] out SubScene? roomScene)
-        => self.RoomScenes.TryGetValue(roomId, out roomScene);
+    public static bool TryGet(this RoomManagerComponent self, int roomId, [NotNullWhen(true)] out RoomComponent? room)
+    {
+        room = self.Get(roomId);
+        return room != null;
+    }
 
     /// <summary>
-    /// 创建一个房间子场景，并在其上挂载房间组件和帧同步组件。
+    /// 创建一个房间，并在其上挂载帧同步组件。
     /// </summary>
     /// <param name="self">房间管理组件。</param>
     /// <param name="roomId">业务房间 ID。</param>
     /// <param name="playerCount">房间初始玩家数量。</param>
-    /// <returns>已存在则返回已有房间，否则返回新创建的房间子场景。</returns>
+    /// <returns>已存在则返回已有房间，否则返回新创建的房间实体。</returns>
     /// <exception cref="ArgumentOutOfRangeException">roomId 或 playerCount 非法时抛出。</exception>
-    public static async FTask<SubScene> CreateRoom(this RoomManagerComponent self, int roomId, int playerCount)
+    public static RoomComponent CreateRoom(this RoomManagerComponent self, int roomId, int playerCount)
     {
         if (roomId <= 0)
         {
@@ -89,42 +96,30 @@ public static class RoomManagerComponentSystem
             throw new ArgumentOutOfRangeException(nameof(playerCount), playerCount, "playerCount must be greater than zero.");
         }
 
-        if (self.TryGet(roomId, out var roomScene))
+        if (self.TryGet(roomId, out var room))
         {
-            return roomScene;
+            return room;
         }
 
-        var scene = self.Scene;
-        using (await scene.CoroutineLockComponent.Wait(CoroutineLockType.RoomCreateLock, roomId, "RoomManagerComponentSystem.CreateRoom", 10000))
+        // 同一个 Scene 的逻辑都在一条线程上执行，这里不需要再加锁。
+        room = Entity.Create<RoomComponent>(self.Scene);
+        room.RoomId = roomId;
+        room.RoomSeq = RoomIdHelper.GetRoomSeq(roomId);
+        room.MaxPlayerCount = playerCount;
+        room.CreateTime = TimeHelper.Now;
+
+        var frameSyncComponent = room.AddComponent<FrameSyncComponent>();
+        frameSyncComponent.FrameID = 0;
+        frameSyncComponent.PlayerCount = 0;
+
+        self.Rooms.Add(roomId, room);
+        var roomSeq = RoomIdHelper.GetRoomSeq(roomId);
+        if (self.NextRoomId <= roomSeq)
         {
-            if (self.TryGet(roomId, out roomScene))
-            {
-                return roomScene;
-            }
-
-            roomScene = await Scene.CreateSubScene(scene, SceneType.Game, async (subScene, parentScene) =>
-            {
-                var roomComponent = subScene.AddComponent<RoomComponent>();
-                roomComponent.RoomId = roomId;
-                roomComponent.RoomSeq = RoomIdHelper.GetRoomSeq(roomId);
-                roomComponent.MaxPlayerCount = playerCount;
-                roomComponent.CreateTime = TimeHelper.Now;
-
-                var frameSyncComponent = subScene.AddComponent<FrameSyncComponent>();
-                frameSyncComponent.FrameID = 0;
-                frameSyncComponent.PlayerCount = 0;
-
-                await FTask.CompletedTask;
-            });
-
-            self.RoomScenes.Add(roomId, roomScene);
-            var roomSeq = RoomIdHelper.GetRoomSeq(roomId);
-            if (self.NextRoomId <= roomSeq)
-            {
-                self.NextRoomId = roomSeq + 1;
-            }
-            return roomScene;
+            self.NextRoomId = roomSeq + 1;
         }
+
+        return room;
     }
 
     /// <summary>
@@ -132,18 +127,19 @@ public static class RoomManagerComponentSystem
     /// </summary>
     /// <param name="self">房间管理组件。</param>
     /// <param name="roomId">业务房间 ID。</param>
-    /// <param name="dispose">是否同时销毁房间子场景。</param>
+    /// <param name="dispose">是否同时销毁房间实体。</param>
     /// <returns>删除成功时返回 true。</returns>
     public static bool Remove(this RoomManagerComponent self, int roomId, bool dispose = true)
     {
-        if (!self.RoomScenes.Remove(roomId, out var roomScene))
+        if (!self.Rooms.Remove(roomId, out var room))
         {
             return false;
         }
 
         if (dispose)
         {
-            roomScene.Dispose();
+            var entity = room.Value;
+            entity?.Dispose();
         }
 
         return true;

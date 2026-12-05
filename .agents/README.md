@@ -5,7 +5,10 @@
 - `skills/dgame-dev/SKILL.md`：DGame Unity 业务与架构
 - `skills/luban-dev/SKILL.md`：Luban 配置、校验与导表
 - `skills/unity-cli/SKILL.md`：原生 MCP / Unity CLI 操作、连接与验证
-- `skills/fantasy-net/SKILL.md`：Fantasy 服务端与 Unity 客户端、ECS、协议、Roaming、事件、数据库与分布式运行时
+- `skills/fantasy/SKILL.md`：Fantasy 服务端与客户端、实体、协议、Roaming、事件与数据库
+- `skills/fantasy-setup/SKILL.md`：.NET 项目接入 Fantasy
+- `skills/fantasy-add-message/SKILL.md`：新增协议消息与双端导出
+- `skills/fantasy-unity/SKILL.md`：Unity 客户端连接、请求与推送订阅
 
 技能目录遵循 Agent Skills 结构：入口为 `SKILL.md`，详细资料放在 `references/`，可执行辅助脚本放在 `scripts/`。`agents/openai.yaml` 只提供 Codex 的界面元数据，不影响 Claude Code 读取 `SKILL.md`。
 
@@ -63,7 +66,7 @@ python .agents/scripts/workflow.py verify --profile full --test-filter GameLogic
 
 | Profile | 实际阶段 |
 |---|---|
-| docs | 四个项目技能的结构、引用与元数据检查，Python 回归 |
+| docs | 七个项目技能的结构、引用与元数据检查，Python 回归 |
 | code | docs 阶段加完整解决方案构建，检查项目源码是否已纳入生成工程 |
 | unity | 当前工程的能力发现、Editor 编译、指定筛选器的 EditMode 和 PlayMode 测试 |
 | full | docs、代码构建、Unity 阶段，加隔离的 standard/lazyload 导表回归；每种模式导出两次并比较产物清单与哈希 |

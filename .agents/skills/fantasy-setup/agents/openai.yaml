@@ -1,0 +1,6 @@
+interface:
+  display_name: "Fantasy Setup"
+  short_description: "接入或新建 Fantasy-Next 项目：安装包、入口、配置、协议目录与导出"
+  default_prompt: "使用 $fantasy-setup 区分 DGame 服务端扩展与独立 .NET 客户端，在实际加载程序集的进程初始化，保留已有的项目配置。"
+policy:
+  allow_implicit_invocation: true

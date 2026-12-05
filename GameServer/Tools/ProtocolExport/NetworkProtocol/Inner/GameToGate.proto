@@ -1,0 +1,11 @@
+option (NetworkProtocol) = "Game,Gate";
+
+message G2Gate_RoomPlayerInfoChangedMessage // IPeerMessage
+{
+    repeated UInt128 SessionPeerIds = 1;
+    int RoomId = 2;
+    int RoomSeq = 3;
+    int PlayerCount = 4;
+    repeated InnerRoomPlayerInfo PlayerInfos = 5;
+    long CaptainRoleId = 6;
+}

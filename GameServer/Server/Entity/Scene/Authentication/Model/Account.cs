@@ -1,10 +1,12 @@
 ﻿using Fantasy.Entitas;
+using MongoDB.Bson.Serialization.Attributes;
 
 namespace Fantasy;
 
 /// <summary>
 /// 账号实体
 /// </summary>
+[EntitySerialize(Database = true)]
 public sealed class Account : Entity
 {
     /// <summary>

@@ -1,0 +1,128 @@
+{
+  // 编辑器按这个文件提供补全和检查，不影响运行。
+  "$schema": "./Fantasy.schema.json",
+
+  "entityIdEpoch": "2026-01-01",
+
+  "network": { "maxMessageSize": 1048560 },
+  "session": { "idleTimeout": 8000, "idleInterval": 5000 },
+
+  // 游戏世界（区服）和它用到的数据库。
+  // 只有写了 "connection" 才会连接；带密码的连接串写成 "${环境变量名}"，从环境变量里取。
+  "worlds": [
+    {
+      // 账号数据
+      "id": 1,
+      "name": "AuthWorld",
+      "databases": [
+        { "name": "fantasy_auth", "type": "MongoDB", "connection": "mongodb://127.0.0.1", "default": true }
+      ]
+    },
+    {
+      // 游戏数据：玩家进度、道具
+      "id": 2,
+      "name": "GameWorld",
+      "databases": [
+        { "name": "fantasy_game", "type": "MongoDB", "connection": "mongodb://127.0.0.1", "default": true }
+      ]
+    },
+    {
+      // 日志数据：可容忍延迟，可丢
+      "id": 3,
+      "name": "LogWorld",
+      "databases": [
+        { "name": "fantasy_log", "type": "MongoDB", "connection": "mongodb://127.0.0.1", "default": true }
+      ]
+    }
+  ],
+
+  // 机器 → 进程 → Scene。
+  // 只有 Gate 和 Authentication 对客户端开放，所以只有它们写了 outer；Scene 的 id 会编进实体的 Id 里，上线后不要改。
+  "machines": [
+    {
+      "id": 1,
+      "outerIP": "127.0.0.1",
+      "outerBindIP": "127.0.0.1",
+      "innerBindIP": "127.0.0.1",
+      "processes": [
+        // 鉴权进程：2 个（CPU 密集型，避免过多竞争）。鉴权 Scene 的 Id 占 1001 - 1050。
+        {
+          "id": 1,
+          "scenes": [
+            { "id": 1000, "world": 1, "type": "Operations", "innerPort": 11000 },
+            { "id": 1001, "world": 1, "type": "Authentication", "innerPort": 11001, "outer": { "protocol": "KCP", "port": 20001 } },
+            { "id": 1002, "world": 1, "type": "Authentication", "innerPort": 11002, "outer": { "protocol": "KCP", "port": 20002 } }
+          ]
+        },
+        {
+          "id": 2,
+          "scenes": [
+            { "id": 1003, "world": 1, "type": "Authentication", "innerPort": 11003, "outer": { "protocol": "KCP", "port": 20003 } },
+            { "id": 1004, "world": 1, "type": "Authentication", "innerPort": 11004, "outer": { "protocol": "KCP", "port": 20004 } }
+          ]
+        },
+        // Address 服：1 个进程足够（轻量）。
+        {
+          "id": 2000,
+          "scenes": [
+            { "id": 1050, "world": 2, "type": "Address", "innerPort": 11100 }
+          ]
+        },
+        // 网关进程：4 个（IO 密集型）。Gate 的 Id 占 1051 - 1100。
+        {
+          "id": 2001,
+          "scenes": [
+            { "id": 1051, "world": 2, "type": "Gate", "innerPort": 11051, "outer": { "protocol": "KCP", "port": 20051 } },
+            { "id": 1052, "world": 2, "type": "Gate", "innerPort": 11052, "outer": { "protocol": "KCP", "port": 20052 } }
+          ]
+        },
+        {
+          "id": 2002,
+          "scenes": [
+            { "id": 1053, "world": 2, "type": "Gate", "innerPort": 11053, "outer": { "protocol": "KCP", "port": 20053 } },
+            { "id": 1054, "world": 2, "type": "Gate", "innerPort": 11054, "outer": { "protocol": "KCP", "port": 20054 } }
+          ]
+        },
+        {
+          "id": 2003,
+          "scenes": [
+            { "id": 1055, "world": 2, "type": "Gate", "innerPort": 11055, "outer": { "protocol": "KCP", "port": 20055 } },
+            { "id": 1056, "world": 2, "type": "Gate", "innerPort": 11056, "outer": { "protocol": "KCP", "port": 20056 } }
+          ]
+        },
+        {
+          "id": 2004,
+          "scenes": [
+            { "id": 1057, "world": 2, "type": "Gate", "innerPort": 11057, "outer": { "protocol": "KCP", "port": 20057 } },
+            { "id": 1058, "world": 2, "type": "Gate", "innerPort": 11058, "outer": { "protocol": "KCP", "port": 20058 } }
+          ]
+        },
+        // 游戏逻辑进程：4 个（CPU 密集型）。Game 的 Id 占 1101 - 1200。
+        {
+          "id": 3001,
+          "scenes": [
+            { "id": 1101, "world": 2, "type": "Game", "innerPort": 12001 }
+          ]
+        },
+        {
+          "id": 3002,
+          "scenes": [
+            { "id": 1102, "world": 2, "type": "Game", "innerPort": 12002 }
+          ]
+        },
+        {
+          "id": 3003,
+          "scenes": [
+            { "id": 1103, "world": 2, "type": "Game", "innerPort": 12003 }
+          ]
+        },
+        {
+          "id": 3004,
+          "scenes": [
+            { "id": 1104, "world": 2, "type": "Game", "innerPort": 12004 }
+          ]
+        }
+      ]
+    }
+  ]
+}

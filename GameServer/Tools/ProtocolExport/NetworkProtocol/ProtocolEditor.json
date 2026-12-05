@@ -1,0 +1,14 @@
+{
+  "targets": [
+    {
+      "destination": "Server",
+      "language": "cs",
+      "directory": "../../../Server/Entity/Generate/NetworkProtocol"
+    },
+    {
+      "destination": "Client",
+      "language": "cs",
+      "directory": "../../../../GameUnity/Assets/Scripts/HotFix/GameProto/Generate/NetworkProtocol"
+    }
+  ]
+}

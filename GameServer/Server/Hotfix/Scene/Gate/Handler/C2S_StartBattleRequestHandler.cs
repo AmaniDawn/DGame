@@ -1,11 +1,11 @@
 using System;
 using Fantasy;
-using Fantasy.Async;
+using Fantasy.Tasks;
 using Fantasy.Network;
-using Fantasy.Network.Interface;
 
 namespace Hotfix;
 
+[Message("Gate")]
 public sealed class C2S_StartBattleRequestHandler : MessageRPC<C2S_StartBattleRequest, S2C_StartBattleResponse>
 {
     protected override async FTask Run(Session session, C2S_StartBattleRequest request, S2C_StartBattleResponse response, Action reply)
@@ -38,11 +38,10 @@ public sealed class C2S_StartBattleRequestHandler : MessageRPC<C2S_StartBattleRe
             return;
         }
 
-        var innerResponse = await session.Scene.Call(gameSceneConfig.Address, new G2Game_StartBattleRequest
-        {
-            RoomId = roomId,
-            RoleId = playerData.Id,
-        });
+        var startRequest = G2Game_StartBattleRequest.Create();
+        startRequest.RoomId = roomId;
+        startRequest.RoleId = playerData.Id;
+        var innerResponse = await session.Scene.PeerMessenger.Call(gameSceneConfig.PeerId, startRequest);
 
         if (innerResponse is not G2Game_StartBattleResponse startBattleResponse)
         {
@@ -51,11 +50,11 @@ public sealed class C2S_StartBattleRequestHandler : MessageRPC<C2S_StartBattleRe
         }
 
         response.ErrorCode = startBattleResponse.ErrorCode;
-        if (startBattleResponse.ErrorCode != ErrorCode.SUCCESS || startBattleResponse.SessionRuntimeIds.Count == 0)
+        if (startBattleResponse.ErrorCode != ErrorCode.SUCCESS || startBattleResponse.SessionPeerIds.Count == 0)
         {
             return;
         }
 
-        session.Scene.BroadcastBattleLoading(startBattleResponse.SessionRuntimeIds);
+        session.Scene.BroadcastBattleLoading(startBattleResponse.SessionPeerIds);
     }
 }

@@ -1,7 +1,7 @@
 using System.Linq;
 using Fantasy;
+using Fantasy.ConfigTable;
 using GameProto;
-using Fantasy.Platform.Net;
 
 namespace Hotfix;
 
@@ -17,8 +17,8 @@ public static class RoomGateHelper
     /// <returns>目标 GameScene 配置；不存在时返回 null。</returns>
     public static SceneConfig? GetGameSceneConfig(this Scene scene)
     {
-        var worldConfigId = (int)SceneConfigData.Instance.Get((uint)scene.SceneConfigId).WorldConfigId;
-        return SceneConfigData.Instance.GetSceneBySceneType(worldConfigId, SceneType.Game).FirstOrDefault();
+        var worldConfigId = scene.SceneConfig.WorldConfigId;
+        return Config.Server.GetSceneBySceneType(worldConfigId, "Game").FirstOrDefault();
     }
 
     /// <summary>
@@ -29,7 +29,7 @@ public static class RoomGateHelper
     public static SceneConfig? GetGameSceneConfigByRoomId(int roomId)
     {
         var sceneConfigId = RoomIdHelper.GetSceneConfigId(roomId);
-        return SceneConfigData.Instance.TryGet((uint)sceneConfigId, out var config) ? config : null;
+        return Config.Server.TryGetScene((uint)sceneConfigId, out var config) ? config : null;
     }
 
     /// <summary>
@@ -39,19 +39,20 @@ public static class RoomGateHelper
     /// <param name="playerCount">房间最大玩家数量。</param>
     /// <returns>服内创建房间请求。</returns>
     public static G2Game_CreateRoomRequest ToCreateRoomRequest(this PlayerData playerData, int playerCount)
-        => new()
-        {
-            RoleId = playerData.Id,
-            AccountId = playerData.AccountID,
-            ServerId = playerData.ServerID,
-            SessionRuntimeId = playerData.SessionRuntimeId,
-            RoleName = playerData.RoleName,
-            HeadId = playerData.HeadID,
-            Sex = playerData.Sex,
-            Level = playerData.Level,
-            FightValue = playerData.FightValue,
-            PlayerCount = playerCount,
-        };
+    {
+        var request = G2Game_CreateRoomRequest.Create();
+        request.RoleId = playerData.Id;
+        request.AccountId = playerData.AccountID;
+        request.ServerId = playerData.ServerID;
+        request.SessionPeerId = playerData.Session.IsValid ? playerData.Session.Value.PeerId : 0;
+        request.RoleName = playerData.RoleName;
+        request.HeadId = playerData.HeadID;
+        request.Sex = playerData.Sex;
+        request.Level = playerData.Level;
+        request.FightValue = playerData.FightValue;
+        request.PlayerCount = playerCount;
+        return request;
+    }
 
     /// <summary>
     /// 将在线玩家数据转换为加入房间服内请求。
@@ -60,17 +61,18 @@ public static class RoomGateHelper
     /// <param name="roomId">房间 ID。</param>
     /// <returns>服内加入房间请求。</returns>
     public static G2Game_JoinRoomRequest ToJoinRoomRequest(this PlayerData playerData, int roomId)
-        => new()
-        {
-            RoomId = roomId,
-            RoleId = playerData.Id,
-            AccountId = playerData.AccountID,
-            ServerId = playerData.ServerID,
-            SessionRuntimeId = playerData.SessionRuntimeId,
-            RoleName = playerData.RoleName,
-            HeadId = playerData.HeadID,
-            Sex = playerData.Sex,
-            Level = playerData.Level,
-            FightValue = playerData.FightValue,
-        };
+    {
+        var request = G2Game_JoinRoomRequest.Create();
+        request.RoomId = roomId;
+        request.RoleId = playerData.Id;
+        request.AccountId = playerData.AccountID;
+        request.ServerId = playerData.ServerID;
+        request.SessionPeerId = playerData.Session.IsValid ? playerData.Session.Value.PeerId : 0;
+        request.RoleName = playerData.RoleName;
+        request.HeadId = playerData.HeadID;
+        request.Sex = playerData.Sex;
+        request.Level = playerData.Level;
+        request.FightValue = playerData.FightValue;
+        return request;
+    }
 }

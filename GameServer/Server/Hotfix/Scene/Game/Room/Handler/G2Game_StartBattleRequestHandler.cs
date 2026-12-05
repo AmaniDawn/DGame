@@ -1,11 +1,12 @@
 using System;
 using Fantasy;
-using Fantasy.Async;
-using Fantasy.Network.Interface;
+using Fantasy.Network;
+using Fantasy.Tasks;
 
 namespace Hotfix;
 
-public sealed class G2Game_StartBattleRequestHandler : AddressRPC<Scene, G2Game_StartBattleRequest, G2Game_StartBattleResponse>
+[Message("Game")]
+public sealed class G2Game_StartBattleRequestHandler : PeerRPC<Scene, G2Game_StartBattleRequest, G2Game_StartBattleResponse>
 {
     protected override async FTask Run(Scene entity, G2Game_StartBattleRequest request, G2Game_StartBattleResponse response, Action reply)
     {
@@ -15,14 +16,13 @@ public sealed class G2Game_StartBattleRequestHandler : AddressRPC<Scene, G2Game_
             return;
         }
 
-        if (!entity.TryGetRoom(request.RoomId, out var roomScene) || roomScene == null)
+        if (!entity.TryGetRoom(request.RoomId, out var roomComponent))
         {
             response.ErrorCode = ErrorCode.ROOM_NOT_FOUND;
             return;
         }
 
-        var roomComponent = roomScene.GetComponent<RoomComponent>();
-        if (roomComponent == null || !roomComponent.TryGetPlayer(request.RoleId, out _))
+        if (!roomComponent.TryGetPlayer(request.RoleId, out _))
         {
             response.ErrorCode = ErrorCode.ROOM_NOT_FOUND;
             return;

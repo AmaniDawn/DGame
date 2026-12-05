@@ -27,7 +27,7 @@ MonoBehaviour:
     - DGame.Runtime
     - Assembly-CSharp
     - DGame.AOT
-    - Fantasy.Unity
+    - Fantasy-Next.Unity
     additionalAssemblySearchPaths: []
     obfuscateObfuzRuntime: 0
   obfuscationPassSettings:

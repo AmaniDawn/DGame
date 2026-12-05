@@ -1,8 +1,6 @@
 ﻿using System.Collections.Generic;
 using DGame;
 using Fantasy;
-using Fantasy.Async;
-using Fantasy.Network;
 using UnityEngine;
 
 namespace GameLogic

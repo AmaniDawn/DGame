@@ -1,5 +1,5 @@
 ﻿using Fantasy;
-using Fantasy.Entitas.Interface;
+using Fantasy.Entitas;
 using ToolGood.Words;
 #pragma warning disable CS0618 // 类型或成员已过时
 

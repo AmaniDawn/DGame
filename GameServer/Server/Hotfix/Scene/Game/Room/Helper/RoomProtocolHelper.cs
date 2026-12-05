@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using Fantasy;
 using GameProto;
 
@@ -14,11 +15,12 @@ public static class RoomProtocolHelper
     /// <param name="roomComponent">房间组件。</param>
     /// <returns>客户端房间信息。</returns>
     public static CSRoomInfo ToCSRoomInfo(this RoomComponent roomComponent)
-        => new()
-        {
-            RoomId = roomComponent.RoomId,
-            RoomSeq = roomComponent.RoomSeq,
-        };
+    {
+        var roomInfo = CSRoomInfo.Create();
+        roomInfo.RoomId = roomComponent.RoomId;
+        roomInfo.RoomSeq = roomComponent.RoomSeq;
+        return roomInfo;
+    }
 
     /// <summary>
     /// 将房间玩家快照转换为客户端协议对象。
@@ -26,11 +28,12 @@ public static class RoomProtocolHelper
     /// <param name="playerInfo">玩家快照。</param>
     /// <returns>客户端玩家信息。</returns>
     public static CSRoomPlayerInfo ToCSRoomPlayerInfo(this RoomPlayerInfo playerInfo)
-        => new()
-        {
-            RoleId = (ulong)playerInfo.RoleId,
-            RoleName = playerInfo.RoleName,
-            Level = playerInfo.Level,
-            FightValue = playerInfo.FightValue,
-        };
+    {
+        var player = CSRoomPlayerInfo.Create();
+        player.RoleId = (ulong)playerInfo.RoleId;
+        player.RoleName = playerInfo.RoleName;
+        player.Level = playerInfo.Level;
+        player.FightValue = playerInfo.FightValue;
+        return player;
+    }
 }

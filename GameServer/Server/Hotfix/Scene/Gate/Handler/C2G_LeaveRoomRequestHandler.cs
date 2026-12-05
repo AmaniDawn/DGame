@@ -1,14 +1,14 @@
 using System;
 using Fantasy;
-using Fantasy.Async;
+using Fantasy.Tasks;
 using Fantasy.Network;
-using Fantasy.Network.Interface;
 
 namespace Hotfix;
 
 /// <summary>
 /// 处理客户端离开房间请求。
 /// </summary>
+[Message("Gate")]
 public sealed class C2G_LeaveRoomRequestHandler : MessageRPC<C2G_LeaveRoomRequest, G2C_LeaveRoomResponse>
 {
     protected override async FTask Run(Session session, C2G_LeaveRoomRequest request, G2C_LeaveRoomResponse response, Action reply)
@@ -43,11 +43,10 @@ public sealed class C2G_LeaveRoomRequestHandler : MessageRPC<C2G_LeaveRoomReques
             return;
         }
 
-        var innerResponse = await session.Scene.Call(gameSceneConfig.Address, new G2Game_LeaveRoomRequest
-        {
-            RoomId = roomId,
-            RoleId = playerData.Id,
-        });
+        var leaveRequest = G2Game_LeaveRoomRequest.Create();
+        leaveRequest.RoomId = roomId;
+        leaveRequest.RoleId = playerData.Id;
+        var innerResponse = await session.Scene.PeerMessenger.Call(gameSceneConfig.PeerId, leaveRequest);
 
         if (innerResponse is not G2Game_LeaveRoomResponse leaveRoomResponse)
         {

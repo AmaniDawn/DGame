@@ -1,10 +1,9 @@
-using System.Collections.Generic;
 using Fantasy.Entitas;
 
 namespace Fantasy;
 
 /// <summary>
-/// 房间子场景元数据组件，挂载在房间 SubScene 上。
+/// 房间实体，挂在 GameScene 下。
 /// </summary>
 public sealed class RoomComponent : Entity
 {

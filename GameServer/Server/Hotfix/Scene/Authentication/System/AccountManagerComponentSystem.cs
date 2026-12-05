@@ -1,7 +1,7 @@
 ﻿using System.Security.Cryptography;
 using System.Text;
 using Fantasy;
-using Fantasy.Async;
+using Fantasy.Tasks;
 using Fantasy.Entitas;
 using Fantasy.Helper;
 using GameProto;
@@ -35,7 +35,7 @@ public static class AccountManagerComponentSystem
             var waitForId = HashCodeHelper.ComputeHash64(username);
 
             // 异步协程锁
-            using (await scene.CoroutineLockComponent.Wait(CoroutineLockType.AccountRegisterLock, waitForId, "AccountManagerComponentSystem.Register", 10000))
+            using (await scene.CoroutineLockScheduler.Wait(CoroutineLockType.AccountRegisterLock, waitForId, "AccountManagerComponentSystem.Register", 10000))
             {
                 if (await worldDataBase.Exist<Account>(d => d.Username == username))
                 {
@@ -47,7 +47,7 @@ public static class AccountManagerComponentSystem
                 var hashPassword = Md5Format(password);
 
                 // 创角新账号 并持久化到数据库
-                using var account = Entity.Create<Account>(scene, true, true);
+                using var account = Entity.Create<Account>(scene, isPool: false);
 
                 account.Username = username;
                 account.Password = hashPassword;

@@ -1,8 +1,7 @@
-﻿using Fantasy;
-using Fantasy.Async;
+using Fantasy;
+using Fantasy.Tasks;
 using Fantasy.Helper;
 using Fantasy.Network;
-using Fantasy.Network.Interface;
 using GameProto;
 
 // ReSharper disable NotAccessedVariable
@@ -11,6 +10,7 @@ using GameProto;
 
 namespace Hotfix;
 
+[Message("Gate")]
 public sealed class C2G_LoginRequestHandler : MessageRPC<C2G_LoginRequest, G2C_LoginResponse>
 {
     protected override async FTask Run(Session session, C2G_LoginRequest request, G2C_LoginResponse response, Action reply)
@@ -43,17 +43,17 @@ public sealed class C2G_LoginRequestHandler : MessageRPC<C2G_LoginRequest, G2C_L
         if (playerManagerComponent.TryGet(accountId, request.ServerID, out var playerData))
         {
             // 只要发送了登录协议 就取消账号实体的延迟下线操作
-            playerData.CancelDestroyTimeout();
-            // 如果存在 要进行顶号或者重登、断线重连等流程
-            // 在Gate缓存存在该账号
-            if (session.RuntimeId == playerData.SessionRuntimeId)
+            playerData.CancelOfflineTimeout();
+
+            var oldSession = playerData.Session.Value;
+            if (oldSession == session)
             {
                 // 1.同一个客户端发送重复登录请求
                 response.ErrorCode = ErrorCode.LOGIN_ACCOUNT_ALREADY_ONLINE;
                 return;
             }
 
-            if (scene.TryGetEntity<Session>(playerData.SessionRuntimeId, out var oldSession))
+            if (oldSession != null)
             {
                 var oldPlayerDataFlagComponent = oldSession.GetComponent<PlayerDataFlagComponent>();
                 // 2.客户端断线重连
@@ -61,8 +61,15 @@ public sealed class C2G_LoginRequestHandler : MessageRPC<C2G_LoginRequest, G2C_L
                 // 先给旧的客户端通知重登消息 再给
                 // 旧客户端连接设置一个延迟销毁
                 oldPlayerDataFlagComponent?.SetPlayerData(null);
-                oldSession.Send(new G2C_RepeatLogin());
-                oldSession.SetLifeTime(TbFuncParamConfig.OldSessionLifeTime);
+                oldSession.Send(G2C_RepeatLogin.Create());
+                // 稍后再关闭旧连接，给重复登录通知留出发送的时间。
+                session.Scene.TimerScheduler.OnceTimer(TbFuncParamConfig.OldSessionLifeTime, () =>
+                {
+                    if (!oldSession.IsDisposed)
+                    {
+                        oldSession.Dispose();
+                    }
+                });
 
                 var newPlayerDataFlagComponent = session.AddComponent<PlayerDataFlagComponent>();
                 newPlayerDataFlagComponent.SetPlayerData(playerData);
@@ -93,7 +100,7 @@ public sealed class C2G_LoginRequestHandler : MessageRPC<C2G_LoginRequest, G2C_L
         // 记录玩家上线时间
         playerData.LastLoginTime = TimeHelper.Now;
         // 记录客户端的Session
-        playerData.RecordSession(session.RuntimeId);
+        playerData.RecordSession(session);
 
         if (session.GetComponent<PlayerDataFlagComponent>() == null)
         {

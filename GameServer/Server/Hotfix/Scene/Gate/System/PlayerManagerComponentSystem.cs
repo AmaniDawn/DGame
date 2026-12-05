@@ -1,7 +1,6 @@
 ﻿using Fantasy;
-using Fantasy.Async;
+using Fantasy.Tasks;
 using Fantasy.Entitas;
-using Fantasy.Entitas.Interface;
 using Fantasy.Helper;
 using GameProto;
 
@@ -98,7 +97,7 @@ public static class PlayerManagerComponentSystem
         var scene = self.Scene;
         var createLockKey = GetCreateLockKey(accountID, serverID);
 
-        using (await scene.CoroutineLockComponent.Wait(CoroutineLockType.PlayerDataCreateLock, createLockKey, "PlayerManagerComponentSystem.Create", 10000))
+        using (await scene.CoroutineLockScheduler.Wait(CoroutineLockType.PlayerDataCreateLock, createLockKey, "PlayerManagerComponentSystem.Create", 10000))
         {
             if (self.TryGet(accountID, serverID, out playerData))
             {
@@ -113,9 +112,9 @@ public static class PlayerManagerComponentSystem
             if (playerData == null)
             {
                 // 角色名唯一性在全局维度保证，生成名字和插库需要串行化
-                using (await scene.CoroutineLockComponent.Wait(CoroutineLockType.PlayerRoleNameLock, 0, "PlayerManagerComponentSystem.CreateRoleName", 10000))
+                using (await scene.CoroutineLockScheduler.Wait(CoroutineLockType.PlayerRoleNameLock, 0, "PlayerManagerComponentSystem.CreateRoleName", 10000))
                 {
-                    playerData = Entity.Create<PlayerData>(scene, true, true);
+                    playerData = Entity.Create<PlayerData>(scene);
                     playerData.AccountID = accountID;
                     playerData.ServerID = serverID;
                     playerData.Initialize();

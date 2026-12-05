@@ -1,14 +1,14 @@
 using System;
 using Fantasy;
-using Fantasy.Async;
+using Fantasy.Tasks;
 using Fantasy.Network;
-using Fantasy.Network.Interface;
 
 namespace Hotfix;
 
 /// <summary>
 /// 处理客户端创建房间请求。
 /// </summary>
+[Message("Gate")]
 public sealed class C2G_CreateRoomRequestHandler : MessageRPC<C2G_CreateRoomRequest, G2C_CreateRoomResponse>
 {
     protected override async FTask Run(Session session, C2G_CreateRoomRequest request, G2C_CreateRoomResponse response, Action reply)
@@ -46,7 +46,7 @@ public sealed class C2G_CreateRoomRequestHandler : MessageRPC<C2G_CreateRoomRequ
             return;
         }
 
-        var innerResponse = await session.Scene.Call(gameSceneConfig.Address, playerData.ToCreateRoomRequest(request.PlayerCount));
+        var innerResponse = await session.Scene.PeerMessenger.Call(gameSceneConfig.PeerId, playerData.ToCreateRoomRequest(request.PlayerCount));
         if (innerResponse is not G2Game_CreateRoomResponse createRoomResponse)
         {
             response.ErrorCode = ErrorCode.ROOM_CREATE_FAILED;
@@ -67,7 +67,7 @@ public sealed class C2G_CreateRoomRequestHandler : MessageRPC<C2G_CreateRoomRequ
             CaptainRoleId = (ulong)createRoomResponse.CaptainRoleId,
         };
         response.PlayerCount = createRoomResponse.PlayerCount;
-        response.PlayerInfos = createRoomResponse.PlayerInfos.ToCSRoomPlayerInfos();
+        response.PlayerInfos.AddRange(createRoomResponse.PlayerInfos.ToCSRoomPlayerInfos());
         playerDataFlagComponent.SetRoom(createRoomResponse.RoomId);
     }
 }

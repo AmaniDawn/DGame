@@ -1,6 +1,6 @@
 using Fantasy;
-using Fantasy.Async;
-using Fantasy.Entitas.Interface;
+using Fantasy.Tasks;
+using Fantasy.Entitas;
 using Fantasy.Helper;
 using Fantasy.Network;
 using GameProto;
@@ -111,7 +111,8 @@ public static class PlayerFuncOpenComponentSystem
 
     public static async FTask NotifyNewOpenFuncs(this PlayerData self, IEnumerable<int> newOpenFuncList)
     {
-        if (!self.Scene.TryGetEntity<Session>(self.SessionRuntimeId, out var session))
+        var session = self.Session.Value;
+        if (session == null)
         {
             await FTask.CompletedTask;
             return;

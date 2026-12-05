@@ -1,0 +1,15 @@
+option (NetworkProtocol) = "Gate";
+
+message C2G_QueryFuncOpenListRequest // IRequest,G2C_QueryFuncOpenListResponse
+{
+}
+
+message G2C_QueryFuncOpenListResponse // IResponse
+{
+    repeatedList int OpenFuncList = 1; /// 已开放功能ID列表
+}
+
+message G2C_FuncOpenNotify // IMessage
+{
+    repeatedList int NewOpenFuncList = 1; /// 新增开放的功能ID列表
+}

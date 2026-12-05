@@ -10,14 +10,14 @@
 - Unity 工程位于 `GameUnity/`，其工程级规则见 [GameUnity/AGENTS.md](GameUnity/AGENTS.md)。
 - Fantasy 服务端工程位于 `GameServer/`，其工程级规则见 [GameServer/AGENTS.md](GameServer/AGENTS.md)。
 - Claude Code 与 Codex 共用 `.agents/skills/` 下的 Agent Skills；技能和 Workflow 不再维护第二套入口。
-- 本项目特有的 Fantasy 服务端与 Unity 客户端开发、ECS、协议、Roaming、事件、数据库和分布式运行时规则位于 `.agents/skills/fantasy-net/`。
+- 本项目特有的 Fantasy 服务端与 Unity 客户端开发、ECS、协议、Roaming、事件、数据库和分布式运行时规则位于 `.agents/skills/fantasy/`。
 - 不回滚用户已有改动，不删除与当前任务无关的文件。
 
 ## 工作方式
 
 1. 先阅读相关实现和 `git status`，确认已有改动边界。
 2. 按任务影响范围选择验证方式；跨模块、高风险或多阶段任务先明确目标和验收条件。
-3. 读取对应 skill 的 `SKILL.md` 及必要的 reference。配置表、Excel、导表脚本和 `GameConfig/` 数据优先使用 `.agents/skills/luban-dev/`；Fantasy 相关任务优先使用 `.agents/skills/fantasy-net/SKILL.md`。
+3. 读取对应 skill 的 `SKILL.md` 及必要的 reference。配置表、Excel、导表脚本和 `GameConfig/` 数据优先使用 `.agents/skills/luban-dev/`；Fantasy 相关任务优先使用 `.agents/skills/fantasy/SKILL.md`。
 4. 源码用代码编辑工具修改；Unity 操作使用 Unity CLI 原生 MCP 工具或 `unity command`，入口选择和工程核对见 `unity-cli` 技能。Workflow 按需用于组合验证、CI 和配置导表。完成后执行与变更匹配的检查，并报告实际结果、限制和剩余风险。
 5. 当 reference 与源码冲突时，使用 `rg` 核对实际签名和调用点，优先信任当前源码，并记录冲突位置。
 
@@ -40,7 +40,14 @@
 
 ### 项目特有技能路由
 
-涉及 Fantasy 服务端 / Unity 客户端、ECS、协议、Roaming、跨服事件、HTTP、数据库或分布式运行时架构时，读取 `.agents/skills/fantasy-net/SKILL.md` 及其对应 reference；该 skill 适用于本仓库的 `GameServer/`、`GameUnity/Assets/Scripts/HotFix/Fantasy.Unity/`、`GameUnity/Assets/Scripts/HotFix/GameBattle/` 和协议工具链。
+涉及 Fantasy 服务端 / Unity 客户端、实体、协议、消息处理器、服务器间通信、Roaming、HTTP、数据库或分布式运行时架构时，读取 `.agents/skills/fantasy/SKILL.md` 及其对应 reference；该 skill 适用于本仓库的 `GameServer/`、`GameUnity/Assets/Scripts/HotFix/Fantasy-Next.Unity/`、`GameUnity/Assets/Scripts/HotFix/GameLogic/` 和协议工具链。按任务再配合读取：
+
+| 任务 | 追加读取 |
+|------|----------|
+| 把 Fantasy 接入新的 .NET 项目或解决方案 | `.agents/skills/fantasy-setup/SKILL.md` |
+| 新增一条协议消息（定义、导出、两端处理器） | `.agents/skills/fantasy-add-message/SKILL.md` |
+| Unity 客户端的连接、推送处理、程序集登记 | `.agents/skills/fantasy-unity/SKILL.md` |
+
 ## 设计与实现原则
 
 1. **精简界面**（适用于界面和交互任务）：删除多余的标语、说明文字和次要标签。删除后若界面难以理解，应先重新设计布局或信息结构，不用文字堆叠弥补结构问题。

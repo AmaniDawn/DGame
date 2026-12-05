@@ -1,0 +1,6 @@
+interface:
+  display_name: "Fantasy Unity"
+  short_description: "DGame 的 Fantasy-Next 客户端：热更程序集、连接、推送订阅和 RPC"
+  default_prompt: "使用 $fantasy-unity，按 DGame 的 GameClient 热更程序集注册、RegisterMsgHandler<T> 推送订阅及 RPC 响应释放约定完成客户端任务。"
+policy:
+  allow_implicit_invocation: true

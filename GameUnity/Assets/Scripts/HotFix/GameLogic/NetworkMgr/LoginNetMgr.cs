@@ -1,7 +1,7 @@
 using DGame;
 using Fantasy;
-using Fantasy.Async;
-using Fantasy.Network.Interface;
+using Fantasy.Network;
+using Fantasy.Tasks;
 using GameProto;
 
 namespace GameLogic
@@ -10,18 +10,13 @@ namespace GameLogic
     {
         public override void OnInit()
         {
-            GameClient.Instance.RegisterMsgHandler(OuterOpcode.G2C_RepeatLogin, OnRepeatLoginNotify);
+            GameClient.Instance.RegisterMsgHandler<G2C_RepeatLogin>(OnRepeatLoginNotify);
         }
 
         #region 服务器下发消息
 
-        private void OnRepeatLoginNotify(IMessage obj)
+        private void OnRepeatLoginNotify(G2C_RepeatLogin message)
         {
-            if (obj is not G2C_RepeatLogin)
-            {
-                return;
-            }
-
             GameModule.UIModule.ShowErrorTipsUI(G.R("账号在别处登录"));
             // GameClient.Instance.Disconnect();
             GameModule.UIModule.CloseAllWindows();
@@ -35,17 +30,20 @@ namespace GameLogic
         public async FTask RegisterRequest(string username, string password)
         {
             GameClient.Instance.Disconnect();
-            await GameClient.Instance.ConnectAsync(TbFuncParamConfig.AuthenticationAddress, TbFuncParamConfig.AuthenticationPort);
-            GameClient.Instance.Status = GameClientStatus.StatusRegister;
-            var response = await GameClient.Instance.Call(new C2A_RegisterRequest
+            if (!await GameClient.Instance.ConnectAsync(TbFuncParamConfig.AuthenticationAddress, TbFuncParamConfig.AuthenticationPort))
             {
-                UserName = username,
-                Password = password
-            });
+                return;
+            }
+
+            GameClient.Instance.Status = GameClientStatus.StatusRegister;
+            var request = C2A_RegisterRequest.Create();
+            request.UserName = username;
+            request.Password = password;
+            using var response = await GameClient.Instance.Call(request);
             OnRegisterResponse(response);
         }
 
-        private void OnRegisterResponse(IMessage message)
+        private void OnRegisterResponse(IResponse message)
         {
             if (message is not A2C_RegisterResponse response)
             {
@@ -68,18 +66,20 @@ namespace GameLogic
 
         public async FTask LoginAuthRequest(string username, string password)
         {
-            await GameClient.Instance.ConnectAsync(TbFuncParamConfig.AuthenticationAddress, TbFuncParamConfig.AuthenticationPort);
-            GameClient.Instance.Status = GameClientStatus.StatusLogin;
-            var response = await GameClient.Instance.Call(new C2A_LoginRequest
+            if (!await GameClient.Instance.ConnectAsync(TbFuncParamConfig.AuthenticationAddress, TbFuncParamConfig.AuthenticationPort))
             {
-                UserName = username,
-                Password = password
-            });
+                return;
+            }
 
+            GameClient.Instance.Status = GameClientStatus.StatusLogin;
+            var request = C2A_LoginRequest.Create();
+            request.UserName = username;
+            request.Password = password;
+            using var response = await GameClient.Instance.Call(request);
             OnLoginAuthResponse(response);
         }
 
-        private void OnLoginAuthResponse(IMessage message)
+        private void OnLoginAuthResponse(IResponse message)
         {
             if (message is not A2C_LoginResponse response)
             {
@@ -122,17 +122,20 @@ namespace GameLogic
                 return;
             }
 
-            await GameClient.Instance.ConnectAsync(curSveInfo.Address, curSveInfo.Port);
-            GameClient.Instance.Status = GameClientStatus.StatusLogin;
-            var response = (G2C_LoginResponse)await GameClient.Instance.Call(new C2G_LoginRequest
+            if (!await GameClient.Instance.ConnectAsync(curSveInfo.Address, curSveInfo.Port))
             {
-                Token = quickAuthSaveData.Token,
-                ServerID = curSveInfo.ServerID
-            });
+                return;
+            }
+
+            GameClient.Instance.Status = GameClientStatus.StatusLogin;
+            var request = C2G_LoginRequest.Create();
+            request.Token = quickAuthSaveData.Token;
+            request.ServerID = curSveInfo.ServerID;
+            using var response = await GameClient.Instance.Call(request);
             OnLoginGateResponse(response);
         }
 
-        private void OnLoginGateResponse(IMessage message)
+        private void OnLoginGateResponse(IResponse message)
         {
             if (message is not G2C_LoginResponse response)
             {
@@ -145,7 +148,6 @@ namespace GameLogic
                 return;
             }
 
-            GameClient.Instance.StartHeartbeat();
             GameClient.Instance.Status = GameClientStatus.StatusEnter;
             // _ = BattleNetMgr.Instance;
             DataCenterSys.Instance.SetCurPlayerData(response.PlayerData);

@@ -6,6 +6,7 @@ namespace Fantasy;
 /// <summary>
 /// 数据库前置版本的记录实体
 /// </summary>
+[EntitySerialize(Database = true)]
 public sealed class DbVersion : Entity
 {
     /// <summary>

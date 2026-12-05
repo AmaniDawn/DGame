@@ -1,6 +1,6 @@
 ﻿using Fantasy;
-using Fantasy.Async;
-using Fantasy.Entitas.Interface;
+using Fantasy.Tasks;
+using Fantasy.Entitas;
 using Fantasy.Helper;
 using Fantasy.Network;
 using GameProto;
@@ -14,7 +14,8 @@ public sealed class PlayerDataDestroySystem : DestroySystem<PlayerData>
 {
     protected override void Destroy(PlayerData self)
     {
-        self.SessionRuntimeId = 0;
+        self.Session = default;
+        self.OfflineTimerId = 0;
         self.AccountID = 0;
         self.ServerID = 0;
         self.RoleName = string.Empty;
@@ -41,15 +42,28 @@ public sealed class PlayerDataDestroySystem : DestroySystem<PlayerData>
 public static class PlayerDataSystem
 {
     /// <summary>
-    /// 记录客户端的Session
+    /// 记录玩家当前所在的 Session
     /// </summary>
     /// <param name="self"></param>
-    /// <param name="sessionRuntimeId"></param>
-    public static void RecordSession(this PlayerData self, long sessionRuntimeId)
+    /// <param name="session"></param>
+    public static void RecordSession(this PlayerData self, Session session)
     {
-        self.SessionRuntimeId = sessionRuntimeId;
+        self.Session = session;
     }
-    
+
+    /// <summary>
+    /// 取消延迟下线
+    /// </summary>
+    /// <param name="self"></param>
+    public static void CancelOfflineTimeout(this PlayerData self)
+    {
+        var timerId = self.OfflineTimerId;
+        if (self.Scene.TimerScheduler.Remove(ref timerId))
+        {
+            self.OfflineTimerId = 0;
+        }
+    }
+
     /// <summary>
     /// 账号上线逻辑
     /// </summary>
@@ -58,27 +72,17 @@ public static class PlayerDataSystem
     {
         await FTask.CompletedTask;
     }
-    
+
     /// <summary>
     /// 账号下线逻辑
     /// </summary>
     /// <param name="self"></param>
-    /// <param name="timeOut">延迟下线时间</param>
+    /// <param name="timeOut">延迟下线时间，0 表示立即下线</param>
     public static async FTask Offline(this PlayerData self, int timeOut = 0)
     {
-        var scene = self.Scene;
-        var playerManagerComponent = scene.GetComponent<PlayerManagerComponent>();
-
-        if (!playerManagerComponent.TryGet(self.AccountID, self.ServerID, out var playerData))
+        // 已经在延迟下线的计时中，不重复安排
+        if (timeOut > 0 && self.OfflineTimerId != 0)
         {
-            // 如果缓存中没有 表示已经下线或根本不存在账号
-            Log.Warning($"PlayerDataSystem Offline fail accountID: {self.AccountID} serverID: {self.ServerID} not found");
-            return;
-        }
-
-        if (!scene.TryGetEntity<Session>(self.SessionRuntimeId, out _))
-        {
-            Log.Warning($"PlayerDataSystem Offline fail Session: {self.SessionRuntimeId} not found");
             return;
         }
 
@@ -88,20 +92,40 @@ public static class PlayerDataSystem
             await self.InternalOffline();
             return;
         }
-        // 延迟下线
-        playerData.SetDestroyTimeout(timeOut, self.InternalOffline);
+
+        // 延迟下线：到时间后如果玩家还没有重新登录，再执行下线
+        var playerData = self;
+        self.OfflineTimerId = self.Scene.TimerScheduler.OnceTimer(timeOut, () =>
+        {
+            playerData.OfflineTimerId = 0;
+            playerData.InternalOffline().Coroutine();
+        });
     }
-    
+
     /// <summary>
     /// 内部下线方法
     /// </summary>
     /// <param name="self"></param>
     private static async FTask InternalOffline(this PlayerData self)
     {
+        var scene = self.Scene;
+        if (!scene.GetComponent<PlayerManagerComponent>().TryGet(self.AccountID, self.ServerID, out _))
+        {
+            // 如果缓存中没有 表示已经下线或根本不存在账号
+            Log.Warning($"PlayerDataSystem Offline fail accountID: {self.AccountID} serverID: {self.ServerID} not found");
+            return;
+        }
+
+        // 延迟期间玩家重新登录了，Session 又有效，不再下线。
+        if (self.Session.IsValid)
+        {
+            return;
+        }
+
         // 保存当前账号数据到数据库
-        await self.Scene.World.Database.Save(self);
+        await scene.World.Database.Save(self);
         // 在缓存中移除自己 并执行自己的Dispose销毁方法
-        self.Scene.GetComponent<PlayerManagerComponent>().Remove(self);
+        scene.GetComponent<PlayerManagerComponent>().Remove(self);
     }
 
     /// <summary>

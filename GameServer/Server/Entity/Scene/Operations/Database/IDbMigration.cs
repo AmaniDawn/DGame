@@ -1,4 +1,4 @@
-using Fantasy.Async;
+using Fantasy.Tasks;
 using Fantasy.Database;
 
 namespace Fantasy;

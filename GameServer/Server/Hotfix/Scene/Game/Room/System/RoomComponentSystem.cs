@@ -1,6 +1,6 @@
 using System;
 using Fantasy;
-using Fantasy.Entitas.Interface;
+using Fantasy.Entitas;
 using Fantasy.Helper;
 using System.Diagnostics.CodeAnalysis;
 
@@ -47,7 +47,7 @@ public static class RoomComponentSystem
             RoleId = roleId,
             AccountId = playerData.AccountID,
             ServerId = playerData.ServerID,
-            SessionRuntimeId = playerData.SessionRuntimeId,
+            SessionPeerId = playerData.Session.IsValid ? playerData.Session.Value.PeerId : 0,
             RoleName = playerData.RoleName,
             HeadId = playerData.HeadID,
             Sex = playerData.Sex,

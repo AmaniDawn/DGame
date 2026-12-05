@@ -30,7 +30,7 @@
 | 红点系统 | `../.agents/skills/dgame-dev/references/reddot-system.md` |
 | 命名、UI 节点前缀、代码规范 | `../.agents/skills/dgame-dev/references/naming-rules.md` |
 | 排障 | `../.agents/skills/dgame-dev/references/troubleshooting.md` |
-| Fantasy Unity 客户端、Session/连接、消息 Handler、Fantasy ECS、协议和 Roaming | `../.agents/skills/fantasy-net/SKILL.md`；按主题读取 `../.agents/skills/fantasy-net/references/unity/`、`references/ecs/`、`references/protocol/`、`references/server/roaming/`；影响服务端协议或 Handler 时同时读取 `../GameServer/AGENTS.md` |
+| Fantasy Unity 客户端、Session/连接、消息处理器、协议和 Roaming | `../.agents/skills/fantasy-unity/SKILL.md`（客户端接入）和 `../.agents/skills/fantasy/SKILL.md`（框架规则与 reference 索引）；新增协议消息时读取 `../.agents/skills/fantasy-add-message/SKILL.md`；影响服务端协议或 Handler 时同时读取 `../GameServer/AGENTS.md` |
 | Unity CLI / MCP | `../.agents/skills/unity-cli/SKILL.md`；组合验证按需使用 `../.agents/scripts/workflow.py` |
 
 处理 DGame 代码时优先使用 `dgame-dev`；内容以当前源码、目录和 API 为准。配置表结构、Excel、导表脚本和 `GameConfig/` 数据优先使用 `luban-dev`，再使用 `dgame-dev` 处理运行时消费。
@@ -50,11 +50,13 @@
 
 ### Fantasy Unity 项目边界
 
-- Fantasy Unity 运行时与 WebSocket 实现位于 `Assets/Scripts/HotFix/Fantasy.Unity/Runtime`；编辑器设置、程序集链接和 `FANTASY_UNITY` / `FANTASY_WEBGL` 定义管理位于同目录的 `Editor/Runtime`。
-- 客户端连接、Session、网络请求和消息收发位于 `Assets/Scripts/HotFix/GameLogic`；战斗侧 Fantasy ECS 位于 `Assets/Scripts/HotFix/GameBattle`。
-- `Assets/Scripts/HotFix/GameProto/Generate/NetworkProtocol` 是协议导出产物；协议源和导出配置以仓库根目录 `GameServer/Tools/NetworkProtocol`、`GameServer/Tools/ProtocolExportTool/ExporterSettings.json` 为准，生成文件不得手改。
-- Fantasy 客户端异步逻辑使用 `FTask` 和 Fantasy Session/连接 API；涉及跨服路由时按 `fantasy-net` 的 Address、Roaming、SphereEvent 规则核对服务端对应实现。
-- 客户端协议、消息签名、Session/连接流程或消息 Handler 变更影响服务端时，必须同时读取 [GameServer/AGENTS.md](../GameServer/AGENTS.md)，核对服务端 Outer/Inner 协议、Handler、Scene 和端口配置。
+- Fantasy 客户端框架位于 `Assets/Scripts/HotFix/Fantasy-Next.Unity`，是上游包的热更源码副本。本地适配限于收发日志和客户端推送订阅；升级时按 `GameLogic/DataCenter/ReadMe.md` 合并带 `DGame 本地改动` 标记的代码。
+- 业务通过 `GameClient.Instance` 收发消息；在模块 `OnInit` 调用 `RegisterMsgHandler<T>` 即可订阅推送，不写转发 Handler。订阅跨 Session，优先于原生 Handler；无订阅时才走原生处理器。四条尚未实现玩法的战斗推送在 `GameLogic/NetworkMgr/BattleNetMgr.cs` 显式订阅。
+- `Assets/Scripts/HotFix/GameProto/Generate/NetworkProtocol` 是协议导出产物；协议源和导出配置以仓库根目录 `GameServer/Tools/ProtocolExport/NetworkProtocol`、`GameServer/Tools/ProtocolExport/ProtocolExport/Properties/launchSettings.json` 为准，生成文件不得手改。
+- 使用 Fantasy 的热更程序集是 `GameProto`（协议）和 `GameLogic`（业务订阅）。它们各自的 `csc.rsp`（内容为 `-define:FANTASY`）用来启用 Fantasy 的源码生成器，新增使用 Fantasy 的热更程序集时同样要加这个文件。
+- HybridCLR 热更程序集注册、推送订阅及 RPC 响应回收见 [fantasy-unity](../.agents/skills/fantasy-unity/SKILL.md)。
+- Fantasy 客户端异步逻辑使用 `FTask`（命名空间 `Fantasy.Tasks`）。所有 Fantasy 的调用都在 Unity 主线程执行。
+- 客户端协议、消息签名、Session/连接流程或消息处理器变更影响服务端时，必须同时读取 [GameServer/AGENTS.md](../GameServer/AGENTS.md)，核对服务端 Outer/Inner 协议、处理器、Scene 和端口配置。
 
 ## 验证入口
 

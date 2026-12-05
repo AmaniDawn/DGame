@@ -1,7 +1,7 @@
 using DGame;
 using Fantasy;
-using Fantasy.Async;
-using Fantasy.Network.Interface;
+using Fantasy.Network;
+using Fantasy.Tasks;
 using GameProto;
 
 namespace GameLogic
@@ -16,7 +16,7 @@ namespace GameLogic
         /// </summary>
         public override void OnInit()
         {
-            GameClient.Instance.RegisterMsgHandler(OuterOpcode.G2C_RoomPlayerInfoChangedNotify, OnRoomPlayerInfoChangedNotify);
+            GameClient.Instance.RegisterMsgHandler<G2C_RoomPlayerInfoChangedNotify>(OnRoomPlayerInfoChangedNotify);
         }
 
         /// <summary>
@@ -26,10 +26,9 @@ namespace GameLogic
         /// <returns>成功时返回 true。</returns>
         public async FTask<bool> CreateRoomRequest(int playerCount)
         {
-            var response = await GameClient.Instance.Call(new C2G_CreateRoomRequest
-            {
-                PlayerCount = playerCount
-            });
+            var request = C2G_CreateRoomRequest.Create();
+            request.PlayerCount = playerCount;
+            using var response = await GameClient.Instance.Call(request);
 
             if (response is not G2C_CreateRoomResponse createRoomResponse)
             {
@@ -53,10 +52,9 @@ namespace GameLogic
         /// <returns>成功时返回 true。</returns>
         public async FTask<bool> JoinRoomRequest(int roomId)
         {
-            var response = await GameClient.Instance.Call(new C2G_JoinRoomRequest
-            {
-                RoomId = roomId
-            });
+            var request = C2G_JoinRoomRequest.Create();
+            request.RoomId = roomId;
+            using var response = await GameClient.Instance.Call(request);
 
             if (response is not G2C_JoinRoomResponse joinRoomResponse)
             {
@@ -79,7 +77,8 @@ namespace GameLogic
         /// <returns>成功时返回 true。</returns>
         public async FTask<bool> LeaveRoomRequest()
         {
-            var response = await GameClient.Instance.Call(new C2G_LeaveRoomRequest());
+            using var response = await GameClient.Instance.Call(C2G_LeaveRoomRequest.Create());
+
             if (response is not G2C_LeaveRoomResponse leaveRoomResponse)
             {
                 return false;
@@ -98,15 +97,10 @@ namespace GameLogic
         /// <summary>
         /// 房间玩家信息变更推送。
         /// </summary>
-        /// <param name="message">服务器推送消息。</param>
-        private void OnRoomPlayerInfoChangedNotify(IMessage message)
+        /// <param name="message">服务器推送消息。回调返回后消息会被回收，这里只读取它的内容。</param>
+        private void OnRoomPlayerInfoChangedNotify(G2C_RoomPlayerInfoChangedNotify message)
         {
-            if (message is not G2C_RoomPlayerInfoChangedNotify notify)
-            {
-                return;
-            }
-
-            RoomDataMgr.Instance.SyncRoom(notify.RoomInfo, notify.PlayerCount, notify.PlayerInfos);
+            RoomDataMgr.Instance.SyncRoom(message.RoomInfo, message.PlayerCount, message.PlayerInfos);
         }
     }
 }

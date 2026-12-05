@@ -14,7 +14,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   projectName: Demo
   HotUpdateAssemblies:
-  - Fantasy.Unity.dll
+  - Fantasy-Next.Unity.dll
   - GameProto.dll
   - GameBattle.dll
   - GameLogic.dll

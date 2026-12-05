@@ -1,15 +1,16 @@
 using System;
 using Fantasy;
-using Fantasy.Async;
+using Fantasy.Network;
+using Fantasy.Tasks;
 using Fantasy.Helper;
-using Fantasy.Network.Interface;
 
 namespace Hotfix;
 
 /// <summary>
 /// 处理 Gate 转发到 GameScene 的加入房间请求。
 /// </summary>
-public sealed class G2Game_JoinRoomRequestHandler : AddressRPC<Scene, G2Game_JoinRoomRequest, G2Game_JoinRoomResponse>
+[Message("Game")]
+public sealed class G2Game_JoinRoomRequestHandler : PeerRPC<Scene, G2Game_JoinRoomRequest, G2Game_JoinRoomResponse>
 {
     protected override async FTask Run(Scene entity, G2Game_JoinRoomRequest request, G2Game_JoinRoomResponse response, Action reply)
     {
@@ -19,14 +20,7 @@ public sealed class G2Game_JoinRoomRequestHandler : AddressRPC<Scene, G2Game_Joi
             return;
         }
 
-        if (!entity.TryGetRoom(request.RoomId, out var roomScene) || roomScene == null)
-        {
-            response.ErrorCode = ErrorCode.ROOM_NOT_FOUND;
-            return;
-        }
-
-        var roomComponent = roomScene.GetComponent<RoomComponent>();
-        if (roomComponent == null)
+        if (!entity.TryGetRoom(request.RoomId, out var roomComponent))
         {
             response.ErrorCode = ErrorCode.ROOM_NOT_FOUND;
             return;
