@@ -26,4 +26,17 @@
       <field name="*" modifier="public" obName="false" />
     </type>
   </assembly>
+  <assembly name="GameLogic">
+    <!-- ModuleSystem 根据接口与实现的类型名称定位热更模块。 -->
+    <type name="GameLogic.I*Module" classType="interface" obName="false" />
+    <type name="*" inherit="DGame.Module" obName="false" />
+    <!-- 保持客户端 JSON 存档格式和现有数据兼容。 -->
+    <type name="*" inherit="GameLogic.BaseClientSaveData">
+      <field name="*" modifier="public" obName="false" />
+      <property name="*" obName="false" />
+    </type>
+    <type name="GameLogic.GuideGroupProgressData">
+      <field name="*" modifier="public" obName="false" />
+    </type>
+  </assembly>
 </obfuz>
