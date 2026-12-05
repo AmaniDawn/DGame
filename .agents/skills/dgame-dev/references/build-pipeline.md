@@ -26,7 +26,9 @@ DGame 的构建统一收口在 `DGame.ReleaseTools`（`GameUnity/Assets/DGame/Ed
 
 > **强制前置**：在构建首包，或 AOT 程序集/泛型引用发生变化，且当前启用了 HybridCLR 热更新（`ENABLE_HYBRIDCLR` / `UpdateSettings.Enable` 为 true）时，**必须先执行一次 HybridCLR 的 GenerateAll**，再继续 BuildPlayer、`BuildDllCommand.BuildAndCopyDlls()` 和 AB 构建。
 
-执行入口为 `HybridCLR/Generate/All`。当前 `ReleaseTools` 的菜单和命令行完整构建入口默认都不会自动执行 `GenerateAll`；可视化窗口提供独立按钮，首包或 AOT/泛型引用变化时应先手动执行。此步骤会刷新 HybridCLR 生成产物，例如 link、AOTGenericReferences、桥接/反向 PInvoke 等生成文件。
+普通构建使用 `HybridCLR/Generate/All`；启用 `ENABLE_HYBRIDCLR` 和 `ENABLE_OBFUZ` 时，使用 `HybridCLR/ObfuzExtension/GenerateAll`，按混淆后的 DLL 刷新桥接与泛型引用。可视化窗口的独立按钮会按编译宏选择入口。菜单和命令行完整构建仍默认不自动执行这一步。
+
+启用热更混淆时，在 `Obfuz.asset` 中设置本工程的目标程序集，并启用 `Assets/Obfuz/PreserveConfigEnumNames.xml`，保留配置枚举、按名称定位的热更模块和 JSON 存档成员。非混淆关联列表只填写实际引用混淆目标的程序集。
 
 不涉及首包、不改 AOT、不启用 HybridCLR 热更时，不需要为了普通资源 AB 构建额外执行 GenerateAll。
 
@@ -107,7 +109,7 @@ DGame 的构建统一收口在 `DGame.ReleaseTools`（`GameUnity/Assets/DGame/Ed
 | 错误 | 正确做法 |
 |------|---------|
 | 打包前没转表 | 任何 AB/整包构建前先转表，确保 `BundleAssets/Configs/Binary/` 是最新配置 |
-| 首包或 AOT 变动后未执行 GenerateAll | 先显式执行 `HybridCLR/Generate/All`，或使用明确启用该步骤的完整构建入口 |
+| 首包或 AOT 变动后未执行 GenerateAll | 先使用当前混淆模式对应的 GenerateAll 入口，或使用明确启用该步骤的完整构建入口 |
 | AB-only 缺少裁剪 AOT DLL | DLL 复制会返回失败并终止构建；先执行完整构建生成 AOT 产物 |
 | Jenkins 直接运行 Windows `.bat` | 当前脚本完成后会 `pause`；无人值守流水线需提供标准输入或在 CI 包装层处理暂停 |
 | 改了 `path_define_tmp` 期待生效 | 实际读 `path_define.bat`，改这个 |
