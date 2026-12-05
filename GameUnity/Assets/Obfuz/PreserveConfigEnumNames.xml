@@ -5,5 +5,25 @@
     <type name="*" classType="enum">
       <field name="*" obName="false" />
     </type>
+    <!-- Fantasy 初始化器由程序集名称推导；LightProto 使用反射读取生成的序列化器属性。 -->
+    <type name="Fantasy.Generated.*_AssemblyInitializer" obName="false" />
+    <type name="*">
+      <property name="ProtoReader" obName="false" />
+      <property name="ProtoWriter" obName="false" />
+    </type>
+  </assembly>
+  <assembly name="GameLogic">
+    <type name="Fantasy.Generated.*_AssemblyInitializer" obName="false" />
+    <!-- ModuleSystem 按 I模块名 → 模块名 的约定解析热更模块。 -->
+    <type name="GameLogic.I*Module" classType="interface" obName="false" />
+    <type name="*" inherit="DGame.Module" obName="false" />
+    <!-- 客户端 JSON 存档按成员名读写，保留原有数据契约。 -->
+    <type name="*" inherit="GameLogic.BaseClientSaveData">
+      <field name="*" modifier="public" obName="false" />
+      <property name="*" obName="false" />
+    </type>
+    <type name="GameLogic.GuideGroupProgressData">
+      <field name="*" modifier="public" obName="false" />
+    </type>
   </assembly>
 </obfuz>
