@@ -237,8 +237,13 @@ namespace DGame
 #if ENABLE_HYBRIDCLR
             try
             {
+#if ENABLE_OBFUZ
+                Debug.Log("[ReleaseTools] 完整构建前执行 HybridCLR ObfuzExtension GenerateAll");
+                Obfuz4HybridCLR.PrebuildCommandExt.GenerateAll();
+#else
                 Debug.Log("[ReleaseTools] 完整构建前执行 HybridCLR GenerateAll");
                 PrebuildCommand.GenerateAll();
+#endif
                 AssetDatabase.Refresh();
                 return true;
             }
