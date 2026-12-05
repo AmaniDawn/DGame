@@ -35,6 +35,7 @@ public partial struct vector2
     }
 
 
+
     public void CopyTo(ref vector2 other)
     {
         other.X = X;
@@ -47,6 +48,7 @@ public partial struct vector2
         CopyTo(ref other);
         return other;
     }
+
     
     public override string ToString()
     {

@@ -12,6 +12,9 @@ using Luban;
 
 namespace GameProto
 {
+/// <summary>
+/// 文本配置表
+/// </summary>
 public sealed partial class TextConfig : Luban.BeanBase
 {
     public TextConfig() { }
@@ -48,6 +51,13 @@ public sealed partial class TextConfig : Luban.BeanBase
     {
     }
 
+    private void CopyToBase(TextConfig other)
+    {
+        other.ID = ID;
+        other.ArgNum = ArgNum;
+        other.Content = Content == null ? null : ((string[])Content.Clone());
+    }
+
 
     public void CopyTo(ref TextConfig other)
     {
@@ -55,9 +65,7 @@ public sealed partial class TextConfig : Luban.BeanBase
         {
             other = new TextConfig();
         }
-        other.ID = ID;
-        other.ArgNum = ArgNum;
-        other.Content = Content == null ? null : ((string[])Content.Clone());
+        CopyToBase(other);
     }
 
     public TextConfig DeepCopy()
@@ -65,6 +73,11 @@ public sealed partial class TextConfig : Luban.BeanBase
         var other = new TextConfig();
         CopyTo(ref other);
         return other;
+    }
+
+    public  object DeepCopyObject()
+    {
+        return DeepCopy();
     }
     
     public override string ToString()

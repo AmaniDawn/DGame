@@ -12,6 +12,9 @@ using Luban;
 
 namespace GameProto
 {
+/// <summary>
+/// 货币配置表
+/// </summary>
 public sealed partial class CurrencyConfig : Luban.BeanBase
 {
     public CurrencyConfig() { }
@@ -73,13 +76,8 @@ public sealed partial class CurrencyConfig : Luban.BeanBase
     {
     }
 
-
-    public void CopyTo(ref CurrencyConfig other)
+    private void CopyToBase(CurrencyConfig other)
     {
-        if (other == null)
-        {
-            other = new CurrencyConfig();
-        }
         other.CurrencyType = CurrencyType;
         other.BootyType = BootyType;
         other.ItemNameID = ItemNameID;
@@ -90,11 +88,26 @@ public sealed partial class CurrencyConfig : Luban.BeanBase
         other.DescTextID = DescTextID;
     }
 
+
+    public void CopyTo(ref CurrencyConfig other)
+    {
+        if (other == null)
+        {
+            other = new CurrencyConfig();
+        }
+        CopyToBase(other);
+    }
+
     public CurrencyConfig DeepCopy()
     {
         var other = new CurrencyConfig();
         CopyTo(ref other);
         return other;
+    }
+
+    public  object DeepCopyObject()
+    {
+        return DeepCopy();
     }
     
     public override string ToString()

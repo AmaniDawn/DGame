@@ -12,6 +12,9 @@ using Luban;
 
 namespace GameProto
 {
+/// <summary>
+/// 特效配置表
+/// </summary>
 public sealed partial class EffectConfig : Luban.BeanBase
 {
     public EffectConfig() { }
@@ -58,13 +61,8 @@ public sealed partial class EffectConfig : Luban.BeanBase
     {
     }
 
-
-    public void CopyTo(ref EffectConfig other)
+    private void CopyToBase(EffectConfig other)
     {
-        if (other == null)
-        {
-            other = new EffectConfig();
-        }
         other.ID = ID;
         other.Location = Location;
         other.Duration = Duration;
@@ -72,11 +70,26 @@ public sealed partial class EffectConfig : Luban.BeanBase
         other.DelayDestroy = DelayDestroy;
     }
 
+
+    public void CopyTo(ref EffectConfig other)
+    {
+        if (other == null)
+        {
+            other = new EffectConfig();
+        }
+        CopyToBase(other);
+    }
+
     public EffectConfig DeepCopy()
     {
         var other = new EffectConfig();
         CopyTo(ref other);
         return other;
+    }
+
+    public  object DeepCopyObject()
+    {
+        return DeepCopy();
     }
     
     public override string ToString()

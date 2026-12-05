@@ -38,6 +38,7 @@ public partial class TbCurrencyConfig
 
     private static TbCurrencyConfig m_instance;
     public static TbCurrencyConfig Instance => m_instance == null ? m_instance = ConfigSystem.Instance.Tables.TbCurrencyConfig : m_instance;
+    public static void ResetCache() => m_instance = null;
     public static bool ContainsKey(CurrencyType key) => Instance._dataMap.ContainsKey(key);
     public static bool TryGetValue(CurrencyType key, out CurrencyConfig v) => Instance._dataMap.TryGetValue(key, out v);
     public static CurrencyConfig GetOrDefault(CurrencyType key) => Instance._dataMap.TryGetValue(key, out var v) ? v : null;

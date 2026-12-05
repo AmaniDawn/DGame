@@ -63,13 +63,8 @@ public sealed partial class WeaponModelBaseParam : Luban.BeanBase
     {
     }
 
-
-    public void CopyTo(ref WeaponModelBaseParam other)
+    private void CopyToBase(WeaponModelBaseParam other)
     {
-        if (other == null)
-        {
-            other = new WeaponModelBaseParam();
-        }
         other.OffsetX = OffsetX;
         other.OffsetY = OffsetY;
         other.RotationX = RotationX;
@@ -78,11 +73,26 @@ public sealed partial class WeaponModelBaseParam : Luban.BeanBase
         other.Scale = Scale;
     }
 
+
+    public void CopyTo(ref WeaponModelBaseParam other)
+    {
+        if (other == null)
+        {
+            other = new WeaponModelBaseParam();
+        }
+        CopyToBase(other);
+    }
+
     public WeaponModelBaseParam DeepCopy()
     {
         var other = new WeaponModelBaseParam();
         CopyTo(ref other);
         return other;
+    }
+
+    public  object DeepCopyObject()
+    {
+        return DeepCopy();
     }
     
     public override string ToString()

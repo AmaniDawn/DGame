@@ -26,6 +26,9 @@ namespace GameLogic
         /// </summary>
         public int VisibleLines { get; private set; }
         private readonly UIVertex[] m_tmpVerts = new UIVertex[4];
+        private TextGenerationSettings m_lastFitSettings;
+        private string m_lastFitText;
+        private int m_fitFontSize;
 
         protected override void Awake()
         {
@@ -37,31 +40,35 @@ namespace GameLogic
 
         protected override void OnPopulateMesh(VertexHelper toFill)
         {
-            base.OnPopulateMesh(toFill);
+            if (font == null)
+            {
+                toFill.Clear();
+                VisibleLines = 0;
+                return;
+            }
 
-            // if (OverrideForBestFit(toFill))
-            // {
-            //     if (!UITextOutlineExtend.UseTextOutline)
-            //     {
-            //         m_uiTextShadowExtend?.PopulateMesh(toFill, rectTransform, color);
-            //     }
-            //     return;
-            // }
-            //
-            // m_uiTextSpacingExtend?.PopulateMesh(toFill);
-            // m_uiTextVertexColorExtend?.PopulateMesh(toFill, rectTransform, color);
-            // if (!UITextOutlineExtend.UseTextOutline)
-            // {
-            //     m_uiTextShadowExtend?.PopulateMesh(toFill, rectTransform, color);
-            // }
-            // m_uiTextOutLineExtend?.PopulateMesh(toFill);
+            try
+            {
+                if (m_isUseBestFitFont && resizeTextForBestFit && font.dynamic && !string.IsNullOrEmpty(text))
+                {
+                    m_DisableFontTextureRebuiltCallback = true;
+                    PopulateBestFitMesh(toFill);
+                }
+                else
+                {
+                    base.OnPopulateMesh(toFill);
+                }
+
+                VisibleLines = toFill.currentVertCount > 0 ? cachedTextGenerator.lineCount : 0;
+            }
+            finally
+            {
+                m_DisableFontTextureRebuiltCallback = false;
+            }
         }
 
-        private bool OverrideForBestFit(VertexHelper toFill)
+        private void PopulateBestFitMesh(VertexHelper toFill)
         {
-            if(!m_isUseBestFitFont) return false;
-            if (null == font) return false;
-            m_DisableFontTextureRebuiltCallback = true;
             UseFitSettings();
             IList<UIVertex> verts = cachedTextGenerator.verts;
             float unitsPerPixel = 1 / pixelsPerUnit;
@@ -70,7 +77,7 @@ namespace GameLogic
             if (vertCount <= 0)
             {
                 toFill.Clear();
-                return false;
+                return;
             }
             Vector2 roundingOffset = new Vector2(verts[0].position.x, verts[0].position.y) * unitsPerPixel;
             roundingOffset = PixelAdjustPoint(roundingOffset) - roundingOffset;
@@ -92,9 +99,6 @@ namespace GameLogic
                     toFill.AddUIVertexQuad(m_tmpVerts);
                 }
             }
-            m_DisableFontTextureRebuiltCallback = false;
-            VisibleLines = cachedTextGenerator.lineCount;
-            return true;
         }
 
         private void UseFitSettings()
@@ -102,23 +106,40 @@ namespace GameLogic
             TextGenerationSettings settings = GetGenerationSettings(rectTransform.rect.size);
             settings.resizeTextForBestFit = false;
 
-            if (!resizeTextForBestFit)
+            // 字体图集重建只需重新生成最终字号的网格，不必再次请求所有试探字号。
+            var fitSettings = settings;
+            fitSettings.color = Color.clear;
+            if (m_fitFontSize <= 0 || m_lastFitText != text || !m_lastFitSettings.Equals(fitSettings))
             {
-                cachedTextGenerator.PopulateWithErrors(text, settings, gameObject);
-                return;
+                int minSize = Mathf.Max(1, resizeTextMinSize);
+                int maxSize = Mathf.Max(minSize, resizeTextMaxSize);
+                int bestSize = minSize;
+                int textLength = text.Length;
+
+                // 二分查找能完整显示文本的最大字号，减少动态字体图集中的中间字号。
+                while (minSize <= maxSize)
+                {
+                    int size = minSize + (maxSize - minSize) / 2;
+                    settings.fontSize = size;
+                    if (cachedTextGenerator.PopulateWithErrors(text, settings, gameObject) &&
+                        cachedTextGenerator.characterCountVisible >= textLength)
+                    {
+                        bestSize = size;
+                        minSize = size + 1;
+                    }
+                    else
+                    {
+                        maxSize = size - 1;
+                    }
+                }
+
+                m_fitFontSize = bestSize;
+                m_lastFitText = text;
+                m_lastFitSettings = fitSettings;
             }
 
-            int minSize = resizeTextMinSize;
-            int txtLen = text.Length;
-
-            //从Best Fit中最大的值开始，逐次递减，每次减小后都尝试生成文本，
-            //如果生成的文本可见字符数等于文本内容的长度，则找到满足需求(可以使所有文本都可见的最大字号)的字号。
-            for (int i = resizeTextMaxSize; i >= minSize; --i)
-            {
-                settings.fontSize = i;
-                cachedTextGenerator.PopulateWithErrors(text, settings, gameObject);
-                if (cachedTextGenerator.characterCountVisible == txtLen) break;
-            }
+            settings.fontSize = m_fitFontSize;
+            cachedTextGenerator.PopulateWithErrors(text, settings, gameObject);
         }
 
         public void ModifyMesh(Mesh mesh)
@@ -129,9 +150,8 @@ namespace GameLogic
         {
             if(!IsActive() || verts.currentVertCount == 0) return;
 
-            // 快速检查：如果没有任何扩展启用且不使用BestFit，直接返回
-            bool hasAnyExtend = m_isUseBestFitFont ||
-                                m_uiTextSpacingExtend.IsUseTextSpacing ||
+            // 快速检查：如果没有任何扩展启用，直接返回
+            bool hasAnyExtend = m_uiTextSpacingExtend.IsUseTextSpacing ||
                                 m_uiTextCircleExtend.UseTextCircle ||
                                 m_uiTextOutlineExtend.UseTextOutline ||
                                 m_uiTextVertexColorExtend.UseVertexColor ||
@@ -139,17 +159,11 @@ namespace GameLogic
                                 m_uiTextShadowExtend.UseShadow;
             if (!hasAnyExtend) return;
 
-            if (OverrideForBestFit(verts))
+            if (!m_isUseBestFitFont)
             {
-                m_uiTextCircleExtend.ModifyMesh(verts);
-                UITextOutlineExtend.ModifyMesh(verts);
-                m_uiTextVertexColorExtend?.PopulateMesh(verts, rectTransform, color);
-                UITextGradientColorExtend?.ModifyMesh(verts);
-                m_uiTextShadowExtend?.PopulateMesh(verts, rectTransform, color);
-                return;
+                m_uiTextSpacingExtend?.PopulateMesh(verts);
             }
 
-            m_uiTextSpacingExtend?.PopulateMesh(verts);
             m_uiTextCircleExtend.ModifyMesh(verts);
             UITextOutlineExtend.ModifyMesh(verts);
             m_uiTextVertexColorExtend?.PopulateMesh(verts, rectTransform, color);
@@ -198,8 +212,15 @@ namespace GameLogic
         }
 
 #if UNITY_EDITOR
+        public override void OnRebuildRequested()
+        {
+            m_fitFontSize = 0;
+            base.OnRebuildRequested();
+        }
+
         protected override void OnValidate()
         {
+            m_fitFontSize = 0;
             base.OnValidate();
             UITextGradientColorExtend?.EditorInitialize(this);
             UITextOutlineExtend?.EditorInitialize(this);

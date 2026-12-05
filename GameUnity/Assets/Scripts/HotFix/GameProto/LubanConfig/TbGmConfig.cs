@@ -38,6 +38,7 @@ public partial class TbGmConfig
 
     private static TbGmConfig m_instance;
     public static TbGmConfig Instance => m_instance == null ? m_instance = ConfigSystem.Instance.Tables.TbGmConfig : m_instance;
+    public static void ResetCache() => m_instance = null;
     public static bool ContainsKey(int key) => Instance._dataMap.ContainsKey(key);
     public static bool TryGetValue(int key, out GmConfig v) => Instance._dataMap.TryGetValue(key, out v);
     public static GmConfig GetOrDefault(int key) => Instance._dataMap.TryGetValue(key, out var v) ? v : null;

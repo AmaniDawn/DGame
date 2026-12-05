@@ -38,6 +38,7 @@ public partial class TbMapConfig
 
     private static TbMapConfig m_instance;
     public static TbMapConfig Instance => m_instance == null ? m_instance = ConfigSystem.Instance.Tables.TbMapConfig : m_instance;
+    public static void ResetCache() => m_instance = null;
     public static bool ContainsKey(int key) => Instance._dataMap.ContainsKey(key);
     public static bool TryGetValue(int key, out MapConfig v) => Instance._dataMap.TryGetValue(key, out v);
     public static MapConfig GetOrDefault(int key) => Instance._dataMap.TryGetValue(key, out var v) ? v : null;

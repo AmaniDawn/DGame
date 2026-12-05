@@ -12,6 +12,9 @@ using Luban;
 
 namespace GameProto
 {
+/// <summary>
+/// 音效随机配置表
+/// </summary>
 public sealed partial class SoundRandomConfig : Luban.BeanBase
 {
     public SoundRandomConfig() { }
@@ -53,6 +56,14 @@ public sealed partial class SoundRandomConfig : Luban.BeanBase
     {
     }
 
+    private void CopyToBase(SoundRandomConfig other)
+    {
+        other.ID = ID;
+        other.SoundID = SoundID;
+        other.Location = Location;
+        other.Weight = Weight;
+    }
+
 
     public void CopyTo(ref SoundRandomConfig other)
     {
@@ -60,10 +71,7 @@ public sealed partial class SoundRandomConfig : Luban.BeanBase
         {
             other = new SoundRandomConfig();
         }
-        other.ID = ID;
-        other.SoundID = SoundID;
-        other.Location = Location;
-        other.Weight = Weight;
+        CopyToBase(other);
     }
 
     public SoundRandomConfig DeepCopy()
@@ -71,6 +79,11 @@ public sealed partial class SoundRandomConfig : Luban.BeanBase
         var other = new SoundRandomConfig();
         CopyTo(ref other);
         return other;
+    }
+
+    public  object DeepCopyObject()
+    {
+        return DeepCopy();
     }
     
     public override string ToString()

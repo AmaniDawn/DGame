@@ -12,6 +12,9 @@ using Luban;
 
 namespace GameProto
 {
+/// <summary>
+/// 武器模型配置表
+/// </summary>
 public sealed partial class WeaponModelConfig : Luban.BeanBase
 {
     public WeaponModelConfig() { }
@@ -98,13 +101,8 @@ public sealed partial class WeaponModelConfig : Luban.BeanBase
     {
     }
 
-
-    public void CopyTo(ref WeaponModelConfig other)
+    private void CopyToBase(WeaponModelConfig other)
     {
-        if (other == null)
-        {
-            other = new WeaponModelConfig();
-        }
         other.ModelID = ModelID;
         other.UISpineLocation = UISpineLocation;
         other.ModelLocation = ModelLocation;
@@ -120,11 +118,26 @@ public sealed partial class WeaponModelConfig : Luban.BeanBase
         other.UIScale = UIScale;
     }
 
+
+    public void CopyTo(ref WeaponModelConfig other)
+    {
+        if (other == null)
+        {
+            other = new WeaponModelConfig();
+        }
+        CopyToBase(other);
+    }
+
     public WeaponModelConfig DeepCopy()
     {
         var other = new WeaponModelConfig();
         CopyTo(ref other);
         return other;
+    }
+
+    public  object DeepCopyObject()
+    {
+        return DeepCopy();
     }
     
     public override string ToString()

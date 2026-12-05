@@ -12,6 +12,9 @@ using Luban;
 
 namespace GameProto
 {
+/// <summary>
+/// 音效配置表
+/// </summary>
 public sealed partial class SoundConfig : Luban.BeanBase
 {
     public SoundConfig() { }
@@ -108,13 +111,8 @@ public sealed partial class SoundConfig : Luban.BeanBase
     {
     }
 
-
-    public void CopyTo(ref SoundConfig other)
+    private void CopyToBase(SoundConfig other)
     {
-        if (other == null)
-        {
-            other = new SoundConfig();
-        }
         other.ID = ID;
         other.Location = Location;
         other.PlayMode = PlayMode;
@@ -132,11 +130,26 @@ public sealed partial class SoundConfig : Luban.BeanBase
         other.MaxPlayCount = MaxPlayCount;
     }
 
+
+    public void CopyTo(ref SoundConfig other)
+    {
+        if (other == null)
+        {
+            other = new SoundConfig();
+        }
+        CopyToBase(other);
+    }
+
     public SoundConfig DeepCopy()
     {
         var other = new SoundConfig();
         CopyTo(ref other);
         return other;
+    }
+
+    public  object DeepCopyObject()
+    {
+        return DeepCopy();
     }
     
     public override string ToString()

@@ -12,6 +12,9 @@ using Luban;
 
 namespace GameProto
 {
+/// <summary>
+/// 获取途径配置表
+/// </summary>
 public sealed partial class GetWayConfig : Luban.BeanBase
 {
     public GetWayConfig() { }
@@ -63,13 +66,8 @@ public sealed partial class GetWayConfig : Luban.BeanBase
     {
     }
 
-
-    public void CopyTo(ref GetWayConfig other)
+    private void CopyToBase(GetWayConfig other)
     {
-        if (other == null)
-        {
-            other = new GetWayConfig();
-        }
         other.WayID = WayID;
         other.FuncID = FuncID;
         other.ActivityID = ActivityID;
@@ -78,11 +76,26 @@ public sealed partial class GetWayConfig : Luban.BeanBase
         other.ParameterList = ParameterList == null ? null : ((int[])ParameterList.Clone());
     }
 
+
+    public void CopyTo(ref GetWayConfig other)
+    {
+        if (other == null)
+        {
+            other = new GetWayConfig();
+        }
+        CopyToBase(other);
+    }
+
     public GetWayConfig DeepCopy()
     {
         var other = new GetWayConfig();
         CopyTo(ref other);
         return other;
+    }
+
+    public  object DeepCopyObject()
+    {
+        return DeepCopy();
     }
     
     public override string ToString()

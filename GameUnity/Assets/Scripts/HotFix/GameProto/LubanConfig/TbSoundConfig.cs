@@ -38,6 +38,7 @@ public partial class TbSoundConfig
 
     private static TbSoundConfig m_instance;
     public static TbSoundConfig Instance => m_instance == null ? m_instance = ConfigSystem.Instance.Tables.TbSoundConfig : m_instance;
+    public static void ResetCache() => m_instance = null;
     public static bool ContainsKey(int key) => Instance._dataMap.ContainsKey(key);
     public static bool TryGetValue(int key, out SoundConfig v) => Instance._dataMap.TryGetValue(key, out v);
     public static SoundConfig GetOrDefault(int key) => Instance._dataMap.TryGetValue(key, out var v) ? v : null;

@@ -38,6 +38,7 @@ public partial class TbWeaponModelConfig
 
     private static TbWeaponModelConfig m_instance;
     public static TbWeaponModelConfig Instance => m_instance == null ? m_instance = ConfigSystem.Instance.Tables.TbWeaponModelConfig : m_instance;
+    public static void ResetCache() => m_instance = null;
     public static bool ContainsKey(int key) => Instance._dataMap.ContainsKey(key);
     public static bool TryGetValue(int key, out WeaponModelConfig v) => Instance._dataMap.TryGetValue(key, out v);
     public static WeaponModelConfig GetOrDefault(int key) => Instance._dataMap.TryGetValue(key, out var v) ? v : null;

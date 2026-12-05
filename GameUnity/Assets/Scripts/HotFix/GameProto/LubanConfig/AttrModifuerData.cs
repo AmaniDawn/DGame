@@ -48,6 +48,13 @@ public sealed partial class AttrModifuerData : Luban.BeanBase
     {
     }
 
+    private void CopyToBase(AttrModifuerData other)
+    {
+        other.AttrType = AttrType;
+        other.ModifyMode = ModifyMode;
+        other.Value = Value;
+    }
+
 
     public void CopyTo(ref AttrModifuerData other)
     {
@@ -55,9 +62,7 @@ public sealed partial class AttrModifuerData : Luban.BeanBase
         {
             other = new AttrModifuerData();
         }
-        other.AttrType = AttrType;
-        other.ModifyMode = ModifyMode;
-        other.Value = Value;
+        CopyToBase(other);
     }
 
     public AttrModifuerData DeepCopy()
@@ -65,6 +70,11 @@ public sealed partial class AttrModifuerData : Luban.BeanBase
         var other = new AttrModifuerData();
         CopyTo(ref other);
         return other;
+    }
+
+    public  object DeepCopyObject()
+    {
+        return DeepCopy();
     }
     
     public override string ToString()

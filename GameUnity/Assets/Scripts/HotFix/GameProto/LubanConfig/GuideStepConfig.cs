@@ -12,6 +12,9 @@ using Luban;
 
 namespace GameProto
 {
+/// <summary>
+/// 新手引导步骤配置表
+/// </summary>
 public sealed partial class GuideStepConfig : Luban.BeanBase
 {
     public GuideStepConfig() { }
@@ -168,13 +171,8 @@ public sealed partial class GuideStepConfig : Luban.BeanBase
     {
     }
 
-
-    public void CopyTo(ref GuideStepConfig other)
+    private void CopyToBase(GuideStepConfig other)
     {
-        if (other == null)
-        {
-            other = new GuideStepConfig();
-        }
         other.GuideId = GuideId;
         other.GroupId = GroupId;
         other.StepId = StepId;
@@ -204,11 +202,26 @@ public sealed partial class GuideStepConfig : Luban.BeanBase
         other.TimeoutMs = TimeoutMs;
     }
 
+
+    public void CopyTo(ref GuideStepConfig other)
+    {
+        if (other == null)
+        {
+            other = new GuideStepConfig();
+        }
+        CopyToBase(other);
+    }
+
     public GuideStepConfig DeepCopy()
     {
         var other = new GuideStepConfig();
         CopyTo(ref other);
         return other;
+    }
+
+    public  object DeepCopyObject()
+    {
+        return DeepCopy();
     }
     
     public override string ToString()

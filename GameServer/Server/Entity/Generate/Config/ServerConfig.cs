@@ -12,6 +12,9 @@ using Luban;
 
 namespace GameProto
 {
+/// <summary>
+/// 服务器配置表
+/// </summary>
 public sealed partial class ServerConfig : Luban.BeanBase
 {
     public ServerConfig() { }
@@ -73,13 +76,8 @@ public sealed partial class ServerConfig : Luban.BeanBase
     {
     }
 
-
-    public void CopyTo(ref ServerConfig other)
+    private void CopyToBase(ServerConfig other)
     {
-        if (other == null)
-        {
-            other = new ServerConfig();
-        }
         other.ID = ID;
         other.WorldID = WorldID;
         other.Name = Name;
@@ -90,11 +88,26 @@ public sealed partial class ServerConfig : Luban.BeanBase
         other.State = State;
     }
 
+
+    public void CopyTo(ref ServerConfig other)
+    {
+        if (other == null)
+        {
+            other = new ServerConfig();
+        }
+        CopyToBase(other);
+    }
+
     public ServerConfig DeepCopy()
     {
         var other = new ServerConfig();
         CopyTo(ref other);
         return other;
+    }
+
+    public  object DeepCopyObject()
+    {
+        return DeepCopy();
     }
     
     public override string ToString()

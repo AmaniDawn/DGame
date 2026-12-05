@@ -12,6 +12,9 @@ using Luban;
 
 namespace GameProto
 {
+/// <summary>
+/// 角色模型配对表
+/// </summary>
 public sealed partial class PlayerModelPairConfig : Luban.BeanBase
 {
     public PlayerModelPairConfig() { }
@@ -48,6 +51,13 @@ public sealed partial class PlayerModelPairConfig : Luban.BeanBase
     {
     }
 
+    private void CopyToBase(PlayerModelPairConfig other)
+    {
+        other.RoleBodyType = RoleBodyType;
+        other.ClothID = ClothID;
+        other.ModelID = ModelID;
+    }
+
 
     public void CopyTo(ref PlayerModelPairConfig other)
     {
@@ -55,9 +65,7 @@ public sealed partial class PlayerModelPairConfig : Luban.BeanBase
         {
             other = new PlayerModelPairConfig();
         }
-        other.RoleBodyType = RoleBodyType;
-        other.ClothID = ClothID;
-        other.ModelID = ModelID;
+        CopyToBase(other);
     }
 
     public PlayerModelPairConfig DeepCopy()
@@ -65,6 +73,11 @@ public sealed partial class PlayerModelPairConfig : Luban.BeanBase
         var other = new PlayerModelPairConfig();
         CopyTo(ref other);
         return other;
+    }
+
+    public  object DeepCopyObject()
+    {
+        return DeepCopy();
     }
     
     public override string ToString()

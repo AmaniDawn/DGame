@@ -51,6 +51,13 @@ public sealed partial class PassChapterCurrency : Luban.BeanBase
     {
     }
 
+    private void CopyToBase(PassChapterCurrency other)
+    {
+        other.CurrencyType = CurrencyType;
+        other.BaseNum = BaseNum;
+        other.ExtraNum = ExtraNum;
+    }
+
 
     public void CopyTo(ref PassChapterCurrency other)
     {
@@ -58,9 +65,7 @@ public sealed partial class PassChapterCurrency : Luban.BeanBase
         {
             other = new PassChapterCurrency();
         }
-        other.CurrencyType = CurrencyType;
-        other.BaseNum = BaseNum;
-        other.ExtraNum = ExtraNum;
+        CopyToBase(other);
     }
 
     public PassChapterCurrency DeepCopy()
@@ -68,6 +73,11 @@ public sealed partial class PassChapterCurrency : Luban.BeanBase
         var other = new PassChapterCurrency();
         CopyTo(ref other);
         return other;
+    }
+
+    public  object DeepCopyObject()
+    {
+        return DeepCopy();
     }
     
     public override string ToString()

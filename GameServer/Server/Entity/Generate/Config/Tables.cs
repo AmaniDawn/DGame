@@ -454,28 +454,49 @@ namespace GameProto
 
         public void Reload()
         {
+            global::GameProto.TbTextConfig.ResetCache();
             m_TbTextConfig = null;
+            global::GameProto.TbItemConfig.ResetCache();
             m_TbItemConfig = null;
+            global::GameProto.TbCurrencyConfig.ResetCache();
             m_TbCurrencyConfig = null;
+            global::GameProto.TbGetWayConfig.ResetCache();
             m_TbGetWayConfig = null;
+            global::GameProto.TbModelConfig.ResetCache();
             m_TbModelConfig = null;
+            global::GameProto.TbWeaponModelConfig.ResetCache();
             m_TbWeaponModelConfig = null;
+            global::GameProto.TbEffectConfig.ResetCache();
             m_TbEffectConfig = null;
+            global::GameProto.TbGmConfig.ResetCache();
             m_TbGmConfig = null;
+            global::GameProto.TbFuncOpenConfig.ResetCache();
             m_TbFuncOpenConfig = null;
+            global::GameProto.TbFuncParamConfig.ResetCache();
             m_TbFuncParamConfig = null;
+            global::GameProto.TbChapterConfig.ResetCache();
             m_TbChapterConfig = null;
+            global::GameProto.TbMonsterConfig.ResetCache();
             m_TbMonsterConfig = null;
+            global::GameProto.TbMapConfig.ResetCache();
             m_TbMapConfig = null;
+            global::GameProto.TbPathConfig.ResetCache();
             m_TbPathConfig = null;
+            global::GameProto.TbPlayerModelPairConfig.ResetCache();
             m_TbPlayerModelPairConfig = null;
+            global::GameProto.TbServerConfig.ResetCache();
             m_TbServerConfig = null;
+            global::GameProto.TbServerStateConfig.ResetCache();
             m_TbServerStateConfig = null;
+            global::GameProto.TbActivityOpenConfig.ResetCache();
             m_TbActivityOpenConfig = null;
+            global::GameProto.TbPlayerInitConfig.ResetCache();
             m_TbPlayerInitConfig = null;
+            global::GameProto.TbRandomNameConfig.ResetCache();
             m_TbRandomNameConfig = null;
         }
 
         public void Init(){}
     }
 }
+

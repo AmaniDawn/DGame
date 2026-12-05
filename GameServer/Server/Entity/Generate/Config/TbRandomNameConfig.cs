@@ -38,6 +38,7 @@ public partial class TbRandomNameConfig
 
     private static TbRandomNameConfig m_instance;
     public static TbRandomNameConfig Instance => m_instance == null ? m_instance = ConfigSystem.Instance.Tables.TbRandomNameConfig : m_instance;
+    public static void ResetCache() => m_instance = null;
     public static bool ContainsKey(int key) => Instance._dataMap.ContainsKey(key);
     public static bool TryGetValue(int key, out RandomNameConfig v) => Instance._dataMap.TryGetValue(key, out v);
     public static RandomNameConfig GetOrDefault(int key) => Instance._dataMap.TryGetValue(key, out var v) ? v : null;

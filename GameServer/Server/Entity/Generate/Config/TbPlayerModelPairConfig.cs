@@ -42,6 +42,7 @@ public partial class TbPlayerModelPairConfig
 
     private static TbPlayerModelPairConfig m_instance;
     public static TbPlayerModelPairConfig Instance => m_instance == null ? m_instance = ConfigSystem.Instance.Tables.TbPlayerModelPairConfig : m_instance;
+    public static void ResetCache() => m_instance = null;
     public static System.Collections.Generic.List<PlayerModelPairConfig> DataList => Instance._dataList;
 
     public static PlayerModelPairConfig Get(int RoleBodyType, int ClothID) => Instance._dataMapUnion.TryGetValue((RoleBodyType, ClothID), out PlayerModelPairConfig __v) ? __v : default;

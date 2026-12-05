@@ -46,6 +46,7 @@ public partial struct GuideStepParam
     }
 
 
+
     public void CopyTo(ref GuideStepParam other)
     {
         other.IntParam = IntParam;
@@ -59,6 +60,7 @@ public partial struct GuideStepParam
         CopyTo(ref other);
         return other;
     }
+
     
     public override string ToString()
     {

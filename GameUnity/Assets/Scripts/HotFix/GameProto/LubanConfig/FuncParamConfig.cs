@@ -12,6 +12,9 @@ using Luban;
 
 namespace GameProto
 {
+/// <summary>
+/// 功能参数配置表
+/// </summary>
 public sealed partial class FuncParamConfig : Luban.BeanBase
 {
     public FuncParamConfig() { }
@@ -148,13 +151,8 @@ public sealed partial class FuncParamConfig : Luban.BeanBase
     {
     }
 
-
-    public void CopyTo(ref FuncParamConfig other)
+    private void CopyToBase(FuncParamConfig other)
     {
-        if (other == null)
-        {
-            other = new FuncParamConfig();
-        }
         other.AccountTokenPublicKeyPem = AccountTokenPublicKeyPem;
         other.AccountTokenPrivateKeyPem = AccountTokenPrivateKeyPem;
         other.AccountTokenExpireTime = AccountTokenExpireTime;
@@ -180,11 +178,26 @@ public sealed partial class FuncParamConfig : Luban.BeanBase
         other.DefaultGunFashionID = DefaultGunFashionID;
     }
 
+
+    public void CopyTo(ref FuncParamConfig other)
+    {
+        if (other == null)
+        {
+            other = new FuncParamConfig();
+        }
+        CopyToBase(other);
+    }
+
     public FuncParamConfig DeepCopy()
     {
         var other = new FuncParamConfig();
         CopyTo(ref other);
         return other;
+    }
+
+    public  object DeepCopyObject()
+    {
+        return DeepCopy();
     }
     
     public override string ToString()

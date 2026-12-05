@@ -12,6 +12,9 @@ using Luban;
 
 namespace GameProto
 {
+/// <summary>
+/// 怪物配置表
+/// </summary>
 public sealed partial class MonsterConfig : Luban.BeanBase
 {
     public MonsterConfig() { }
@@ -154,13 +157,8 @@ public sealed partial class MonsterConfig : Luban.BeanBase
         foreach (var _e in DefaultAttr) { _e?.ResolveRef(tables); }
     }
 
-
-    public void CopyTo(ref MonsterConfig other)
+    private void CopyToBase(MonsterConfig other)
     {
-        if (other == null)
-        {
-            other = new MonsterConfig();
-        }
         other.MonsterID = MonsterID;
         other.ModelID = ModelID;
         other.MonsterNameId = MonsterNameId;
@@ -178,7 +176,7 @@ public sealed partial class MonsterConfig : Luban.BeanBase
         other.DropItemID = DropItemID;
         other.DamageReduction = DamageReduction;
         other.HpLengthRatio = HpLengthRatio;
-        other.DefaultAttr = DefaultAttr == null ? null : new System.Collections.Generic.List<AttrModifuerData>(); if (DefaultAttr != null) foreach (var _e in DefaultAttr) { var _copy = _e; _e?.CopyTo(ref _copy); other.DefaultAttr.Add(_copy); }
+        other.DefaultAttr = DefaultAttr == null ? null : new System.Collections.Generic.List<AttrModifuerData>(); if (DefaultAttr != null) foreach (var _e in DefaultAttr) { other.DefaultAttr.Add(_e == null ? null : (AttrModifuerData)_e.DeepCopyObject()); }
         other.Skills = Skills == null ? null : new System.Collections.Generic.List<int>(Skills);
         other.AttachSkill = AttachSkill;
         other.AutoPlaySkill = AutoPlaySkill;
@@ -187,11 +185,26 @@ public sealed partial class MonsterConfig : Luban.BeanBase
         other.OutLineColor = OutLineColor;
     }
 
+
+    public void CopyTo(ref MonsterConfig other)
+    {
+        if (other == null)
+        {
+            other = new MonsterConfig();
+        }
+        CopyToBase(other);
+    }
+
     public MonsterConfig DeepCopy()
     {
         var other = new MonsterConfig();
         CopyTo(ref other);
         return other;
+    }
+
+    public  object DeepCopyObject()
+    {
+        return DeepCopy();
     }
     
     public override string ToString()

@@ -10,7 +10,7 @@ UI 通过网络模块 `XxxNetMgr` 发起请求，从数据模块 `XxxDataMgr` �
 ## 启动与连接
 
 - 框架源码在 `GameUnity/Assets/Scripts/HotFix/Fantasy-Next.Unity`，已接入，无需安装 OpenUPM 包。当前没有接入 Fantasy 的可选 Unity 实体包。
-- `GameProto` 和 `GameLogic` 的 `csc.rsp` 各含 `-define:FANTASY`。热更 DLL 加载后，`GameClient.InitAsync` 依次执行 `FantasyAssemblyNames` 中程序集的初始化器，再调用 `Client.Start(new DGameFantasyLog())`。新增使用 Fantasy 的热更程序集时同步登记名称和生成器开关；本工程不依赖 `FantasySettings.asset`。
+- `GameProto` 和 `GameLogic` 的 `csc.rsp` 各含 `-define:FANTASY`。热更 DLL 加载后，`GameClient.InitAsync` 按生成器命名规则逐个查找并执行热更程序集中的 `*_AssemblyInitializer`，跳过 Fantasy 框架自身及无初始化器的程序集，最后启动客户端。Editor 列表为空时按 `UpdateSettings.HotUpdateAssemblies` 从当前域查找。新增需要注册的热更程序集只需纳入热更配置并启用生成器；本工程不依赖 `FantasySettings.asset`，无需再维护注册名称列表。
 - `GameStart` 在显示登录界面前调用 `DataCenterSys.Instance.Active()`，各网络模块在自己的 `OnInit` 中订阅推送。
 - 连接、断开和重连由 `GameClient` 在 Unity 主线程处理。登录先用 `ConnectAsync(address, port)` 连 Authentication，认证成功后再用选服地址、端口连 Gate；两者都是 KCP。业务不用自行创建 Session 或重挂心跳。WebGL 需要 WebSocket；当前 KCP 配置不会自动切换。
 

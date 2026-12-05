@@ -43,6 +43,12 @@ public sealed partial class ChapterHangDropItem : Luban.BeanBase
     {
     }
 
+    private void CopyToBase(ChapterHangDropItem other)
+    {
+        other.ItemID = ItemID;
+        other.Num = Num;
+    }
+
 
     public void CopyTo(ref ChapterHangDropItem other)
     {
@@ -50,8 +56,7 @@ public sealed partial class ChapterHangDropItem : Luban.BeanBase
         {
             other = new ChapterHangDropItem();
         }
-        other.ItemID = ItemID;
-        other.Num = Num;
+        CopyToBase(other);
     }
 
     public ChapterHangDropItem DeepCopy()
@@ -59,6 +64,11 @@ public sealed partial class ChapterHangDropItem : Luban.BeanBase
         var other = new ChapterHangDropItem();
         CopyTo(ref other);
         return other;
+    }
+
+    public  object DeepCopyObject()
+    {
+        return DeepCopy();
     }
     
     public override string ToString()

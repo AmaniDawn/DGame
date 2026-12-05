@@ -33,6 +33,7 @@ public partial class TbFuncParamConfig
 
     private static TbFuncParamConfig m_instance;
     public static TbFuncParamConfig Instance => m_instance == null ? m_instance = ConfigSystem.Instance.Tables.TbFuncParamConfig : m_instance;
+    public static void ResetCache() => m_instance = null;
 
     #endregion
 

@@ -38,6 +38,7 @@ public partial class TbFuncOpenConfig
 
     private static TbFuncOpenConfig m_instance;
     public static TbFuncOpenConfig Instance => m_instance == null ? m_instance = ConfigSystem.Instance.Tables.TbFuncOpenConfig : m_instance;
+    public static void ResetCache() => m_instance = null;
     public static bool ContainsKey(int key) => Instance._dataMap.ContainsKey(key);
     public static bool TryGetValue(int key, out FuncOpenConfig v) => Instance._dataMap.TryGetValue(key, out v);
     public static FuncOpenConfig GetOrDefault(int key) => Instance._dataMap.TryGetValue(key, out var v) ? v : null;

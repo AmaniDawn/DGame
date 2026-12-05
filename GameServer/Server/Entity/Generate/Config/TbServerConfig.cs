@@ -38,6 +38,7 @@ public partial class TbServerConfig
 
     private static TbServerConfig m_instance;
     public static TbServerConfig Instance => m_instance == null ? m_instance = ConfigSystem.Instance.Tables.TbServerConfig : m_instance;
+    public static void ResetCache() => m_instance = null;
     public static bool ContainsKey(int key) => Instance._dataMap.ContainsKey(key);
     public static bool TryGetValue(int key, out ServerConfig v) => Instance._dataMap.TryGetValue(key, out v);
     public static ServerConfig GetOrDefault(int key) => Instance._dataMap.TryGetValue(key, out var v) ? v : null;

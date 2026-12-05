@@ -12,6 +12,9 @@ using Luban;
 
 namespace GameProto
 {
+/// <summary>
+/// 系统开放配置表
+/// </summary>
 public sealed partial class FuncOpenConfig : Luban.BeanBase
 {
     public FuncOpenConfig() { }
@@ -98,13 +101,8 @@ public sealed partial class FuncOpenConfig : Luban.BeanBase
     {
     }
 
-
-    public void CopyTo(ref FuncOpenConfig other)
+    private void CopyToBase(FuncOpenConfig other)
     {
-        if (other == null)
-        {
-            other = new FuncOpenConfig();
-        }
         other.FuncID = FuncID;
         other.FuncNameID = FuncNameID;
         other.FuncIcon = FuncIcon;
@@ -120,11 +118,26 @@ public sealed partial class FuncOpenConfig : Luban.BeanBase
         other.NoOpenTipsID = NoOpenTipsID;
     }
 
+
+    public void CopyTo(ref FuncOpenConfig other)
+    {
+        if (other == null)
+        {
+            other = new FuncOpenConfig();
+        }
+        CopyToBase(other);
+    }
+
     public FuncOpenConfig DeepCopy()
     {
         var other = new FuncOpenConfig();
         CopyTo(ref other);
         return other;
+    }
+
+    public  object DeepCopyObject()
+    {
+        return DeepCopy();
     }
     
     public override string ToString()

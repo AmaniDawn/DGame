@@ -12,6 +12,9 @@ using Luban;
 
 namespace GameProto
 {
+/// <summary>
+/// 地图配置表
+/// </summary>
 public sealed partial class MapConfig : Luban.BeanBase
 {
     public MapConfig() { }
@@ -73,13 +76,8 @@ public sealed partial class MapConfig : Luban.BeanBase
     {
     }
 
-
-    public void CopyTo(ref MapConfig other)
+    private void CopyToBase(MapConfig other)
     {
-        if (other == null)
-        {
-            other = new MapConfig();
-        }
         other.MapID = MapID;
         other.MapResPath = MapResPath;
         other.GridResPath = GridResPath;
@@ -90,11 +88,26 @@ public sealed partial class MapConfig : Luban.BeanBase
         other.PathList = PathList == null ? null : new System.Collections.Generic.List<int>(PathList);
     }
 
+
+    public void CopyTo(ref MapConfig other)
+    {
+        if (other == null)
+        {
+            other = new MapConfig();
+        }
+        CopyToBase(other);
+    }
+
     public MapConfig DeepCopy()
     {
         var other = new MapConfig();
         CopyTo(ref other);
         return other;
+    }
+
+    public  object DeepCopyObject()
+    {
+        return DeepCopy();
     }
     
     public override string ToString()

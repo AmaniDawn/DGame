@@ -12,6 +12,9 @@ using Luban;
 
 namespace GameProto
 {
+/// <summary>
+/// 模型配置表
+/// </summary>
 public sealed partial class ModelConfig : Luban.BeanBase
 {
     public ModelConfig() { }
@@ -205,13 +208,8 @@ public sealed partial class ModelConfig : Luban.BeanBase
         UIWeaponModelBaseParam?.ResolveRef(tables);
     }
 
-
-    public void CopyTo(ref ModelConfig other)
+    private void CopyToBase(ModelConfig other)
     {
-        if (other == null)
-        {
-            other = new ModelConfig();
-        }
         other.ModelID = ModelID;
         other.UISpineLocation = UISpineLocation;
         other.ModelLocation = ModelLocation;
@@ -241,11 +239,21 @@ public sealed partial class ModelConfig : Luban.BeanBase
         other.HitFlashTime = HitFlashTime;
         other.DeathFadeOutDurTime = DeathFadeOutDurTime;
         other.DeathEffectSoundID = DeathEffectSoundID;
-        WeaponModelBaseParam?.CopyTo(ref other.WeaponModelBaseParam);
-        UIWeaponModelBaseParam?.CopyTo(ref other.UIWeaponModelBaseParam);
+        other.WeaponModelBaseParam = WeaponModelBaseParam == null ? null : (WeaponModelBaseParam)WeaponModelBaseParam.DeepCopyObject();
+        other.UIWeaponModelBaseParam = UIWeaponModelBaseParam == null ? null : (WeaponModelBaseParam)UIWeaponModelBaseParam.DeepCopyObject();
         other.UIStandbyAction = UIStandbyAction;
         other.WeaponOffsetX = WeaponOffsetX;
         other.WeaponOffsetY = WeaponOffsetY;
+    }
+
+
+    public void CopyTo(ref ModelConfig other)
+    {
+        if (other == null)
+        {
+            other = new ModelConfig();
+        }
+        CopyToBase(other);
     }
 
     public ModelConfig DeepCopy()
@@ -253,6 +261,11 @@ public sealed partial class ModelConfig : Luban.BeanBase
         var other = new ModelConfig();
         CopyTo(ref other);
         return other;
+    }
+
+    public  object DeepCopyObject()
+    {
+        return DeepCopy();
     }
     
     public override string ToString()

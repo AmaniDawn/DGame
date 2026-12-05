@@ -12,6 +12,9 @@ using Luban;
 
 namespace GameProto
 {
+/// <summary>
+/// 章节配置表
+/// </summary>
 public sealed partial class ChapterConfig : Luban.BeanBase
 {
     public ChapterConfig() { }
@@ -260,13 +263,8 @@ public sealed partial class ChapterConfig : Luban.BeanBase
         foreach (var _e in ChapterHangDropItem) { _e?.ResolveRef(tables); }
     }
 
-
-    public void CopyTo(ref ChapterConfig other)
+    private void CopyToBase(ChapterConfig other)
     {
-        if (other == null)
-        {
-            other = new ChapterConfig();
-        }
         other.ChapterID = ChapterID;
         other.ChapterType = ChapterType;
         other.Difficult = Difficult;
@@ -292,10 +290,10 @@ public sealed partial class ChapterConfig : Luban.BeanBase
         other.FailBootyID = FailBootyID;
         other.CanMultiPlayer = CanMultiPlayer;
         other.MultiPlayerCnt = MultiPlayerCnt;
-        other.PassChapterCurrency = PassChapterCurrency == null ? null : new System.Collections.Generic.List<PassChapterCurrency>(); if (PassChapterCurrency != null) foreach (var _e in PassChapterCurrency) { var _copy = _e; _e?.CopyTo(ref _copy); other.PassChapterCurrency.Add(_copy); }
+        other.PassChapterCurrency = PassChapterCurrency == null ? null : new System.Collections.Generic.List<PassChapterCurrency>(); if (PassChapterCurrency != null) foreach (var _e in PassChapterCurrency) { other.PassChapterCurrency.Add(_e == null ? null : (PassChapterCurrency)_e.DeepCopyObject()); }
         other.ShowBootyID = ShowBootyID;
         other.FinMaxGold = FinMaxGold;
-        other.ChapterHangDropItem = ChapterHangDropItem == null ? null : new System.Collections.Generic.List<ChapterHangDropItem>(); if (ChapterHangDropItem != null) foreach (var _e in ChapterHangDropItem) { var _copy = _e; _e?.CopyTo(ref _copy); other.ChapterHangDropItem.Add(_copy); }
+        other.ChapterHangDropItem = ChapterHangDropItem == null ? null : new System.Collections.Generic.List<ChapterHangDropItem>(); if (ChapterHangDropItem != null) foreach (var _e in ChapterHangDropItem) { other.ChapterHangDropItem.Add(_e == null ? null : (ChapterHangDropItem)_e.DeepCopyObject()); }
         other.GuaJiBootyID = GuaJiBootyID;
         other.TourCostStam = TourCostStam;
         other.TourBootyID = TourBootyID;
@@ -314,11 +312,26 @@ public sealed partial class ChapterConfig : Luban.BeanBase
         other.RefreshRequiredGoldNum = RefreshRequiredGoldNum;
     }
 
+
+    public void CopyTo(ref ChapterConfig other)
+    {
+        if (other == null)
+        {
+            other = new ChapterConfig();
+        }
+        CopyToBase(other);
+    }
+
     public ChapterConfig DeepCopy()
     {
         var other = new ChapterConfig();
         CopyTo(ref other);
         return other;
+    }
+
+    public  object DeepCopyObject()
+    {
+        return DeepCopy();
     }
     
     public override string ToString()

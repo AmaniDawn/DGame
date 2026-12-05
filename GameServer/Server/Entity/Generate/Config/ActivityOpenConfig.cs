@@ -12,6 +12,9 @@ using Luban;
 
 namespace GameProto
 {
+/// <summary>
+/// 活动开启配置表
+/// </summary>
 public sealed partial class ActivityOpenConfig : Luban.BeanBase
 {
     public ActivityOpenConfig() { }
@@ -83,13 +86,8 @@ public sealed partial class ActivityOpenConfig : Luban.BeanBase
     {
     }
 
-
-    public void CopyTo(ref ActivityOpenConfig other)
+    private void CopyToBase(ActivityOpenConfig other)
     {
-        if (other == null)
-        {
-            other = new ActivityOpenConfig();
-        }
         other.ActivityID = ActivityID;
         other.ActivityNameID = ActivityNameID;
         other.ActivityType = ActivityType;
@@ -102,11 +100,26 @@ public sealed partial class ActivityOpenConfig : Luban.BeanBase
         other.SortID = SortID;
     }
 
+
+    public void CopyTo(ref ActivityOpenConfig other)
+    {
+        if (other == null)
+        {
+            other = new ActivityOpenConfig();
+        }
+        CopyToBase(other);
+    }
+
     public ActivityOpenConfig DeepCopy()
     {
         var other = new ActivityOpenConfig();
         CopyTo(ref other);
         return other;
+    }
+
+    public  object DeepCopyObject()
+    {
+        return DeepCopy();
     }
     
     public override string ToString()

@@ -3,7 +3,7 @@
 ## 1. 启动顺序
 
 1. 启动流程 准备热更程序集，再进入 `GameStart.Entrance`。
-2. `GameStart` 等待 `GameClient.Instance.InitAsync(m_hotfixAssembly)`。`GameClient` 初始化 `GameProto`、`GameLogic` 中生成的 `*_AssemblyInitializer`，再调用 `Client.Start(new DGameFantasyLog())`。源码生成器由两程序集各自的 `csc.rsp` 启用。
+2. `GameStart` 等待 `GameClient.Instance.InitAsync(m_hotfixAssembly)`。`GameClient` 从已加载的热更程序集按命名规则发现 `*_AssemblyInitializer` 并等待初始化完成，再调用 `Client.Start(new DGameFantasyLog())`；Editor 列表为空时使用 `UpdateSettings.HotUpdateAssemblies` 查找。当前 `GameProto`、`GameLogic` 通过各自的 `csc.rsp` 启用生成器，无需 `FantasySettings.asset` 或额外的注册名单。
 3. `DataCenterSys.Instance.Active()` 触发模块初始化，各网络模块在 `OnInit` 中订阅推送，然后显示 `MainLoginUI`。
 
 业务不重新启动框架。示例：`address`、`port` 来自认证配置或选服结果，两个对外场景都是 KCP。

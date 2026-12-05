@@ -12,6 +12,9 @@ using Luban;
 
 namespace GameProto
 {
+/// <summary>
+/// 随机名配置表
+/// </summary>
 public sealed partial class RandomNameConfig : Luban.BeanBase
 {
     public RandomNameConfig() { }
@@ -43,6 +46,12 @@ public sealed partial class RandomNameConfig : Luban.BeanBase
     {
     }
 
+    private void CopyToBase(RandomNameConfig other)
+    {
+        other.ID = ID;
+        other.Name = Name;
+    }
+
 
     public void CopyTo(ref RandomNameConfig other)
     {
@@ -50,8 +59,7 @@ public sealed partial class RandomNameConfig : Luban.BeanBase
         {
             other = new RandomNameConfig();
         }
-        other.ID = ID;
-        other.Name = Name;
+        CopyToBase(other);
     }
 
     public RandomNameConfig DeepCopy()
@@ -59,6 +67,11 @@ public sealed partial class RandomNameConfig : Luban.BeanBase
         var other = new RandomNameConfig();
         CopyTo(ref other);
         return other;
+    }
+
+    public  object DeepCopyObject()
+    {
+        return DeepCopy();
     }
     
     public override string ToString()

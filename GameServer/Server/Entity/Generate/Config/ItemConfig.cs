@@ -12,6 +12,9 @@ using Luban;
 
 namespace GameProto
 {
+/// <summary>
+/// 道具配置表
+/// </summary>
 public sealed partial class ItemConfig : Luban.BeanBase
 {
     public ItemConfig() { }
@@ -143,13 +146,8 @@ public sealed partial class ItemConfig : Luban.BeanBase
     {
     }
 
-
-    public void CopyTo(ref ItemConfig other)
+    private void CopyToBase(ItemConfig other)
     {
-        if (other == null)
-        {
-            other = new ItemConfig();
-        }
         other.ItemID = ItemID;
         other.ItemNameID = ItemNameID;
         other.Quality = Quality;
@@ -174,11 +172,26 @@ public sealed partial class ItemConfig : Luban.BeanBase
         other.JumpWayID = JumpWayID;
     }
 
+
+    public void CopyTo(ref ItemConfig other)
+    {
+        if (other == null)
+        {
+            other = new ItemConfig();
+        }
+        CopyToBase(other);
+    }
+
     public ItemConfig DeepCopy()
     {
         var other = new ItemConfig();
         CopyTo(ref other);
         return other;
+    }
+
+    public  object DeepCopyObject()
+    {
+        return DeepCopy();
     }
     
     public override string ToString()

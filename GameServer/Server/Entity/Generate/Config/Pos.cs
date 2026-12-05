@@ -41,6 +41,7 @@ public partial struct Pos
     }
 
 
+
     public void CopyTo(ref Pos other)
     {
         other.X = X;
@@ -53,6 +54,7 @@ public partial struct Pos
         CopyTo(ref other);
         return other;
     }
+
     
     public override string ToString()
     {

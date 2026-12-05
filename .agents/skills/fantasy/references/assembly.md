@@ -151,7 +151,7 @@ public sealed class OnlineCountCommand : IGmCommand
 ## 4. 客户端
 
 - **.NET 客户端**：和服务器一样手动调用初始化类，见 [启动 .NET 客户端](startup-dotnet-client.md)。
-- **DGame Unity**：热更 DLL 加载后，`GameClient.InitAsync` 对 `GameProto`、`GameLogic` 执行生成的初始化器，再启动 Fantasy。`csc.rsp` 中的 `-define:FANTASY` 启用生成器；业务不用菜单登记，见[启动顺序](startup-unity.md)。
+- **DGame Unity**：热更 DLL 加载后，`GameClient.InitAsync` 按名称规则发现并执行热更业务程序集中的生成初始化器，再启动 Fantasy。`csc.rsp` 中的 `-define:FANTASY` 启用生成器；无需菜单登记或维护独立注册名单，见[启动顺序](startup-unity.md)。
 
 客户端只有网络相关的部分：`AssemblyManifest`、`AssemblyLifecycle`、`IAssemblyLifecycle`，以及协议、消息处理器的注册器。没有 `[Collectible]`、事件和实体系统。
 

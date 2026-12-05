@@ -38,6 +38,7 @@ public partial class TbGetWayConfig
 
     private static TbGetWayConfig m_instance;
     public static TbGetWayConfig Instance => m_instance == null ? m_instance = ConfigSystem.Instance.Tables.TbGetWayConfig : m_instance;
+    public static void ResetCache() => m_instance = null;
     public static bool ContainsKey(int key) => Instance._dataMap.ContainsKey(key);
     public static bool TryGetValue(int key, out GetWayConfig v) => Instance._dataMap.TryGetValue(key, out v);
     public static GetWayConfig GetOrDefault(int key) => Instance._dataMap.TryGetValue(key, out var v) ? v : null;

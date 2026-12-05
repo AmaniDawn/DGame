@@ -1,6 +1,5 @@
 ﻿using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Reflection;
 using System.Threading.Tasks;
 using Cysharp.Threading.Tasks;
@@ -9,6 +8,7 @@ using Fantasy;
 using Fantasy.Assembly;
 using Fantasy.Network;
 using Fantasy.Tasks;
+using GameProto;
 using UnityEngine;
 
 namespace GameLogic
@@ -139,52 +139,52 @@ namespace GameLogic
         /// <summary>
         /// 异步初始化 Fantasy 网络框架
         /// </summary>
-        /// <param name="assemblies">热更程序集。编辑器下没有热更程序集时传空列表，改为在已加载的程序集里查找。</param>
+        /// <param name="assemblies">已加载的热更程序集。编辑器下为空时按热更配置查找。</param>
         public async FTask InitAsync(List<Assembly> assemblies)
         {
-            // 使用 Fantasy 的热更程序集。它们的协议和消息处理器由源码生成器生成，
-            // 需要执行各程序集的初始化类注册给框架；注册完成后再启动客户端，之后创建的连接才能认识这些协议。
-            foreach (var assemblyName in FantasyAssemblyNames)
-            {
-                await RegisterAssembly(assemblyName, assemblies);
-            }
+            DLogger.Info($"热更测试");
+            DLogger.Info(TbItemConfig.Instance.dataList.Count);
+            await RegisterAssemblies(assemblies);
 
             // 框架日志转给 DLogger，和项目日志共用同一套开关。
             Client.Start(new DGameFantasyLog());
-            DLogger.Info("Fantasy 初始化完成!");
+            DLogger.Info($"Fantasy 初始化完成! 已注册程序集数量：{AssemblyManifest.Manifests.Count}");
         }
 
         /// <summary>
-        /// 使用 Fantasy 的热更程序集：GameProto 定义协议，GameLogic 订阅业务推送。
+        /// 自动注册热更业务程序集中的 Fantasy 源生成器初始化类。
         /// </summary>
-        private static readonly string[] FantasyAssemblyNames = { "GameProto", "GameLogic" };
-
-        private static async Task RegisterAssembly(string assemblyName, List<Assembly> assemblies)
+        private static async Task RegisterAssemblies(List<Assembly> assemblies)
         {
-            // 优先用加载进来的热更程序集；编辑器下它们由 Unity 直接加载，按名字查找。
-            var assembly = assemblies?.FirstOrDefault(a => a.GetName().Name == assemblyName);
-            if (assembly == null)
+#if UNITY_EDITOR
+            if (assemblies == null || assemblies.Count == 0)
             {
-                assembly = AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(a => a.GetName().Name == assemblyName);
+                var hotUpdateAssemblies = new HashSet<string>(Settings.UpdateSettings.HotUpdateAssemblies);
+                assemblies = new List<Assembly>();
+                foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
+                {
+                    if (hotUpdateAssemblies.Remove($"{assembly.GetName().Name}.dll"))
+                        assemblies.Add(assembly);
+                }
             }
+#endif
 
-            if (assembly == null)
+            foreach (var assembly in assemblies)
             {
-                DLogger.Error($"[GameClient] 找不到程序集 {assemblyName}，它里面的协议和消息处理器不会注册。");
-                return;
-            }
+                // 框架本身无需作为业务程序集注册。
+                if (assembly == typeof(Client).Assembly)
+                    continue;
 
-            // 初始化类的名字规则：程序集名里的 - 和 . 换成 _，再加 _AssemblyInitializer。
-            var initializerName = "Fantasy.Generated." + assemblyName.Replace('-', '_').Replace('.', '_') + "_AssemblyInitializer";
-            var type = assembly.GetType(initializerName);
-            if (type == null)
-            {
-                DLogger.Error($"[GameClient] 程序集 {assemblyName} 里没有 Fantasy 的初始化类 {initializerName}，" +
-                              "它里面的协议和消息处理器不会注册。请在 Unity 菜单 Fantasy → 程序集注册 里打开这个程序集。");
-                return;
-            }
+                var assemblyName = assembly.GetName().Name;
+                // 与 Fantasy 源生成器的命名规则一致，仅查找一个类型，不扫描程序集中的全部类型。
+                var initializerName = "Fantasy.Generated." + assemblyName.Replace('-', '_').Replace('.', '_') + "_AssemblyInitializer";
+                var type = assembly.GetType(initializerName);
+                if (type == null)
+                    continue;
 
-            await ((IAssemblyInitializer)Activator.CreateInstance(type)).Initialize();
+                await ((IAssemblyInitializer)Activator.CreateInstance(type)).Initialize();
+                DLogger.Info($"Fantasy 注册程序集：{assemblyName}");
+            }
         }
 
         /// <summary>

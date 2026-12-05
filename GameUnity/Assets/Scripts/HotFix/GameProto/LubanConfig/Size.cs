@@ -41,6 +41,7 @@ public partial struct Size
     }
 
 
+
     public void CopyTo(ref Size other)
     {
         other.Width = Width;
@@ -53,6 +54,7 @@ public partial struct Size
         CopyTo(ref other);
         return other;
     }
+
     
     public override string ToString()
     {

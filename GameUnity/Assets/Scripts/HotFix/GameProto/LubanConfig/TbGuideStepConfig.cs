@@ -46,6 +46,7 @@ public partial class TbGuideStepConfig
 
     private static TbGuideStepConfig m_instance;
     public static TbGuideStepConfig Instance => m_instance == null ? m_instance = ConfigSystem.Instance.Tables.TbGuideStepConfig : m_instance;
+    public static void ResetCache() => m_instance = null;
     public static bool ContainsKey(int key) => Instance._dataMap.ContainsKey(key);
     public static bool TryGetValue(int key, out GuideStepConfig v) => Instance._dataMap.TryGetValue(key, out v);
     public static GuideStepConfig GetOrDefault(int key) => Instance._dataMap.TryGetValue(key, out var v) ? v : null;

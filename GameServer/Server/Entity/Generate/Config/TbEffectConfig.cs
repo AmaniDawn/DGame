@@ -38,6 +38,7 @@ public partial class TbEffectConfig
 
     private static TbEffectConfig m_instance;
     public static TbEffectConfig Instance => m_instance == null ? m_instance = ConfigSystem.Instance.Tables.TbEffectConfig : m_instance;
+    public static void ResetCache() => m_instance = null;
     public static bool ContainsKey(int key) => Instance._dataMap.ContainsKey(key);
     public static bool TryGetValue(int key, out EffectConfig v) => Instance._dataMap.TryGetValue(key, out v);
     public static EffectConfig GetOrDefault(int key) => Instance._dataMap.TryGetValue(key, out var v) ? v : null;

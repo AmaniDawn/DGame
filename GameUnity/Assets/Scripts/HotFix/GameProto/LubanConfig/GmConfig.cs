@@ -12,6 +12,9 @@ using Luban;
 
 namespace GameProto
 {
+/// <summary>
+/// GM配置表
+/// </summary>
 public sealed partial class GmConfig : Luban.BeanBase
 {
     public GmConfig() { }
@@ -78,13 +81,8 @@ public sealed partial class GmConfig : Luban.BeanBase
     {
     }
 
-
-    public void CopyTo(ref GmConfig other)
+    private void CopyToBase(GmConfig other)
     {
-        if (other == null)
-        {
-            other = new GmConfig();
-        }
         other.GmID = GmID;
         other.GmType = GmType;
         other.GmDesc = GmDesc;
@@ -96,11 +94,26 @@ public sealed partial class GmConfig : Luban.BeanBase
         other.AssConfig = AssConfig;
     }
 
+
+    public void CopyTo(ref GmConfig other)
+    {
+        if (other == null)
+        {
+            other = new GmConfig();
+        }
+        CopyToBase(other);
+    }
+
     public GmConfig DeepCopy()
     {
         var other = new GmConfig();
         CopyTo(ref other);
         return other;
+    }
+
+    public  object DeepCopyObject()
+    {
+        return DeepCopy();
     }
     
     public override string ToString()

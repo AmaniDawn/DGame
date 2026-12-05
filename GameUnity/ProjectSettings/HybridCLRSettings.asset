@@ -22,7 +22,6 @@ MonoBehaviour:
   - GameProto
   - GameBattle
   - GameLogic
-  - Assembly-CSharp
   preserveHotUpdateAssemblies: []
   externalHotUpdateAssembliyDirs: []
   linkPreserveLevel: 0

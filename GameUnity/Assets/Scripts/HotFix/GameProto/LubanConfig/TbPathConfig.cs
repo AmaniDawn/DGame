@@ -46,6 +46,7 @@ public partial class TbPathConfig
 
     private static TbPathConfig m_instance;
     public static TbPathConfig Instance => m_instance == null ? m_instance = ConfigSystem.Instance.Tables.TbPathConfig : m_instance;
+    public static void ResetCache() => m_instance = null;
     public static bool ContainsKey(int key) => Instance._dataMap.ContainsKey(key);
     public static bool TryGetValue(int key, out PathConfig v) => Instance._dataMap.TryGetValue(key, out v);
     public static PathConfig GetOrDefault(int key) => Instance._dataMap.TryGetValue(key, out var v) ? v : null;

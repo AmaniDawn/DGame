@@ -12,6 +12,9 @@ using Luban;
 
 namespace GameProto
 {
+/// <summary>
+/// 路径点配置表
+/// </summary>
 public sealed partial class PathConfig : Luban.BeanBase
 {
     public PathConfig() { }
@@ -93,13 +96,8 @@ public sealed partial class PathConfig : Luban.BeanBase
     {
     }
 
-
-    public void CopyTo(ref PathConfig other)
+    private void CopyToBase(PathConfig other)
     {
-        if (other == null)
-        {
-            other = new PathConfig();
-        }
         other.ID = ID;
         other.GroupID = GroupID;
         other.MonsterPos = MonsterPos;
@@ -114,11 +112,26 @@ public sealed partial class PathConfig : Luban.BeanBase
         other.PrevID = PrevID;
     }
 
+
+    public void CopyTo(ref PathConfig other)
+    {
+        if (other == null)
+        {
+            other = new PathConfig();
+        }
+        CopyToBase(other);
+    }
+
     public PathConfig DeepCopy()
     {
         var other = new PathConfig();
         CopyTo(ref other);
         return other;
+    }
+
+    public  object DeepCopyObject()
+    {
+        return DeepCopy();
     }
     
     public override string ToString()

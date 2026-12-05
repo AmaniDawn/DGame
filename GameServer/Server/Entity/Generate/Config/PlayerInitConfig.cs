@@ -12,6 +12,9 @@ using Luban;
 
 namespace GameProto
 {
+/// <summary>
+/// 角色初始配置表
+/// </summary>
 public sealed partial class PlayerInitConfig : Luban.BeanBase
 {
     public PlayerInitConfig() { }
@@ -88,13 +91,8 @@ public sealed partial class PlayerInitConfig : Luban.BeanBase
     {
     }
 
-
-    public void CopyTo(ref PlayerInitConfig other)
+    private void CopyToBase(PlayerInitConfig other)
     {
-        if (other == null)
-        {
-            other = new PlayerInitConfig();
-        }
         other.ID = ID;
         other.Sex = Sex;
         other.Level = Level;
@@ -108,11 +106,26 @@ public sealed partial class PlayerInitConfig : Luban.BeanBase
         other.Sign = Sign;
     }
 
+
+    public void CopyTo(ref PlayerInitConfig other)
+    {
+        if (other == null)
+        {
+            other = new PlayerInitConfig();
+        }
+        CopyToBase(other);
+    }
+
     public PlayerInitConfig DeepCopy()
     {
         var other = new PlayerInitConfig();
         CopyTo(ref other);
         return other;
+    }
+
+    public  object DeepCopyObject()
+    {
+        return DeepCopy();
     }
     
     public override string ToString()
