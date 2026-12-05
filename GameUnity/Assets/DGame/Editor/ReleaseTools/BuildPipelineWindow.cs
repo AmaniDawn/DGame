@@ -14,7 +14,11 @@ namespace DGame
     public sealed class BuildPipelineWindow : EditorWindow
     {
         private const string EDITOR_PREFS_PREFIX = "DGame.BuildPipelineWindow.";
+#if ENABLE_HYBRIDCLR && ENABLE_OBFUZ
+        private const string HYBRIDCLR_GENERATE_ALL_MENU_ITEM = "HybridCLR/ObfuzExtension/GenerateAll";
+#else
         private const string HYBRIDCLR_GENERATE_ALL_MENU_ITEM = "HybridCLR/Generate/All";
+#endif
         private const string LUBAN_CONVERT_MENU_ITEM = "DGame Tools/Luban/转表";
         private const int MAX_LOG_COUNT = 300;
 
@@ -665,7 +669,7 @@ namespace DGame
 
             if (EditorApplication.ExecuteMenuItem(HYBRIDCLR_GENERATE_ALL_MENU_ITEM))
             {
-                AddLog("已调用 HybridCLR/Generate/All");
+                AddLog($"已调用 {HYBRIDCLR_GENERATE_ALL_MENU_ITEM}");
                 Repaint();
                 return;
             }

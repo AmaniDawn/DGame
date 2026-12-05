@@ -23,10 +23,7 @@ MonoBehaviour:
     - GameProto
     - GameBattle
     - GameLogic
-    nonObfuscatedButReferencingObfuscatedAssemblies:
-    - DGame.Runtime
-    - Assembly-CSharp
-    - DGame.AOT
+    nonObfuscatedButReferencingObfuscatedAssemblies: []
     additionalAssemblySearchPaths: []
     obfuscateObfuzRuntime: 0
   obfuscationPassSettings:
