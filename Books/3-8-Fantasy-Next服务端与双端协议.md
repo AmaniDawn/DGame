@@ -180,7 +180,7 @@ namespace GameLogic
 
 `using var response` 同时覆盖成功、异常和提前返回。不要把 `room`、`PlayerInfos` 或其中的协议对象保存到窗口里；下一次复用对象池后，看到的成员可能已经属于别的消息。网络模块的订阅跨 Session，换 Gate 后无需重挂。
 
-| 容易从旧 Fantasy 带进来的写法 | Next 分支的检查位置与做法 |
+| 容易从 Fantasy2.0 带进来的写法 | Fantasy-Next 分支的检查位置与做法 |
 | --- | --- |
 | 复制旧启动入口，依赖扫描 DLL 注册类型 | 打开 Main/Program.cs，逐一初始化三个生成类，再启动 Host。 |
 | 用旧地址路由 API 或子场景描述房间 | 以 `Scene.PeerMessenger.Call` 路由到 Game 的 PeerId；从目标 Scene 取房间组件。 |

@@ -84,8 +84,8 @@ public static class RoomActions
 | 分支 | 第一个可验证的结果 | 使用边界 |
 | --- | --- | --- |
 | [main](https://github.com/AmaniDawn/DGame/tree/main) | 单独运行客户端示例、验证 UI 与资源工具 | 无需启动本书的三项目服务端。 |
-| [DGame_Fantasy](https://github.com/AmaniDawn/DGame/tree/DGame_Fantasy) | 与旧版 Fantasy 的业务、协议和服务端联调 | 适合维护已有旧线；API、协议号缓存和生成代码不能跨分支混用。 |
-| **DGame_Fantasy_Next** | 首屏 `MainLoginUI` → Authentication → 选服 → Gate → 大厅 | .NET 10 三项目、三 World、五类 Scene；双端 Luban 与协议导出，另有定点物理和战斗 ECS。 |
+| [DGame_Fantasy](https://github.com/AmaniDawn/DGame/tree/DGame_Fantasy) | 接入 [Fantasy2.0](https://github.com/qq362946/Fantasy/tree/Fantasy-2.0) 的业务、协议和服务端联调 | 适合维护现有 Fantasy2.0 项目；API、协议号缓存和生成代码不能跨分支混用。 |
+| **DGame_Fantasy_Next** | 首屏 `MainLoginUI` → Authentication → 选服 → Gate → 大厅 | 本分支使用 Fantasy-Next，.NET 10 服务端有三个项目、三个 World 和五类 Scene；双端 Luban 与协议导出，另有定点物理和战斗 ECS。 |
 
 客户端首屏与服务端连通是两项验收。[协议专题](3-8-Fantasy-Next服务端与双端协议.md)跟踪一笔登录和一笔建房；[战斗专题](3-9-帧同步战斗与确定性物理.md)区分已接通的开战握手、已定义的帧协议和仍需落地的逐帧模拟。
 

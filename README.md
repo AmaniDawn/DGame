@@ -26,7 +26,7 @@
 
 - **开发客户端：** 从 [GameStart](GameUnity/Assets/Scripts/HotFix/GameLogic/GameStart.cs) 跟到 MainLoginUI；登录后的 UI、网络和角色数据都有独立入口。
 - **开发服务端：** 从 [启动入口](GameServer/Server/Main/Program.cs) 看三个初始化器，再沿 Gate 的外网处理器跟到 Game 的房间系统。
-- **选择分支：** [main](https://github.com/AmaniDawn/DGame/tree/main) 提供客户端基线，[DGame_Fantasy](https://github.com/AmaniDawn/DGame/tree/DGame_Fantasy) 使用旧 Fantasy；本页使用 Fantasy-Next。三者的首屏和网络 API 不通用。
+- **选择分支：** [main](https://github.com/AmaniDawn/DGame/tree/main) 提供客户端基线，[DGame_Fantasy](https://github.com/AmaniDawn/DGame/tree/DGame_Fantasy) 接入 Fantasy2.0；本分支使用 Fantasy-Next。三者的首屏和网络 API 不通用。
 
 ## 🏗️ 双端架构与编译边界
 
@@ -47,7 +47,7 @@
 | [Entity](GameServer/Server/Entity) | .NET 10 | Fantasy-Next.Server、协议、配置与实体组件。 |
 | [Hotfix](GameServer/Server/Hotfix) | .NET 10 | Scene 系统、消息处理器及业务辅助类。 |
 
-这里按项目维护职责统计 **Unity 九个程序集 + 服务端三个项目**。测试、插件和 Fantasy 的 Editor 配套不在九项内，DGame.Editor 也不进入 Player。[程序集关系图](Books/2-框架架构与启动流程.md)另画出直接引用与反射边界。
+这里按项目维护职责统计 **Unity 九个程序集 + 服务端三个项目**。测试、插件和 Fantasy-Next 的 Editor 配套不在九项内，DGame.Editor 也不进入 Player。[程序集关系图](Books/2-框架架构与启动流程.md)另画出直接引用与反射边界。
 
 ## 三条全栈管线
 
@@ -185,7 +185,7 @@ cd DGame
 
 **2. 五分钟跑到登录页。** 用 Unity Hub 和 [2022.3.62f3](GameUnity/ProjectSettings/ProjectVersion.txt) 打开 `GameUnity`，等待导入与编译。打开 [GameStart.unity](GameUnity/Assets/Scenes/GameStart/GameStart.unity)，在 `GameEntry/ResourceModuleDriver` 确认 `EditorSimulateMode`，再点 Play。
 
-Console 先出现 `Entrance GameStart`，随后 Fantasy 初始化完成，屏幕显示 MainLoginUI。到达这里不需要服务端；没有进入日志时先看 [AOT 资源与程序集流程](Books/2-框架架构与启动流程.md)。退出 Play 再修改资源。
+Console 先出现 `Entrance GameStart`，随后 Fantasy-Next 初始化完成，屏幕显示 MainLoginUI。到达这里不需要服务端；没有进入日志时先看 [AOT 资源与程序集流程](Books/2-框架架构与启动流程.md)。退出 Play 再修改资源。
 
 **3. 启动本地服务端。** 安装 .NET 10 SDK，准备可用的开发 MongoDB，核对 [本地拓扑](GameServer/Server/Main/Fantasy.jsonc) 中的 World、地址和端口。以下从仓库根目录执行：
 
@@ -269,7 +269,7 @@ python .agents/scripts/workflow.py verify --profile docs
 | **UniTask** | 为 Unity 提供高效、零分配异步编排支持的 async/await 集成库 | [GitHub](https://github.com/Cysharp/UniTask) |
 | **Luban** | 支持多格式、强校验与懒加载的游戏配置表解决方案 | [GitHub](https://github.com/focus-creative-games/luban) |
 | **ParticleEffectForUGUI** | 无需额外 Camera 与 RenderTexture 的 UGUI 粒子渲染组件 | [GitHub](https://github.com/mob-sakai/ParticleEffectForUGUI) |
-| **Fantasy-Next** | 本分支的 .NET 服务端与 Unity 网络框架：Scene、KCP、内外网协议及源码生成。 | [工程依赖](GameServer/Server/Entity/Entity.csproj) |
+| **Fantasy-Next** | 本分支采用的 Fantasy-Next .NET 10 服务端与 Unity 网络框架：Scene、KCP、内外网协议及源码生成。 | [GitHub](https://github.com/qq362946/Fantasy) |
 
 ## 🤝 开源协议
 
