@@ -23,7 +23,7 @@ DGame 在 [TEngine](https://github.com/ALEXTANGXIAO/TEngine) 的基础上深度�
 其中的新增功能已在多个商业化游戏及百万 DAU 项目中验证。
 
 - **客户端：** 主包负责准备资源与代码；热更入口接手后，业务用 `GameModule` 访问模块，用强类型接口事件协作。
-- **服务器：** 默认 `main` 可独立运行首屏；与 [Fantasy](https://github.com/qq362946/Fantasy) 联调请看 [DGame_Fantasy](https://github.com/AmaniDawn/DGame/tree/DGame_Fantasy)（Fantasy）和新版 [DGame_Fantasy_Next](https://github.com/AmaniDawn/DGame/tree/DGame_Fantasy_Next)（Fantasy-Next）分支。不要假设 `main` 的网络接口已接通服务端。
+- **服务器：** 默认 `main` 可独立运行首屏；与 [Fantasy](https://github.com/qq362946/Fantasy) 联调请看 [DGame_Fantasy](https://github.com/AmaniDawn/DGame/tree/DGame_Fantasy)（Fantasy2.0）和新版 [DGame_Fantasy_Next](https://github.com/AmaniDawn/DGame/tree/DGame_Fantasy_Next)（Fantasy-Next）分支。不要假设 `main` 的网络接口已接通服务端。
 - **开发工具：** Editor 内有资源与构建工具。Codex、Claude Code 与 Gemini（Antigravity）共享 [AGENTS.md](AGENTS.md)（Claude Code 经 [CLAUDE.md](CLAUDE.md) 导入）和[仓库技能](.agents/skills)，用当前工程的源码与验证结果协作。
 
 ## 🏗️ 架构总览
@@ -255,7 +255,7 @@ python .agents/scripts/workflow.py verify --profile docs
 | **UniTask** | 为 Unity 提供高效、零分配异步编排支持的 async/await 集成库 | [GitHub](https://github.com/Cysharp/UniTask) |
 | **Luban** | 支持多格式、强校验与懒加载的游戏配置表解决方案 | [GitHub](https://github.com/focus-creative-games/luban) |
 | **ParticleEffectForUGUI** | 无需额外 Camera 与 RenderTexture 的 UGUI 粒子渲染组件 | [GitHub](https://github.com/mob-sakai/ParticleEffectForUGUI) |
-| **Fantasy** | 源于 ETServer 但极为简洁、易于上手的商业级 C# 服务器框架（`DGame_Fantasy` / 新版 `DGame_Fantasy_Next` 分支联调） | [GitHub](https://github.com/qq362946/Fantasy) |
+| **Fantasy** | 源于 ETServer 但极为简洁、易于上手的商业级 C# 服务器框架（`DGame_Fantasy` 接入 Fantasy2.0 / 新版 `DGame_Fantasy_Next` 接入 Fantasy-Next） | [GitHub](https://github.com/qq362946/Fantasy) |
 
 ## 🤝 开源协议
 
