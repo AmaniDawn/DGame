@@ -16,7 +16,7 @@ MonoBehaviour:
   sourceAtlasRootDir:
   - Assets/BundleAssets/UIRaw/Atlas
   rootChildAtlasDir:
-  - Assets/BundleAssets/Actor/FrameSprite
+  - Assets/BundleAssets/FrameSprite
   singleAtlasDir: []
   excludeFolder:
   - Assets/BundleAssets/UIRaw/Raw
