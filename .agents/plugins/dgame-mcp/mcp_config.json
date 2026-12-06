@@ -1,8 +1,9 @@
 {
   "mcpServers": {
     "unity-cli-mcp": {
-      "command": "GameUnity/Tools/unity.exe",
-      "args": ["mcp", "--project-path", "GameUnity", "--no-log-proxy"],
+      "command": "python",
+      "args": ["${PLUGIN_ROOT}/scripts/unity_mcp.py", "--no-log-proxy"],
+      "cwd": "${PLUGIN_ROOT}/../../..",
       "env": {
         "UNITY_NO_UPDATE_CHECK": "1"
       }
@@ -13,7 +14,8 @@
     },
     "luban": {
       "command": "python",
-      "args": [".agents/skills/luban-dev/scripts/luban_ai.py", "mcp"]
+      "args": ["${PLUGIN_ROOT}/../../skills/luban-dev/scripts/luban_ai.py", "mcp"],
+      "cwd": "${PLUGIN_ROOT}/../../.."
     }
   }
 }
