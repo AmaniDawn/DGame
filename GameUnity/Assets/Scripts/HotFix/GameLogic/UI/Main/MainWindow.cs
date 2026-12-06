@@ -11,7 +11,6 @@ namespace GameLogic
 	{
 		protected override void BindMemberProperty()
 		{
-			SetUIFit(m_rectSafe);
 			GuideMgr.Instance.TryStartGuide(9000);
 			// DLogger.Warning(Utility.TimeUtil.CalcDiffDay(1769745600, 1769839200));
 
@@ -24,9 +23,11 @@ namespace GameLogic
 				optionsList.Add(optionData);
 			}
 
-			OnDropdownSelect((int)GameModule.LocalizationModule.CurrentLanguage);
+			m_dropDownLanguage.ClearOptions();
 			m_dropDownLanguage.AddOptions(optionsList);
+			m_dropDownLanguage.SetValueWithoutNotify((int)GameModule.LocalizationModule.CurrentLanguage);
 			m_dropDownLanguage.onValueChanged.AddListener(OnDropdownSelect);
+			RefreshUI();
 		}
 
 		public string GetLanguageStr(LocalAreaType lang)
@@ -82,7 +83,7 @@ namespace GameLogic
 
 		public void RefreshUI()
 		{
-			m_textTitle.text = G.R(TextDefine.ID_LABEL_START_GAME);
+			m_btnStartGame.GetComponentInChildren<Text>().text = G.R(TextDefine.ID_LABEL_START_GAME);
 		}
 
 		#region 事件
