@@ -84,8 +84,8 @@ public static class RoomActions
 | 分支 | 第一个可验证的结果 | 使用边界 |
 | --- | --- | --- |
 | [main](https://github.com/AmaniDawn/DGame/tree/main) | 单独运行客户端示例、验证 UI 与资源工具 | 无需启动本书的三项目服务端。 |
-| [DGame_Fantasy](https://github.com/AmaniDawn/DGame/tree/DGame_Fantasy)（本书） | `MainLoginUI` → Authentication → 选服 → Gate → 大厅 | 经典 Fantasy.Net、.NET 8/9 三项目、五类 Scene、三 World。 |
-| [DGame_Fantasy_Next](https://github.com/AmaniDawn/DGame/tree/DGame_Fantasy_Next) | 新版服务端与配套 Unity 客户端 | 协议、生成器与运行时成套使用。 |
+| [DGame_Fantasy](https://github.com/AmaniDawn/DGame/tree/DGame_Fantasy)（本书） | `MainLoginUI` → Authentication → 选服 → Gate → 大厅 | [Fantasy2.0](https://github.com/qq362946/Fantasy/tree/Fantasy-2.0)、.NET 8/9 三项目、五类 Scene、三个 World。 |
+| [DGame_Fantasy_Next](https://github.com/AmaniDawn/DGame/tree/DGame_Fantasy_Next) | Fantasy-Next 服务端与配套 Unity 客户端 | 协议、生成器与运行时成套使用。 |
 
 客户端首屏与服务端连通是两项验收。[协议专题](3-8-Fantasy-Net服务端与双端协议.md)跟踪一笔登录和一笔建房；[战斗专题](3-9-帧同步战斗与确定性物理.md)区分已有的服务端加载屏障、已定义的帧协议和仍需落地的逐帧模拟。
 

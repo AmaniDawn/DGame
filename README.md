@@ -1,10 +1,10 @@
 ![DGame](Books/src/dgame-banner.png)
 
-# DGame · 经典 Fantasy.Net 全栈版
+# DGame · Fantasy2.0 全栈版
 
-[![Unity 2022.3.62f3](https://img.shields.io/badge/Unity-2022.3.62f3-29445b)](GameUnity/ProjectSettings/ProjectVersion.txt) [![.NET 8/9](https://img.shields.io/badge/.NET-8%20%2F%209-67489a)](GameServer/Server/Main/Main.csproj) [![Fantasy.Net](https://img.shields.io/badge/Fantasy.Net-KCP-147b80)](GameServer/Server/Entity/Entity.csproj) [![HybridCLR](https://img.shields.io/badge/HybridCLR-热更新-24485d)](GameUnity/Packages/manifest.json) [![Obfuz](https://img.shields.io/badge/Obfuz-混淆-24485d)](GameUnity/Assets/Obfuz) [![YooAsset](https://img.shields.io/badge/YooAsset-资源-24485d)](GameUnity/Assets/YooAsset) [![UniTask](https://img.shields.io/badge/UniTask-异步-24485d)](GameUnity/Assets/Plugins/UniTask) [![Luban](https://img.shields.io/badge/Luban-双端配置-246667)](GameConfig/luban.conf) [![MIT](https://img.shields.io/badge/License-MIT-398174)](LICENSE)
+[![Unity 2022.3.62f3](https://img.shields.io/badge/Unity-2022.3.62f3-29445b)](GameUnity/ProjectSettings/ProjectVersion.txt) [![.NET 8/9](https://img.shields.io/badge/.NET-8%20%2F%209-67489a)](GameServer/Server/Main/Main.csproj) [![Fantasy2.0](https://img.shields.io/badge/Fantasy2.0-KCP-147b80)](https://github.com/qq362946/Fantasy/tree/Fantasy-2.0) [![HybridCLR](https://img.shields.io/badge/HybridCLR-热更新-24485d)](GameUnity/Packages/manifest.json) [![Obfuz](https://img.shields.io/badge/Obfuz-混淆-24485d)](GameUnity/Assets/Obfuz) [![YooAsset](https://img.shields.io/badge/YooAsset-资源-24485d)](GameUnity/Assets/YooAsset) [![UniTask](https://img.shields.io/badge/UniTask-异步-24485d)](GameUnity/Assets/Plugins/UniTask) [![Luban](https://img.shields.io/badge/Luban-双端配置-246667)](GameConfig/luban.conf) [![MIT](https://img.shields.io/badge/License-MIT-398174)](LICENSE)
 
-DGame 从 [TEngine](https://github.com/ALEXTANGXIAO/TEngine) 演进而来。[DGame_Fantasy](https://github.com/AmaniDawn/DGame/tree/DGame_Fantasy) 把 Unity 热更客户端、经典 Fantasy.Net 服务端、协议定义和两端策划表放在同一个仓库中。只看登录首屏不需要数据库；通过鉴权和 Gate 进入大厅则需要正在运行的服务端与 MongoDB。独立客户端基线见 [main](https://github.com/AmaniDawn/DGame/tree/main)，新版运行时见 [DGame_Fantasy_Next](https://github.com/AmaniDawn/DGame/tree/DGame_Fantasy_Next)。
+DGame 从 [TEngine](https://github.com/ALEXTANGXIAO/TEngine) 演进而来。[DGame_Fantasy](https://github.com/AmaniDawn/DGame/tree/DGame_Fantasy) 把 Unity 热更客户端、[Fantasy2.0](https://github.com/qq362946/Fantasy/tree/Fantasy-2.0) 服务端、协议定义和两端策划表放在同一个仓库中。只看登录首屏不需要数据库；通过鉴权和 Gate 进入大厅则需要正在运行的服务端与 MongoDB。独立客户端基线见 [main](https://github.com/AmaniDawn/DGame/tree/main)，使用 Fantasy-Next 的全栈版见 [DGame_Fantasy_Next](https://github.com/AmaniDawn/DGame/tree/DGame_Fantasy_Next)。
 
 [双端快速开始](#quick-start) · [模块与程序集](#modules) · [13 篇开发手册](#books) · [AI 协作入口](#agents)
 
@@ -12,7 +12,7 @@ DGame 从 [TEngine](https://github.com/ALEXTANGXIAO/TEngine) 演进而来。[DGa
 
 ## 双端架构
 
-![Unity 四层、协议导出桥与经典 Fantasy.Net 的五类 Scene、三个 World](Books/src/dgame-architecture.png)
+![Unity 四层、协议导出桥与 Fantasy2.0 的五类 Scene、三个 World](Books/src/dgame-architecture.png)
 
 | 程序集 / 项目 | 所在层 | 开发时从这里开始 |
 | --- | --- | --- |
@@ -25,7 +25,7 @@ DGame 从 [TEngine](https://github.com/ALEXTANGXIAO/TEngine) 演进而来。[DGa
 | [GameProto](GameUnity/Assets/Scripts/HotFix/GameProto) | 热更数据 | Luban 表与工具导出的 Outer 协议。 |
 | [GameBattle](GameUnity/Assets/Scripts/HotFix/GameBattle) | 热更逻辑 | 不引用引擎的 ECS，配合外置 System 生成器及程序集分析器。 |
 | [GameLogic](GameUnity/Assets/Scripts/HotFix/GameLogic) | 热更主业务 | 游戏入口、网络与数据管理、登录、选服、大厅和房间。 |
-| [Main](GameServer/Server/Main) | .NET 8/9 入口 | 加载 Entity/Hotfix，初始化 NLog，启动 Fantasy.Net。 |
+| [Main](GameServer/Server/Main) | .NET 8/9 入口 | 加载 Entity/Hotfix，初始化 NLog，启动 Fantasy2.0 服务端。 |
 | [Entity](GameServer/Server/Entity) | .NET 8/9 数据 | 实体与组件、XML 拓扑、内外网协议及服务器配置表。 |
 | [Hotfix](GameServer/Server/Hotfix) | .NET 8/9 业务 | Authentication、Gate、Game 的处理器与房间系统。 |
 
@@ -125,7 +125,7 @@ sequenceDiagram
 | [3-5 · 红点系统与可视化编辑器](Books/3-5-红点系统与可视化编辑器.md) | 从叶子写值到父节点聚合。 |
 | [3-6 · 配置表与数据存档](Books/3-6-配置表与数据存档.md) | 定位双端模板、Binary、运行时数据与本地存档。 |
 | [3-7 · 实用模块与美术资产管线](Books/3-7-实用模块与美术资产管线.md) | 管理池、定时器、图集与引用。 |
-| [3-8 · Fantasy.Net 服务端与双端协议](Books/3-8-Fantasy-Net服务端与双端协议.md) | 读 XML、跟踪双会话登录、沿 Address RPC 建房。 |
+| [3-8 · Fantasy2.0 服务端与双端协议](Books/3-8-Fantasy-Net服务端与双端协议.md) | 读 XML、跟踪双会话登录、沿 Address RPC 建房。 |
 | [3-9 · 帧同步战斗与确定性物理](Books/3-9-帧同步战斗与确定性物理.md) | 对照已实现的加载屏障与尚未接通的逐帧链路。 |
 | [4 · AI 协作开发工作流](Books/4-AI协作开发工作流.md) | 从授权、源码定位到双端可复核的证据。 |
 
@@ -148,16 +148,23 @@ DGame/
 
 <a id="agents"></a>
 
-## AI 协作与来源
+## 🤖 AI 协作
 
 Codex、Claude Code、Gemini Antigravity 共用[根规则](AGENTS.md)；Claude 的[入口](CLAUDE.md)导入同一份规则。修改 Unity 或服务端时再读 [GameUnity/AGENTS.md](GameUnity/AGENTS.md) 或 [GameServer/AGENTS.md](GameServer/AGENTS.md)，协议跨端则两份都读。[五个共享技能](.agents/skills)分别是 `dgame-dev`、`fantasy-net`、`luban-dev`、`skill-creator`、`unity-cli`。先读当前签名，再决定运行文档检查、Unity 编译还是服务端构建。
 
-| 致谢 | 为 DGame 提供的能力 | 本仓库对应入口 |
-| --- | --- | --- |
-| [TEngine](https://github.com/ALEXTANGXIAO/TEngine) | Unity 模块化与热更框架的演进基础 | [Runtime](GameUnity/Assets/DGame/Runtime) |
-| [Fantasy](https://github.com/qq362946/Fantasy) | Scene、ECS、KCP、消息和内网路由 | [服务端依赖](GameServer/Server/Entity/Entity.csproj) |
-| HybridCLR、Obfuz | 托管热更与代码保护 | [程序集加载流程](GameUnity/Assets/DGame.AOT/Procedure/LoadAssemblyProcedure.cs) |
-| YooAsset、UniTask | 资源包和异步资源生命周期 | [资源手册](Books/3-1-资源管理与热更新.md) |
-| Luban | 共用配置定义、分端产物 | [配置工程](GameConfig/luban.conf) |
+## 🙏 致谢
 
-项目许可证见 [MIT License](LICENSE)；第三方组件按各自的许可使用。
+| 项目 | 描述 | 链接 |
+| --- | --- | --- |
+| **TEngine** | 提供模块化与商业化框架演进基础的 Unity 框架解决方案 | [GitHub](https://github.com/ALEXTANGXIAO/TEngine) |
+| **YooAsset** | 商业级经历百万 DAU 游戏验证的 Unity 资源管理系统 | [GitHub](https://github.com/tuyoogame/YooAsset) |
+| **HybridCLR** | 特性完整、零成本、高性能、低内存的 Unity 全平台原生 C# 热更方案 | [GitHub](https://github.com/focus-creative-games/hybridclr) |
+| **Obfuz** | 面向 Unity 与 HybridCLR 的代码混淆与加固方案 | [GitHub](https://github.com/focus-creative-games/obfuz) |
+| **UniTask** | 为 Unity 提供高效、零分配异步编排支持的 async/await 集成库 | [GitHub](https://github.com/Cysharp/UniTask) |
+| **Luban** | 支持多格式、强校验与懒加载的游戏配置表解决方案 | [GitHub](https://github.com/focus-creative-games/luban) |
+| **ParticleEffectForUGUI** | 无需额外 Camera 与 RenderTexture 的 UGUI 粒子渲染组件 | [GitHub](https://github.com/mob-sakai/ParticleEffectForUGUI) |
+| **Fantasy2.0** | 本分支采用的 Fantasy2.0 .NET 服务端与 Unity 网络框架：Scene、ECS、KCP、消息与内网路由 | [GitHub](https://github.com/qq362946/Fantasy/tree/Fantasy-2.0) |
+
+## 🤝 开源协议
+
+DGame 采用 [MIT License](LICENSE) 开源协议发布。

@@ -1,4 +1,4 @@
-# Fantasy.Net 服务端与双端协议
+# Fantasy2.0 服务端与双端协议
 
 [← 3-7 · 实用模块与美术资产管线](3-7-实用模块与美术资产管线.md) · [手册目录](../README.md#books) · [3-9 · 帧同步战斗与确定性物理 →](3-9-帧同步战斗与确定性物理.md)
 
@@ -9,7 +9,7 @@
 | 项目 | 责任 | 首先打开 |
 | --- | --- | --- |
 | Main | 可执行入口；直接引用 Entity 和 Hotfix。三项目均以 `net8.0;net9.0` 为目标。 | [Main.csproj](../GameServer/Server/Main/Main.csproj) · [Program.cs](../GameServer/Server/Main/Program.cs) |
-| Entity | 引用 NuGet `Fantasy-Net`；保存实体、协议类型、表模型、拓扑和日志适配器。 | [Entity.csproj](../GameServer/Server/Entity/Entity.csproj) · [AssemblyHelper](../GameServer/Server/Entity/AssemblyHelper.cs) · [NLog](../GameServer/Server/Entity/NLog.cs) |
+| Entity | 通过 NuGet 包 `Fantasy-Net` 引入 [Fantasy2.0](https://github.com/qq362946/Fantasy/tree/Fantasy-2.0)；保存实体、协议类型、表模型、拓扑和日志适配器。 | [Entity.csproj](../GameServer/Server/Entity/Entity.csproj) · [AssemblyHelper](../GameServer/Server/Entity/AssemblyHelper.cs) · [NLog](../GameServer/Server/Entity/NLog.cs) |
 | Hotfix | 依赖 Entity；按场景分发外网 RPC、内网地址消息和业务系统。 | [Hotfix.csproj](../GameServer/Server/Hotfix/Hotfix.csproj) · [Scene](../GameServer/Server/Hotfix/Scene) |
 
 `AssemblyHelper.Initialize()` 先触发 Entity 的 `EnsureLoaded()`，再从应用基目录读取 `Hotfix.dll` 与 `Hotfix.pdb`、载入可卸载的上下文并触发注册。随后创建 `new Fantasy.NLog("Server")`，等待 `Fantasy.Platform.Net.Entry.Start(logger)`。只有入口完成注册，框架才能发现业务处理器；只引用项目不等于已注册。
