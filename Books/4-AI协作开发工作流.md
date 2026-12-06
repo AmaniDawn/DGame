@@ -1,6 +1,6 @@
 # AI 协作开发工作流
 
-[← 3-7-实用模块与美术资产管线](3-7-实用模块与美术资产管线.md) · [手册目录](../README.md#books) · [返回首页 →](../README.md)
+[← 3-9-帧同步战斗与确定性物理](3-9-帧同步战斗与确定性物理.md) · [手册目录](../README.md#books) · [返回首页 →](../README.md)
 
 从仓库根目录开始。先核对 `git status --short`，再找一个真实调用点：例如要改窗口，先同时打开窗口手写分部类、生成绑定和对应 Prefab。这样能在提案前确定改动属于源码、资源还是生成输入，也能为验收选对入口。
 
@@ -8,7 +8,7 @@
 
 ```mermaid
 flowchart TD
-    A["确认目标、开发阶段与不可改范围"] --> B["读取两级 AGENTS.md，确定任务等级"]
+    A["确认目标、开发阶段与不可改范围"] --> B["读取根与两端的 AGENTS.md，确定任务等级"]
     B --> C["按主题读 SKILL.md 和 reference"]
     C --> D["用 rg 核对源码、配置与调用点"]
     D --> E{"涉及单独授权的写入？"}
@@ -28,13 +28,17 @@ Codex、Claude Code 与 Gemini（Antigravity）共用 [AGENTS.md](../AGENTS.md) 
 - **Claude Code**：读取根目录的 [CLAUDE.md](../CLAUDE.md)，通过 `@AGENTS.md` 导入仓库规范，再按任务读取 `.agents/skills/<技能名>/SKILL.md`。
 - **Gemini（Antigravity）**：自动读取根目录的 `AGENTS.md`，从 `.agents/rules/` 发现项目规则（若有），从 `.agents/skills/` 发现技能。
 
-根规则适用于整个仓库；涉及 `GameUnity/**` 时还要读[工程规则](../GameUnity/AGENTS.md)，冲突时以离目标文件更近的规则为准。同一会话已核实的事实可复用；当前源码和 reference 冲突时，报告双方位置并按源码执行。
+根规则适用于整个仓库；涉及 `GameUnity/**` 时还要读[工程规则](../GameUnity/AGENTS.md)；涉及服务端读 [GameServer/AGENTS.md](../GameServer/AGENTS.md)，协议跨端时两份都读。冲突时以离目标文件更近的规则为准。同一会话已核实的事实可复用；当前源码和 reference 冲突时，报告双方位置并按源码执行。
 
 | 任务 | 读哪个技能 | 最小可复核证据 |
 | --- | --- | --- |
 | 程序集、模块、UI、资源、事件和热更 | [dgame-dev](../.agents/skills/dgame-dev/SKILL.md) | 源文件、真实调用点、跨层边界；运行态变更再取本工程 Editor 证据。 |
 | Excel、schema、Luban 模板、生成物及消费 | [luban-dev](../.agents/skills/luban-dev/SKILL.md) | 注册表、字段分组和真实产物；生产导表区别于隔离校验。 |
 | Editor、场景、Prefab、截图、编译和测试 | [unity-cli](../.agents/skills/unity-cli/SKILL.md) | 本次连接的 projectPath、场景与命令终态；截图还要检查可读性。 |
+| 编辑共享技能 | [skill-creator](../.agents/skills/skill-creator/SKILL.md) | 描述、路由、示例与当前源码一致。 |
+| 双端 Fantasy、ECS、Scene、协议和数据库 | [fantasy-net](../.agents/skills/fantasy-net/SKILL.md) | 查 `references/protocol/` 和 `references/unity/`；对照本分支 XML、导出配置和处理器。 |
+
+五个共享技能由三个客户端共用。例如鉴权成功但无法建房时，先从协议源对到 Gate，再对 Game 的 AddressRPC；用 Unity 侧 RoomNetMgr 和 RoomDataMgr 核对回包与快照。
 
 ## 分级与授权
 
@@ -150,6 +154,19 @@ python .agents/scripts/workflow.py verify --profile full --test-filter GameLogic
 | `docs` / `code` | docs 检查项目技能并运行 Python 回归；code 再构建生成的完整解决方案。docs 不会全量核对 Books 的链接或图片。 |
 | `unity` / `full` | unity 检查当前 Editor 能力、编译和选中测试；full 叠加 docs、代码和隔离的 standard/lazyload 导表回归。上面的 GameLogic 是筛选示例，两种模式都应有可执行用例。 |
 
+### 双端验证按问题选择
+
+```powershell
+dotnet build GameServer/Server/Server.sln --nologo
+$taskProject = (Resolve-Path GameUnity).Path
+$taskCli = (Resolve-Path GameUnity/Tools/unity.exe).Path
+& $taskCli command --project-path $taskProject test list --mode PlayMode
+& $taskCli command --project-path $taskProject test status
+# 先确认已发现匹配的测试且无其他运行，再按当前命令帮助调用 test run。
+```
+
+先发现本分支实际存在的测试程序集，不能拿别的分支的回环测试名作筛选条件。生成的旧 csproj 或 Library 的 DLL 不代表当前 checkout 实际有测试；检查 Editor 的 `test list`，零用例标为 blocked。服务端 build 只证明 Main / Entity / Hotfix 编译；有开发数据库时再按[启动手册](1-快速开始与编辑器工具.md)运行 `-m Develop`，再用测试账户验证真正的 KCP 登录。
+
 <a id="luban"></a>
 
 ### Luban：从校验到生产写入
@@ -181,7 +198,7 @@ using GameLogic;
 public static class FirstScreenCheck
 {
     public static bool Visible() =>
-        GameModule.UIModule.GetWindow<MainWindow>()?.IsVisible == true;
+        GameModule.UIModule.GetWindow<MainLoginUI>()?.IsVisible == true;
 }
 ```
 
@@ -203,4 +220,4 @@ public static class FirstScreenCheck
 
 ---
 
-[← 3-7-实用模块与美术资产管线](3-7-实用模块与美术资产管线.md) · [手册目录](../README.md#books) · [返回首页 →](../README.md)
+[← 3-9-帧同步战斗与确定性物理](3-9-帧同步战斗与确定性物理.md) · [手册目录](../README.md#books) · [返回首页 →](../README.md)
