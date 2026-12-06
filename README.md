@@ -1,583 +1,262 @@
-![DGame — Unity 游戏框架](https://cdn.jsdelivr.net/gh/AmaniDawn/AmaniDawn/Image/dgame-banner.png)
+<p align="center"><img src="Books/src/dgame-banner.png" alt="DGame" width="100%"></p>
 
-<div align="center">
+<h1 align="center">DGame</h1>
+<p align="center">面向商业游戏开发的 Unity 框架 · 代码热更新、资源管理与模块化业务</p>
 
-**Unity 游戏框架解决方案**
+<p align="center">
+  <a href="GameUnity/ProjectSettings/ProjectVersion.txt"><img alt="Unity 2022.3.62f3" src="https://img.shields.io/badge/Unity-2022.3.62f3-24384c"></a>
+  <a href="GameUnity/Packages/manifest.json"><img alt="HybridCLR" src="https://img.shields.io/badge/HybridCLR-代码热更-284860"></a>
+  <a href="GameUnity/Assets/YooAsset"><img alt="YooAsset" src="https://img.shields.io/badge/YooAsset-资源包-284860"></a>
+  <a href="GameUnity/Assets/Plugins/UniTask"><img alt="UniTask" src="https://img.shields.io/badge/UniTask-异步-284860"></a>
+  <a href="GameConfig/luban.conf"><img alt="Luban" src="https://img.shields.io/badge/Luban-配置-284860"></a>
+  <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/License-MIT-308176"></a>
+  <a href="https://github.com/AmaniDawn/DGame/commits/main/"><img alt="Last Commit" src="https://img.shields.io/github/last-commit/AmaniDawn/DGame"></a>
+  <a href="https://github.com/AmaniDawn/DGame/issues"><img alt="Issues" src="https://img.shields.io/github/issues/AmaniDawn/DGame"></a>
+  <a href="https://github.com/AmaniDawn/DGame/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/AmaniDawn/DGame"></a>
+</p>
 
-> 基于 TEngine 深度优化演进，为商业级游戏开发打造
+<p align="center"><a href="#quick-start">5 分钟快速开始</a> · <a href="#books">11 篇开发手册</a> · <a href="#modules">模块入口</a></p>
 
-[![Unity Version](https://img.shields.io/badge/Unity-2022.3.62f3-blue.svg?style=flat-square)](https://unity3d.com/)
-[![License](https://img.shields.io/badge/License-MIT-green.svg?style=flat-square)](LICENSE)
-[![Last Commit](https://img.shields.io/github/last-commit/AmaniDawn/DGame?style=flat-square)](https://github.com/AmaniDawn/DGame/commits)
-[![Issues](https://img.shields.io/github/issues/AmaniDawn/DGame?style=flat-square)](https://github.com/AmaniDawn/DGame/issues)
-[![Stars](https://img.shields.io/github/stars/AmaniDawn/DGame?style=flat-square)](https://github.com/AmaniDawn/DGame/stargazers)
+## 📖 简介与定位
 
-</div>
+DGame 在 [TEngine](https://github.com/ALEXTANGXIAO/TEngine) 的基础上深度优化演进，把商业游戏常用的红点、引导、存档、输入和 UI 绑定放进同一套客户端工程。
+其中的新增功能已在多个商业化游戏及百万 DAU 项目中验证。
 
----
+- **客户端：** 主包负责准备资源与代码；热更入口接手后，业务用 `GameModule` 访问模块，用强类型接口事件协作。
+- **服务器：** 默认 `main` 可独立运行首屏；与 [Fantasy](https://github.com/qq362946/Fantasy) 联调请看 [DGame_Fantasy](https://github.com/AmaniDawn/DGame/tree/DGame_Fantasy)（Fantasy）和新版 [DGame_Fantasy_Next](https://github.com/AmaniDawn/DGame/tree/DGame_Fantasy_Next)（Fantasy-Next）分支。不要假设 `main` 的网络接口已接通服务端。
+- **开发工具：** Editor 内有资源与构建工具。Codex、Claude Code 与 Gemini（Antigravity）共享 [AGENTS.md](AGENTS.md)（Claude Code 经 [CLAUDE.md](CLAUDE.md) 导入）和[仓库技能](.agents/skills)，用当前工程的源码与验证结果协作。
 
-## 📖 简介
+## 🏗️ 架构总览
 
-**DGame** 是在 [TEngine](https://github.com/ALEXTANGXIAO/TEngine) 基础上深度优化演进的 Unity 游戏框架。保留 TEngine 核心优势的同时，针对商业游戏开发需求**新增了多个核心模块**，并对现有系统进行了**部分优化**。
+![从 HotFix 到基础设施的四层架构](Books/src/dgame-architecture.png)
 
-> 📝 本文档按当前仓库源码和项目配置维护；API、路径和验证方式以实际源码及 `AGENTS.md` 为准。
->
-> 新增功能均在多个商业化游戏及百万DAU项目经过验证。
->
-> Fantasy线和TE同步接入服务器框架[Fantasy](https://github.com/qq362946/Fantasy)，区别在于TE接入的就更纯净简洁，本项目可能会做更多的项目细节和实用工具方法处理。
->
-> 本仓库通过 `dgame-dev`、`unity-cli` 和 `luban-dev` 提供项目内开发与验证辅助，详细规则见 `AGENTS.md`。
+| 程序集 | 所在层 | 职责 |
+| --- | --- | --- |
+| [DGame.Runtime](GameUnity/Assets/DGame/Runtime) | 框架 / 首包 | 模块生命周期、异步资源、状态机、音频、计时与对象池。 |
+| [DGame.Editor](GameUnity/Assets/DGame/Editor) | 编辑器 | 提供 Inspector、工具栏、生成与构建入口，不进入 Player。 |
+| [DGame.AOT](GameUnity/Assets/DGame.AOT) | AOT / 首包 | 初始化资源包、获取清单、下载与装载热更程序集。 |
+| [GameProto](GameUnity/Assets/Scripts/HotFix/GameProto) | HotFix | Luban 数据类型、Tables 与按需读表的 ConfigSystem。 |
+| [GameBattle](GameUnity/Assets/Scripts/HotFix/GameBattle) | HotFix | 战斗域程序集，当前包含战斗日志接口与实现。 |
+| [GameLogic](GameUnity/Assets/Scripts/HotFix/GameLogic) | HotFix | 主热更入口、窗口、事件、数据及玩法模块。 |
 
-### ✨ 核心特性
+四层图表达运行职责；真实编译依赖与反射边界见[程序集关系图](Books/2-框架架构与启动流程.md)。AOT 能先于业务启动，因为它按名称反射查找入口，无需静态引用 GameLogic。
 
-| 特性                   | 描述                                                  | 状态           |
-| ---------------------- | ----------------------------------------------------- | -------------- |
-| 🚀 **模块化设计**      | 高内聚低耦合的模块化架构，基于接口的模块管理           | 继承自 TEngine |
-| 🔥 **热更新支持**      | 集成 HybridCLR，支持全平台 C# 代码热更新               | 继承自 TEngine |
-| 📦 **资源管理**        | 集成 YooAsset，支持资源分包、边玩边下                  | 继承自 TEngine |
-| 📋 **配置系统**        | 基于 Luban 的配置表解决方案                            | 继承自 TEngine |
-| 🧩 **流程管理**        | 基于状态机的流程系统，管理游戏生命周期                 | 继承自 TEngine |
-| 🔄 **MonoDriver**      | 替代 UpdataDriver，统一生命周期驱动                   | ⚡ 优化改进    |
-| 🌍 **多语言**          | ILocalizationModule，接口驱动、7 种语言支持            | ⚡ 重新实现    |
-| ⏱️ **GameTimer**       | 替代 TimerModule，支持循环次数限制                     | ⚡ 优化改进    |
-| 🎲 **MemoryCollector** | 替代 MemoryCollection，Spawn/Release 语义             | ⚡ 优化改进    |
-| 🛠️ **编辑器工具**      | 工具栏扩展、Spine 助手、Odin 支持、快速创建入口        | 🆕 新增功能    |
-| 🎯 **AnimModule**      | 封装 Playable API，与 FsmModule 深度集成               | 🆕 新增功能    |
-| 🕹️ **InputModule**     | 统一输入处理、多点触控、手势识别                        | 🆕 新增功能    |
-| 🏊 **GameObjectPool**  | 专用 GameObject 对象池                                 | 🆕 新增功能    |
-| 🎨 **UIBindComponent** | UI 代码自动生成、UIButton/UIImage/UIText 组件扩展      | 🆕 新增功能    |
-| 🔴 **RedDotModule**    | 树状结构红点管理，编辑器可视化配置                     | 🆕 新增功能    |
-| 🎬 **FrameSprite**     | 序列帧动画系统，对象池复用                             | 🆕 新增功能    |
-| 🎮 **GMPanel**         | GM 调试面板，配置表驱动                                | 🆕 新增功能    |
-| 💾 **DataCenter**      | 统一数据管理，生命周期事件通知                         | 🆕 新增功能    |
-| 💽 **ClientSaveDataMgr** | 客户端存档系统，JSON 序列化、按角色存档             | 🆕 新增功能    |
-| 📜 **SuperScrollView** | 高性能循环滚动视图                                     | 🆕 新增功能    |
-| 📝 **Text 系统**        | 多语言文本系统（G.cs, TextConfigMgr）                  | 🆕 新增功能    |
-| 🔧 **SingletonSystem** | 单例系统                                               | 🆕 新增功能    |
-| 👁️ **GameTickWatcher** | 基于 Stopwatch 的耗时统计工具                         | 🆕 新增功能    |
+## ✨ 相比 TEngine 的核心演进：从素材、译文到 Player
 
----
+DGame 保留了上游的模块化和热更思路。评估差异时，可以拿同一个主菜单分别问五个问题：谁产出 Prefab？谁维护译文？业务怎么接入？程序如何发现绑定错误？最后用哪一份程序集和资源包出包？
 
-## 📚 目录
+| 一条真实工作流 | DGame 把哪些步骤接在一起 | 从这里验证 |
+| --- | --- | --- |
+| 本地化 | `TextDefineEditorWindow` 分别处理代码里的 `G.R("…")` 与 Prefab 静态文本；`UITextIDBinder` 可在编辑器预览七种语言，运行时监听切语；动态文字走 `G.R` 与 `ILocalizationModule`。 | [做一次文本提取与绑定](Books/3-4-多语言与本地化工具链.md#extract) |
+| UI 生产 | `PSD2UGUIWindow` 生成/更新层级 → `UIComponentReplacer` 与美术交换原生动画组件 → `UIScriptGenerator` 与 `UIBindComponent` 绑定索引。按钮、图片、文本用 `UIButton/UIImage/UIText`；富文本、页签与安全区用 `RichTextItem / SwitchPageMgr / SetUISafeFitHelper`。 | [从 PSD 到可复用窗口](Books/3-3-UI框架与工业化工作流.md#authoring) |
+| 可视化配置与分析 | `RedDotTreeEditorWindow` 生成路径常量；序列帧导入配置、`SpineModelHelper` 提供动效资产，`AtlasConfigWindow / AtlasRefWindow / ReferenceFinder` 查合图与引用；在 Play 中观察实例池。 | [红点树](Books/3-5-红点系统与可视化编辑器.md#tree) · [美术与性能工具](Books/3-7-实用模块与美术资产管线.md#art) |
+| 编译期生成与诊断 | `DEventInterfaceGenerator` 配 `GameEventAnalyzer` 检查事件签名；`UIControllerGenerator`、`DataCenterModuleGenerator`、`GameInputDefineGenerator`、`FrameSpritePoolGenerator` 分别生成注册、映射或帧池成员。 | [五个生成器与一个分析器](Books/3-2-事件系统与源生成.md#roslyn) |
+| 构建与 AI 协作 | `BuildPipelineWindow` 对齐 Luban、HybridCLR/Obfuz、AB 和 Player；`Tools/BuildTools` 提供批处理。两级 AGENTS、共享 skills 与 Unity CLI 将操作绑定到本工程。 | [构建顺序](Books/3-1-资源管理与热更新.md#build) · [AI 验证入口](Books/4-AI协作开发工作流.md) |
 
-- [🆕 新增功能一览](#-新增功能一览)
-- [⚡ 优化改进一览](#-优化改进一览)
-- [快速开始](#-快速开始)
-- [新增功能详解](#-新增功能详解)
-- [优化改进详解](#-优化改进详解)
-- [核心模块](#-核心模块)
-- [项目结构](#-项目结构)
-- [系统要求](#-系统要求)
-- [开发指南](#-开发指南)
+**如何选型：** 上游同样提供 UI 工具、资源管理和热更；不要用是否依赖同一套库作为判断标准。用[四维选型对照](Books/0-框架介绍与TEngine演进.md)核对团队已有代码、资产工作方式以及需要自己维护的差异。
 
----
+<a id="modules"></a>
 
-## 🆕 新增功能一览
+### 核心模块访问表
 
-### Runtime 层新增
+| 模块 | 业务入口 | 实现层 | 用途 / 手册 |
+| --- | --- | --- | --- |
+| 框架根 | `GameModule.RootModule` | Runtime 组件 | [运行参数与模块驱动](Books/2-框架架构与启动流程.md) |
+| 资源 | `GameModule.ResourceModule` | Runtime | [包、地址、资源所有权](Books/3-1-资源管理与热更新.md#ownership) |
+| 状态机 | `GameModule.FsmModule` | Runtime | [状态创建、切换与回收](Books/3-7-实用模块与美术资产管线.md#fsm) |
+| 动画 | `GameModule.AnimModule` | Runtime | [管理 Playable 动画图](Books/3-7-实用模块与美术资产管线.md#fsm) |
+| 音频 | `GameModule.AudioModule` | Runtime | [音乐、音效与淡出](Books/3-7-实用模块与美术资产管线.md#services) |
+| 场景 | `GameModule.SceneModule` | Runtime | [Single / Additive 加载](Books/3-7-实用模块与美术资产管线.md#services) |
+| 计时器 | `GameModule.GameTimerModule` | Runtime | [限次循环与显式销毁](Books/3-7-实用模块与美术资产管线.md#pools) |
+| 实例池 | `GameModule.GameObjectPool` | Runtime | [预热、借出、归还与丢弃](Books/3-7-实用模块与美术资产管线.md#pools) |
+| 敏感词 | `GameModule.SensitiveWordModule` | Runtime | [词库检查与替换](Books/3-7-实用模块与美术资产管线.md) |
+| 输入 | `GameModule.Input` | GameLogic | [输入组件、上下文与改键](Books/3-7-实用模块与美术资产管线.md#services)；需 `ENABLE_INPUT_SYSTEM` |
+| 本地化 | `GameModule.LocalizationModule` | GameLogic | [语言选择和通知](Books/3-4-多语言与本地化工具链.md#language) |
+| UI | `GameModule.UIModule` | GameLogic | [窗口栈、Widget 与控制器](Books/3-3-UI框架与工业化工作流.md#windows) |
+| 红点 | `GameModule.RedDotModule` | GameLogic | [叶子更新、父节点聚合与绑定](Books/3-5-红点系统与可视化编辑器.md#runtime) |
 
-| 模块                | 文件路径              | 说明                               |
-| ------------------- | --------------------- | ---------------------------------- |
-| 🎯 **AnimModule**    | Runtime/Module/       | 封装 Playable API，与 FsmModule 集成 |
-| 🏊 **GameObjectPool** | Runtime/Module/       | 专用 GameObject 对象池              |
-| ⏱️ **GameTimer**    | Runtime/Module/       | 替代 TimerModule，支持循环次数限制  |
-| 🔄 **MonoDriver**   | Runtime/Module/       | 替代 UpdataDriver                  |
+**不经过 GameModule 的常用入口：** [GameEvent](Books/3-2-事件系统与源生成.md) 派发事件；
+[ModelConfigMgr / ClientSaveDataMgr](Books/3-6-配置表与数据存档.md) 管表与存档；
+[MemoryPool](Books/3-7-实用模块与美术资产管线.md) 复用普通 C# 对象。路径和类型以 [GameModule.cs](GameUnity/Assets/Scripts/HotFix/GameLogic/GameModule.cs) 为准。
 
-### HotFix 层新增
+## 💡 30 秒代码风格一览
 
-| 模块                      | 文件路径                      | 说明                                           |
-| ------------------------- | ----------------------------- | ---------------------------------------------- |
-| 🔴 **RedDotModule**       | GameLogic/Module/             | 树状结构红点管理，编辑器可视化配置             |
-| 🕹️ **InputModule**       | GameLogic/Module/InputModule/ | 统一输入处理、多点触控、手势识别              |
-| 💾 **DataCenter**         | GameLogic/DataCenter/         | 统一数据管理，生命周期事件通知                 |
-| 💽 **ClientSaveDataMgr**  | GameLogic/DataCenter/         | 客户端存档系统，支持按角色存档                 |
-| 🎬 **FrameSprite**        | GameLogic/Module/FrameAnimModule/ | 序列帧动画系统，对象池复用                  |
-| 🎮 **GMPanel**            | GameLogic/UI/GMPanel/         | GM 调试面板，配置表驱动                        |
-| 📜 **SuperScrollView**    | GameLogic/Module/UIModule/    | 高性能循环滚动视图（ListView/GridView/StaggeredGridView） |
-| 📝 **Text 系统**          | GameLogic/Module/TextModule/ | 多语言文本系统（G.cs, TextConfigMgr）          |
-| 🔧 **SingletonSystem**    | GameLogic/Module/SingletonSystem/ | 单例系统                                    |
-| 👤 **PlayerData**         | GameLogic/DataCenter/PlayerData/ | 玩家数据管理                              |
-| 👁️ **GameTickWatcher**    | GameLogic/GameTickWatcher/    | Stopwatch 耗时统计工具                        |
+这个小窗口借用已有 `MainWindow` 的 Prefab 和标题索引，展示如何按窗口生命周期监听切语，并将已有系统邮件红点绑定到一个挂点。示例挂在标题上便于观察；正式界面应在 Prefab 里留独立挂点。业务只写叶子值，徽标负责订阅与解绑。
 
-### Editor 层新增
+```csharp
+using GameLogic;
+using UnityEngine.UI;
 
-| 模块                       | 文件路径              | 说明                           |
-| -------------------------- | --------------------- | ------------------------------ |
-| 🛠️ **UnityToolBarExtend**  | Editor/               | 工具栏扩展（场景启动、播放模式） |
-| 🎨 **SpineModelHelper**    | Editor/               | Spine 模型辅助处理             |
-| ⚙️ **CreateGameEntry**     | Editor/Settings/      | 快速创建 GameEntry 对象        |
-| 📦 **Odin**                | Editor/Odin/          | Odin 插件支持                  |
-| 🚪 **OpenFolderHelper**    | Editor/OpenFolder/    | 快速打开项目文件夹             |
+public sealed class LocalizedMenu : UIWindow
+{
+    public override string AssetLocation => "MainWindow";
+    private Text title;
+    protected override void ScriptGenerator() =>
+        title = gameObject.GetComponent<UIBindComponent>().GetComponent<Text>(0);
+    protected override void RegisterEvent() =>
+        AddUIEvent<int>(ILocalization_Event.OnLanguageChanged, _ => Draw());
+    protected override void OnCreate() => CreateRedDot(RedDotPathDefine.Main.Mail.Id, title.transform);
+    protected override void OnRefresh() => Draw();
+    private void Draw() => title.text = G.R(TextDefine.ID_LABEL_START_GAME);
+    public void OnMailRead() => GameModule.RedDotModule.ClearNodeValue(RedDotPathDefine.Main.Mail.System);
+}
+```
 
----
+## 🔄 启动与热更核心时序
 
-## ⚡ 优化改进一览
+```mermaid
+sequenceDiagram
+    participant S as GameStart.unity
+    participant P as AOT 流程
+    participant R as YooAsset 资源包
+    participant L as LoadAssemblyProcedure
+    participant H as GameStart
+    participant U as 热更窗口
+    S->>P: GameEntry.Awake，启动 LaunchProcedure
+    P->>P: SplashProcedure → InitPackageProcedure
+    P->>R: 初始化 DefaultPackage
+    P->>P: InitResourceProcedure
+    P->>R: 请求版本，更新 Manifest
+    opt HostPlayMode 且不边玩边下
+        P->>R: CreateDownloaderProcedure 检查待下载量
+        opt 存在补丁且用户确认下载
+            P->>R: DownloadFileProcedure 下载资源
+        end
+        R-->>P: DownloadOverProcedure 记录版本
+    end
+    P->>P: PreloadProcedure
+    P->>L: 等待代码与元数据准备完成
+    alt EditorSimulateMode 或未启用热更
+        L->>L: 查找当前 AppDomain 中的业务程序集
+    else 启用热更且从包运行
+        L->>R: 读 HotFix DLL；非 Editor 另加载 AOT 元数据
+        R-->>L: TextAsset，补元数据并加载程序集
+    end
+    L->>P: 切换 StartGameProcedure，隐藏启动 UI
+    L->>H: 反射 GameStart.Entrance
+    H->>H: GameEventLauncher.Init()，初始化语言
+    H->>U: GameModule.UIModule.ShowWindow（MainWindow）
+```
 
-| 模块            | TEngine                | DGame                         | 主要改进点                                        |
-| --------------- | ---------------------- | ----------------------------- | ------------------------------------------------- |
-| ⏱️ **计时器**   | TimerModule            | GameTimer                     | 返回对象可操作、支持循环次数限制、DGameLinkedList  |
-| 🌍 **多语言**   | LocalizationModule     | ILocalizationModule           | 接口驱动设计、7 种语言支持、事件通知机制          |
-| 🎲 **内存池**   | MemoryCollection       | MemoryPool / MemoryCollector  | Spawn/Release 语义、支持批量释放                   |
-| 🎨 **UI 系统**  | 基础组件               | UIBindComponent + 组件扩展    | 代码自动生成、UIButton/UIImage/UIText 组件扩展    |
-| 📡 **事件系统** | GameEventMgr           | EventDispatcher               | 分离设计、接口包装支持                             |
-| 📝 **日志系统** | Log                    | DGameLog                      | 更简洁的日志封装                                   |
+关键的两处源码是 [LoadAssemblyProcedure](GameUnity/Assets/DGame.AOT/Procedure/LoadAssemblyProcedure.cs) 和 [GameStart](GameUnity/Assets/Scripts/HotFix/GameLogic/GameStart.cs)。
+最后一个 AOT 状态关闭启动 UI；真正反射调用业务方法的是加载器。`GameModule.UIModule.ShowWindow<MainWindow>()` 则在热更侧执行。
 
----
+## 🖼️ 工程实景预览
 
-## 🚀 快速开始
+![Edit Mode 下的 GameStart 层级与模块 Inspector](Books/src/unity-editor-overview.png)
 
-### 环境要求
+*编辑态：从 GameEntry 看 RootModule；从它的 ResourceModuleDriver 子对象看模拟模式与 DefaultPackage。*
 
-| 项目           | 要求                                   |
-| -------------- | -------------------------------------- |
-| **Unity 版本** | 2022.3.62f3                             |
-| **开发环境**   | .NET SDK（代码构建）/ .NET Standard 2.1 |
-| **支持平台**   | Windows、Android、iOS                  |
-| **IDE**        | Visual Studio 2019+ 或 JetBrains Rider |
+![Play Mode 下的真实首屏、Console 和模拟模式](Books/src/unity-playmode-runtime.png)
 
-### 快速上手
+*运行态：同一次 Play 的竖屏主菜单与 `Entrance GameStart` 日志。语言下拉框是可以直接验证的 UI 交互。*
 
-1. **克隆项目**
+![文本处理工具：代码文本、Prefab 绑定与运行时对照](Books/src/unity-localization-tools.png)
 
-   ```bash
-   git clone https://github.com/AmaniDawn/DGame.git
-   ```
+*内容生产：同一份译文，开始按钮由业务刷新，退出按钮靠 Binder 刷新。窗口里输出的是交给策划的文本文件；翻译数据经 Luban 导出后才能在游戏中读到。*
 
-2. **打开项目**
-   - 使用 Unity 2022.3.62f3 打开 `GameUnity` 目录
+<a id="quick-start"></a>
 
-3. **运行项目**
-   - 打开 `Assets/Scenes/GameStart/GameStart.unity` 启动场景
-   - 点击运行按钮启动游戏
+## 🚀 5 分钟快速开始
 
-4. **热更新设置**（可选）
-   - 运行菜单 `HybridCLR/Install...` 安装 HybridCLR
-   - 运行菜单 `HybridCLR/Generate/All` 生成必要的代码
-   - 构建热更新 DLL 和资源包
+| 环境 | 要求 / 用途 |
+| --- | --- |
+| Unity | [2022.3.62f3](GameUnity/ProjectSettings/ProjectVersion.txt)，用 Unity Hub 打开工程。 |
+| C# | .NET Standard 2.1 API 兼容级别；.NET SDK 用于解决方案构建和 Luban 工具。 |
+| 平台 | 本地以 Editor 模拟运行；Windows、Android、iOS 有对应构建入口。 |
+| IDE | Visual Studio 或 JetBrains Rider，使用 Unity 生成的工程文件。 |
 
----
+**1. 克隆仓库**
 
-## 🤖 AI 协作开发（Claude Code / Codex）
-
-本仓库使用共享的 Agent Skills，技能位于 `.agents/skills/dgame-dev/`、`.agents/skills/unity-cli/` 和 `.agents/skills/luban-dev/`。Claude Code 与 Codex 都先读取 `AGENTS.md`，再按任务读取对应 `SKILL.md`；Unity 工程内还要读取 `GameUnity/AGENTS.md`。
-
-### 推荐工作流
-
-1. 根据任务读取对应的 skill 和 reference。
-2. Unity 对象与 Editor 验证使用 Unity CLI 原生工具，按 `unity-cli` 技能选择已加载 MCP 或直接 `unity command`；结构检查、代码构建、组合验证、CI 和配置导表按需使用项目 Workflow。
-3. 交付时记录实际执行的命令、结果和未执行阶段。
-
-```powershell
+```bash
+git clone https://github.com/AmaniDawn/DGame.git
 cd DGame
-codex
-python .agents/scripts/workflow.py check
-python .agents/scripts/workflow.py verify --profile docs
-python .agents/scripts/workflow.py verify --profile code
-python .agents/scripts/workflow.py verify --profile unity --test-filter GameLogic
-python .agents/scripts/workflow.py verify --profile full
 ```
 
-直接 Unity CLI 首次使用或入口变化时核对绝对路径和 [版本约束](.agents/scripts/tool-versions.json)；已加载 MCP 使用 `editor_status.projectPath` 确认工程，普通调用不要求检查本地 CLI 或读取客户端配置。`doctor` 是可选环境报告。原生工具调用、CLI 路径与授权统一见 [unity-cli 技能](.agents/skills/unity-cli/SKILL.md)，组合验证矩阵和报告见 [.agents/README.md](.agents/README.md)。
+**2. 打开 Unity 工程**
 
-### Codex CLI 安装
+在 Unity Hub 添加克隆目录下的 `GameUnity`。第一次等待包恢复与资源导入，确认 Console 没有编译错误。
 
-#### 1. 安装 Node.js
+**3. 运行启动场景**
 
-- 建议使用 Node.js 20+，并确保 `npm` 可用
+打开 [Assets/Scenes/GameStart/GameStart.unity](GameUnity/Assets/Scenes/GameStart/GameStart.unity)。
+确认资源模式为 `EditorSimulateMode`，点击 Play。看到主菜单、Console 出现 `Entrance GameStart` 即可；再次点击 Play 退出。
 
-#### 2. 全局安装 Codex CLI
+**4. 需要验证热更时再打包**
 
-```bash
-npm install -g @openai/codex
+从 [UpdateSettings.asset](GameUnity/Assets/DGame/Runtime/Setting/UpdateSettings.asset) 查程序集和资源地址。
+编辑器的 `DGame Tools/Build/打包工具窗口` 是构建入口。[快速开始与编辑器工具](Books/1-快速开始与编辑器工具.md) 列出安装器、DLL 复制、AB 与整包的顺序。
+
+> 本地模拟不要求预先构建补丁。要验证线上更新链路，应在匹配的 Player 中测试远端清单、下载和程序集装载。
+
+第一次修改可以从[主窗口手写逻辑](GameUnity/Assets/Scripts/HotFix/GameLogic/UI/Main/MainWindow.cs)开始：切换语言时，窗口收到事件后重新读取按钮文案。这条路径能同时观察 UI、事件和配置消费。
+
+<a id="books"></a>
+
+## 📚 文档导航：11 篇工程手册
+
+| 分组 | 手册 | 读完能做什么 |
+| --- | --- | --- |
+| 基础与架构 | [0 · 框架介绍与 TEngine 演进](Books/0-框架介绍与TEngine演进.md) | 按工程边界、内容交付和维护成本选型。 |
+| 基础与架构 | [1 · 快速开始与编辑器工具](Books/1-快速开始与编辑器工具.md) | 五分钟跑通首屏，十分钟验证一次热更侧改动；从真实菜单找到工具。 |
+| 基础与架构 | [2 · 框架架构与启动流程](Books/2-框架架构与启动流程.md) | 给新功能选程序集，跟踪 11 个状态与热更交接。 |
+| 核心与热更 | [3-1 · 资源管理与热更新](Books/3-1-资源管理与热更新.md) | 配对持有与释放，准备同平台的 DLL、AB 和 Player。 |
+| 核心与热更 | [3-2 · 事件系统与源生成](Books/3-2-事件系统与源生成.md) | 对照事件签名、清理监听，识别五个生成器与一个分析器。 |
+| 商业化管线与专题 | [3-3 · UI 框架与工业化工作流](Books/3-3-UI框架与工业化工作流.md) | 从 PSD 层级、动画协作到索引绑定、窗口与 Widget。 |
+| 商业化管线与专题 | [3-4 · 多语言与本地化工具链](Books/3-4-多语言与本地化工具链.md) | 分段提取代码和静态文本，预览并验证运行时切语。 |
+| 商业化管线与专题 | [3-5 · 红点系统与可视化编辑器](Books/3-5-红点系统与可视化编辑器.md) | 配置树、产出路径、让父节点聚合叶子的未读数。 |
+| 商业化管线与专题 | [3-6 · 配置表与数据存档](Books/3-6-配置表与数据存档.md) | 追踪懒加载、角色 ID 回落与本地数据迁移。 |
+| 商业化管线与专题 | [3-7 · 实用模块与美术资产管线](Books/3-7-实用模块与美术资产管线.md) | 管理 FSM、计时器、池和输入；制作序列帧并查图集引用。 |
+| AI 协作 | [4 · AI 协作开发工作流](Books/4-AI协作开发工作流.md) | 选技能、绑定 Editor、填写可复核的任务记录。 |
+
+## 📁 项目目录结构
+
+```text
+DGame/
+├── AGENTS.md                    仓库规则与授权范围
+├── .agents/                     共享技能、任务模板与验证脚本
+├── Books/                       开发专题；src/ 存放文档图片
+├── GameConfig/                  Luban 数据源、模板与导表脚本
+├── Tools/                       构建工具、源生成器与 Luban 工具
+└── GameUnity/
+    ├── AGENTS.md                Unity 工程规则
+    ├── Packages/                工程依赖与内嵌 Pipeline
+    ├── ProjectSettings/         工程版本、平台与 Player 设置
+    └── Assets/
+        ├── DGame/               Runtime 框架及 Editor 工具
+        ├── DGame.AOT/           GameEntry、Launcher、Procedure
+        ├── Scripts/HotFix/      GameProto、GameBattle、GameLogic
+        ├── Scenes/GameStart/    启动场景
+        ├── BundleAssets/        YooAsset 收集的业务资源与配置
+        ├── Resources/           Unity Resources 资源
+        ├── Plugins/             第三方组件
+        └── YooAsset/            资源收集与构建设置
 ```
 
-#### 3. 登录 Codex
+## 🤖 AI 协作与验证入口
 
-可任选一种方式：
-
-```bash
-# 使用 ChatGPT 账号登录
-codex --login
-```
-
-如果需要通过 API Key 使用，推荐优先使用 `ccswitch` 管理不同 Provider、模型配置与密钥，再切换到 Codex 使用。
-
-`ccswitch` 仓库：
-
-- https://github.com/farion1231/cc-switch
-
-或手动配置 OpenAI API Key：
-
-```bash
-# macOS / Linux
-export OPENAI_API_KEY="<YOUR_OPENAI_API_KEY>"
-
-# Windows PowerShell
-$env:OPENAI_API_KEY="<YOUR_OPENAI_API_KEY>"
-```
-
-#### 4. 在仓库根目录启动
-
-```bash
-codex
-```
-
-> Codex CLI 的安装和登录方式以官方文档为准；本仓库只约束项目内的技能、路径和 Workflow。
-
-### 仓库验证流程
-
-需要组合验证或 CI 报告时，从仓库根目录按影响范围选择下列命令；日常 Unity 操作直接使用 MCP 或 CLI：
+先读 [AGENTS.md](AGENTS.md)；操作 Unity 工程再读 [GameUnity/AGENTS.md](GameUnity/AGENTS.md)。源码、配置与 Editor 分别走对应的共享技能。
+[AI 协作手册](Books/4-AI协作开发工作流.md) 说明 Codex、Claude Code 与 Gemini（Antigravity）的接入方式，涵盖 MCP、CLI、授权及 CI；[验证矩阵](.agents/README.md) 定义每种 profile 的证据。
 
 ```powershell
 python .agents/scripts/workflow.py doctor
 python .agents/scripts/workflow.py check
-python .agents/scripts/workflow.py verify --profile code
-python .agents/scripts/workflow.py verify --profile full
+python .agents/scripts/workflow.py verify --profile docs
 ```
-
-### 参考文档
-
-- Codex CLI: https://help.openai.com/en/articles/11096431-openai-codex-ci-getting-started
-- Codex CLI 登录: https://help.openai.com/en/articles/11381614
-
----
-
-## 🎁 新增功能详解
-
-### 🛠️ 编辑器工具 (Editor)
-
-| 工具 | 功能 |
-|------|------|
-| **UnityToolBarExtend** | 左右工具栏增强、场景快速启动、播放模式控制 |
-| **SpineModelHelper** | Spine 模型辅助处理 |
-| **CreateGameEntry** | 一键创建 GameEntry 对象 |
-| **Odin** | Odin 插件支持 |
-| **OpenFolderHelper** | 快速打开项目文件夹 |
-
-### 🔴 红点系统 (RedDotModule)
-
-树状结构红点管理，编辑器可视化配置，代码自动生成。
-
-```csharp
-// 创建红点
-var redDot = CreateRedDot(RedDotPathDefine.Main.Bag.Equipment, parentTransform);
-
-// 更新红点数量
-GameModule.RedDotModule.SetValue(RedDotPathDefine.Main.Bag.Equipment, 1);
-
-// 设置红点数量
-GameModule.RedDotModule.SetValue(RedDotPathDefine.Main.Quest.Daily, 5);
-```
-
-### 🎬 序列帧动画 (FrameSprite)
-
-高效序列帧播放，对象池复用，异步加载。
-
-```csharp
-var animator = FrameAnimatorAgent.Create();
-await animator.Init(modelConfig);
-animator.StartAnim();
-```
-
-### 🎮 GM 系统 (GMPanel)
-
-配置表驱动的调试面板。
-
-```csharp
-ClientGM.Instance.AddCommendCfg(commandConfig);
-GameModule.UIModule.ShowWindowAsync<GMPanel>();
-```
-
-### 💾 数据中心 (DataCenter)
-
-统一数据管理，生命周期事件通知。
-
-```csharp
-public sealed class BagDataCenter : DataCenterModule<BagDataCenter>
-{
-    public int Gold;
-}
-
-var playerData = DataCenterSys.Instance.CurPlayerData;
-if (playerData != null)
-{
-    DLogger.Info($"当前角色：{playerData.RoleName}");
-}
-```
-
-### 💽 客户端存档系统 (ClientSaveDataMgr)
-
-基于 PlayerPrefs 的存档系统，支持 JSON 序列化和按角色存档。
-
-**特性：**
-- JSON 序列化/反序列化
-- PlayerPrefs 本地存储
-- 支持按角色 ID 存档（多角色支持）
-- 自动加载、批量保存
-
-```csharp
-// 定义存档类
-[ClientSaveData("Setting", PerRoleID = false)]
-public class SettingSaveData : BaseClientSaveData
-{
-    public int MusicVolume = 50;
-    public bool IsFirstLogin = true;
-}
-
-// 获取存档（自动加载）
-var setting = ClientSaveDataMgr.Instance.GetSaveData<SettingSaveData>();
-setting.MusicVolume = 80;
-setting.Save();  // 保存
-
-// 批量保存所有存档
-ClientSaveDataMgr.Instance.SaveAllClientData();
-```
-
-### 🎯 动画模块 (AnimModule)
-
-封装 Playable API，与 FsmModule 深度集成。
-
-```csharp
-public class IdleState : BaseState<Character>
-{
-    public override void OnEnter()
-    {
-        PlayAnimation("Idle");  // 状态切换自动播放动画
-    }
-}
-```
-
-### 🕹️ 输入模块 (InputModule)
-
-统一输入处理，多点触控支持。
-
-```csharp
-var inputComponent = GameModule.Input.AddInputComponent<MyInputComponent>();
-GameModule.Input.Enable();
-```
-
-### 🏊 GameObject 对象池 (GameObjectPoolModule)
-
-专用 GameObject 对象池。
-
-```csharp
-await GameModule.GameObjectPool.CreateGameObjectPoolAsync("Bullet", initCapacity: 5);
-var obj = await GameModule.GameObjectPool.SpawnAsync("Bullet");
-GameModule.GameObjectPool.Recycle(obj);
-```
-
-### 📜 SuperScrollView
-
-高性能循环滚动视图。
-
-```csharp
-loopListView.InitListView(itemCount, (listView, index) => {
-    var item = listView.NewListViewItem("MyItem");
-    var itemLogic = item.GetComponent<MyItem>();
-    itemLogic.SetItemData(index);
-    return item;
-});
-```
-
-### 📝 Text 系统
-
-多语言文本系统（G.cs, TextConfigMgr, TextDefine）。
-
-### 🔧 SingletonSystem
-
-单例系统，统一管理单例模式。
-
-### 👁️ GameTickWatcher
-
-基于 Stopwatch 的耗时统计，用于性能监控和调试。
-
----
-
-## ⚡ 优化改进详解
-
-### ⏱️ GameTimer（替代 TimerModule）
-
-- 返回可操作对象，支持循环次数限制
-- 使用 DGameLinkedList 优化链表结构
-
-```csharp
-var timer = GameModule.GameTimerModule.CreateLoopCountGameTimer(
-    1f, 5, _ => DLogger.Info("每秒执行"));
-GameModule.GameTimerModule.Pause(timer);
-GameModule.GameTimerModule.DestroyGameTimer(timer);
-```
-
-### 🌍 ILocalizationModule（替代 LocalizationModule）
-
-- 接口驱动设计
-- 7 种语言支持（中/英/繁/韩/日/越/印尼）
-- 事件通知机制
-
-### 🎲 MemoryCollector（替代 MemoryCollection）
-
-- Spawn/Release 语义更清晰
-- 支持批量释放
-
-```csharp
-public sealed class MyPayload : MemoryObject
-{
-    public int Value;
-
-    public override void OnRelease() => Value = 0;
-}
-
-var obj = MemoryPool.Spawn<MyPayload>();
-MemoryPool.Release(obj);
-```
-
-### 🎨 UI 系统（UIBindComponent + 组件扩展）
-
-**组件扩展：**
-
-| 组件 | 功能 |
-|------|------|
-| UIButton | 点击保护、缩放效果、音效、长按、双击 |
-| UIImage | 镜像翻转、圆角、遮罩 |
-| UIText | 渐变色、字间距、圆形排列、阴影 |
-| RichTextItem | 图文混排、超链接、动画表情 |
-
-### 📡 EventDispatcher（替代 GameEventMgr）
-
-- 分离设计
-- 接口包装支持
-
----
-
-## 🧩 核心模块
-
-| 模块             | 接口                    | 描述                   | 来源        |
-| ---------------- | ----------------------- | ---------------------- | ----------- |
-| 🎮 Mono 驱动     | `IMonoDriver`           | Unity 生命周期驱动     | TEngine     |
-| 📦 资源管理      | `IResourceModule`       | YooAsset 资源管理      | TEngine     |
-| 🔄 状态机        | `IFsmModule`            | 有限状态机管理         | TEngine     |
-| 🔊 音频          | `IAudioModule`          | 背景音乐与音效管理     | TEngine     |
-| 🎬 场景          | `ISceneModule`          | 场景加载与切换         | TEngine     |
-| 🌍 多语言        | `ILocalizationModule`   | 7 种语言支持，接口驱动 | ⚡ 重新实现 |
-| 🏊 对象池        | `IObjectPoolModule`     | 对象池管理             | TEngine     |
-| ⏱️ 计时器        | `IGameTimerModule`      | 游戏计时器             | ⚡ 优化     |
-| 🎲 内存池        | `MemoryPool`            | 托管对象复用池         | ⚡ 优化     |
-| 🎯 动画          | `IAnimModule`           | 动画控制               | 🆕 新增     |
-| 🕹️ 输入          | `IInputModule`          | 输入处理               | 🆕 新增     |
-| 🏊 GameObject 池 | `IGameObjectPoolModule` | GameObject 对象池      | 🆕 新增     |
-
----
-
-## 📁 项目结构
-
-```
-DGame/
-├── GameConfig/              # 游戏配置（Luban）
-├── GameRelease/             # 发布版本输出
-├── GameUnity/               # Unity 主项目
-│   ├── Assets/
-│   │   ├── DGame/           # DGame 框架核心
-│   │   │   ├── Editor/      # 🆕 编辑器工具（工具栏扩展、Spine 助手等）
-│   │   │   └── Runtime/     # 框架运行时代码
-│   │   │       ├── Core/    # 核心系统（日志、内存池、模块系统、事件）
-│   │   │       └── Module/  # 功能模块（GameTimer、AnimModule、InputModule等）
-│   │   ├── DGame.AOT/       # AOT 启动与流程代码
-│   │   └── Scripts/
-│   │       ├── HotFix/      # 热更新代码
-│   │       │   ├── GameBattle/    # 战斗程序集
-│   │       │   ├── GameLogic/     # 业务逻辑程序集
-│   │       │   └── GameProto/     # 配置协议程序集
-│   └── ...
-├── Tools/                   # 开发工具
-└── .agents/                 # 技能与 Workflow 验证工具
-```
-
----
-
-## 💻 系统要求
-
-| 项目 | 要求 |
-|------|------|
-| **Unity 版本** | 2022.3.62f3 |
-| **开发环境** | .NET SDK（代码构建）/ .NET Standard 2.1 |
-| **支持平台** | Windows、Android、iOS |
-
----
-
-## 📖 开发指南
-
-### 计时器使用（⚡ 优化版）
-
-```csharp
-var timer = GameModule.GameTimerModule.CreateLoopCountGameTimer(
-    1f, 5, _ => DLogger.Info("每秒执行"));
-```
-
-### 红点系统使用（🆕 新增）
-
-```csharp
-var redDot = CreateRedDot(RedDotPathDefine.Main.Bag.Equipment, parentTransform);
-GameModule.RedDotModule.SetValue(RedDotPathDefine.Main.Bag.Equipment, 1);
-```
-
-### 序列帧动画（🆕 新增）
-
-```csharp
-var animator = FrameAnimatorAgent.Create();
-await animator.Init(modelConfig);
-animator.StartAnim();
-```
-
-### GM 命令（🆕 新增）
-
-```csharp
-GameModule.UIModule.ShowWindowAsync<GMPanel>();
-```
-
-### 存档系统（🆕 新增）
-
-```csharp
-// 定义存档类
-[ClientSaveData("Setting", PerRoleID = false)]
-public class SettingSaveData : BaseClientSaveData
-{
-    public int MusicVolume = 50;
-}
-
-// 获取存档
-var setting = ClientSaveDataMgr.Instance.GetSaveData<SettingSaveData>();
-setting.MusicVolume = 80;
-setting.Save();
-
-// 批量保存
-ClientSaveDataMgr.Instance.SaveAllClientData();
-```
-
-### UI 开发
-
-```csharp
-public class MyWindow : UIWindow
-{
-    private UIButton m_btnClose;
-
-    protected override void ScriptGenerator()
-    {
-        m_btnClose = FindChildComponent<UIButton>("m_btnClose");
-        m_btnClose.ClickScaleExtend.IsUseClickScale = true;
-        m_btnClose.ClickScaleExtend.ClickScale = new Vector3(0.9f, 0.9f, 0.9f);
-    }
-}
-
-GameModule.UIModule.ShowWindowAsync<MyWindow>(userData);
-```
-
----
 
 ## 🙏 致谢
 
-本项目基于 [TEngine](https://github.com/ALEXTANGXIAO/TEngine) 框架进行深度优化演进，感谢 TEngine 项目的优秀架构设计和核心功能实现。
-
----
+| 项目 | 描述 | 链接 |
+| --- | --- | --- |
+| **TEngine** | 提供模块化与商业化框架演进基础的 Unity 框架解决方案 | [GitHub](https://github.com/ALEXTANGXIAO/TEngine) |
+| **YooAsset** | 商业级经历百万 DAU 游戏验证的 Unity 资源管理系统 | [GitHub](https://github.com/tuyoogame/YooAsset) |
+| **HybridCLR** | 特性完整、零成本、高性能、低内存的 Unity 全平台原生 C# 热更方案 | [GitHub](https://github.com/focus-creative-games/hybridclr) |
+| **Obfuz** | 面向 Unity 与 HybridCLR 的代码混淆与加固方案 | [GitHub](https://github.com/focus-creative-games/obfuz) |
+| **UniTask** | 为 Unity 提供高效、零分配异步编排支持的 async/await 集成库 | [GitHub](https://github.com/Cysharp/UniTask) |
+| **Luban** | 支持多格式、强校验与懒加载的游戏配置表解决方案 | [GitHub](https://github.com/focus-creative-games/luban) |
+| **ParticleEffectForUGUI** | 无需额外 Camera 与 RenderTexture 的 UGUI 粒子渲染组件 | [GitHub](https://github.com/mob-sakai/ParticleEffectForUGUI) |
+| **Fantasy** | 源于 ETServer 但极为简洁、易于上手的商业级 C# 服务器框架（`DGame_Fantasy` / 新版 `DGame_Fantasy_Next` 分支联调） | [GitHub](https://github.com/qq362946/Fantasy) |
 
 ## 🤝 开源协议
 
-本项目采用 [MIT License](LICENSE) 开源协议。
+DGame采用 [MIT License](LICENSE) 开源协议发布。
