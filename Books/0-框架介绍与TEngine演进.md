@@ -4,29 +4,33 @@
 
 DGame 面向需要同时维护首包、可更新客户端逻辑和策划表的 Unity 项目。判断代码应该放在哪里，可以先问两个问题：**它必须在资源包就绪前运行吗？谁负责在它不用时释放它？** 前一个决定程序集边界，后一个决定模块接口。
 
-## 用切换语言读懂一次完整协作
+## 从一次建房理解全栈分工
 
-在首页选择另一种语言时，[MainWindow](../GameUnity/Assets/Scripts/HotFix/GameLogic/UI/Main/MainWindow.cs) 调用 `GameModule.LocalizationModule.SetLanguage`。语言模块发出带整型语言索引的接口事件，窗口刷新文案，从 `TextDefine` 对应的 Luban 配置取得新文本。配置、事件和显示各有自己的负责人；语言模块不必知道窗口是否打开。
+大厅需要显示“当前房间里有谁”。按钮负责发起操作；Gate 知道当前会话属于谁；Game 才持有房间。客户端收到成功回包或成员变更推送时，都走同一条数据更新路径。即使界面已关闭，业务状态仍可更新，下次打开直接从本地快照绘制。
 
 ```mermaid
 flowchart LR
-    A["MainWindow 下拉框"] --> B["ILocalizationModule"]
-    B --> C["ILocalization.OnLanguageChanged"]
-    C --> D["MainWindow.RefreshUI"]
-    D --> E["G.R 与 TextConfigMgr"]
-    E --> F["TbTextConfig"]
+    U["界面调用 RoomNetMgr"] --> C["GameClient 发 Outer RPC"]
+    C --> G["Gate 校验已登录会话"]
+    G --> R["Game Scene 持有 RoomComponent"]
+    R --> G
+    G --> S["回包或成员变化推送"]
+    S --> D["RoomDataMgr.SyncRoom"]
+    D --> V["界面读取本地数据"]
 ```
 
 ```csharp
+using Fantasy.Tasks;
 using GameLogic;
-using GameProto;
 
-public static class LanguageChoice
+public static class RoomActions
 {
-    public static bool SelectEnglish() =>
-        GameModule.LocalizationModule.SetLanguage(LocalAreaType.EN);
+    public static FTask<bool> CreateForTwo() =>
+        RoomNetMgr.Instance.CreateRoomRequest(2);
 }
 ```
+
+从 [RoomNetMgr](../GameUnity/Assets/Scripts/HotFix/GameLogic/NetworkMgr/RoomNetMgr.cs) 追到 [Game 的房间逻辑](../GameServer/Server/Hotfix/Scene/Game/Room)，能看到两种生命周期：消息处理完会归池，房间信息需要复制；窗口销毁会解绑自己的事件，网络订阅则跨会话存在。
 
 ## 从 TEngine 到 DGame：同一件事，现在怎样做
 
@@ -48,19 +52,19 @@ public static class LanguageChoice
 
 | 维度 | TEngine 的评估点 | DGame 的评估点 |
 | --- | --- | --- |
-| 接入已有工程 | 按上游模块接口、启动示例和资源缓存策略试接一个已有功能。 | 六个核心 asmdef 与反射入口设定热更边界；先检查调用方是否依赖旧签名。 |
+| 接入已有工程 | 按上游模块接口、启动示例和资源缓存策略试接一个已有功能。 | 九个业务／框架程序集口径 与反射入口设定热更边界；先检查调用方是否依赖旧签名。 |
 | 策划与美术交付 | 检验上游 UI 生成和配置工具是否契合团队现有切图与翻译流程。 | 用同一面板走 PSD 导入、原生组件做动画、索引绑定、文本提取和编辑器预览。 |
 | 玩法协作 | 现有代码已依赖上游事件接口时，保留它可以少改调用点。 | 在红点树配置一条邮件路径，业务写叶子，窗口绑定父节点，检验自己的聚合需求。 |
-| 构建与多人维护 | 按上游的安装器、打 DLL、构建 AB 和 AI 技能执行一轮。 | 用统一窗口分开准备 DLL、AB、Player；两级 AGENTS 与项目技能提供本仓库的约束和验证。 |
+| 构建与多人维护 | 按上游的安装器、打 DLL、构建 AB 和 AI 技能执行一轮。 | 用统一窗口分开准备 DLL、AB、Player；三层 AGENTS 与项目技能提供本仓库的约束和验证。 |
 
 ### 项目内的商业化生产工具
 
 | 交付方 | 输入 → 工具 → 可检验的结果 |
 | --- | --- |
-| 客户端与翻译 | [文本处理窗口](3-4-多语言与本地化工具链.md#extract)将代码与 Prefab 静态字分段提取；导表后用 `UITextIDBinder` 预览七语，在主菜单验证切语。 |
+| 客户端与翻译 | [文本处理窗口](3-4-多语言与本地化工具链.md#extract)将代码与 Prefab 静态字分段提取；导表后用 `UITextIDBinder` 预览七语，在真实文本节点校对译文。 |
 | UI 美术与开发 | [UI 生产流程](3-3-UI框架与工业化工作流.md#authoring)连接 PSD、组件往返、自动绑定和生成的 partial 类。 |
 | 玩法与技术美术 | [红点树](3-5-红点系统与可视化编辑器.md#tree)生成路径；[序列帧、Spine、图集与引用分析](3-7-实用模块与美术资产管线.md#art)处理动效素材、合图和查引用。 |
-| 框架开发 | [五个生成器与一个分析器](3-2-事件系统与源生成.md#roslyn)：`DEventInterfaceGenerator`、`UIControllerGenerator`、`DataCenterModuleGenerator`、`GameInputDefineGenerator`、`FrameSpritePoolGenerator` 提供生成代码；`GameEventAnalyzer` 检查监听签名。 |
+| 框架开发 | [八套 Roslyn 工具](3-2-事件系统与源生成.md#roslyn)：`DEventInterfaceGenerator`、`UIControllerGenerator`、`DataCenterModuleGenerator`、`GameInputDefineGenerator`、`FrameSpritePoolGenerator` 提供生成代码；`GameEventAnalyzer` 检查监听签名；战斗另有 ECS 注册与 BATTLE001 诊断。 |
 | 构建与自动化 | [打包窗口与批处理](3-1-资源管理与热更新.md#build)串接 Luban、HybridCLR/Obfuz、YooAsset；[AI 协作](4-AI协作开发工作流.md)记录目标、授权、工程身份与证据。 |
 
 ## 模块分布：先选层，再选工具
@@ -75,9 +79,15 @@ public static class LanguageChoice
 
 `GameModule` 是热更侧门面，不是所有系统的容器：计时走 `GameModule.GameTimerModule`，配置走 `ModelConfigMgr.Instance` 等管理器，托管内存复用走静态 `MemoryPool`。模块地址和 API 以[架构专题](2-框架架构与启动流程.md)为索引。
 
-## 与服务器怎样分工
+## 选择与你的目标相符的分支
 
-默认 `main` 可以独立演示客户端首屏。[GameClient](../GameUnity/Assets/Scripts/HotFix/GameLogic/DataCenter/GameClient.cs) 里保留了连接、消息和 RPC 的接口位置，若干方法体为空，不能据此宣称已接通服务器。需要前后端联调时，Fantasy 接入对应两条分支：[DGame_Fantasy](https://github.com/AmaniDawn/DGame/tree/DGame_Fantasy)（Fantasy）以及新版 [DGame_Fantasy_Next](https://github.com/AmaniDawn/DGame/tree/DGame_Fantasy_Next)（Fantasy-Next）；联调时按服务端版本选用对应分支，对齐协议与生成物，并与 [Fantasy](https://github.com/qq362946/Fantasy) 对齐。维护者将 TEngine 的 Fantasy 接入定位为较精简的基线，DGame 的对应线侧重项目细节和实用工具；两条线的工程结构不要互套。
+| 分支 | 第一个可验证的结果 | 使用边界 |
+| --- | --- | --- |
+| [main](https://github.com/AmaniDawn/DGame/tree/main) | 单独运行客户端示例、验证 UI 与资源工具 | 无需启动本书的三项目服务端。 |
+| [DGame_Fantasy](https://github.com/AmaniDawn/DGame/tree/DGame_Fantasy) | 与旧版 Fantasy 的业务、协议和服务端联调 | 适合维护已有旧线；API、协议号缓存和生成代码不能跨分支混用。 |
+| **DGame_Fantasy_Next** | 首屏 `MainLoginUI` → Authentication → 选服 → Gate → 大厅 | .NET 10 三项目、三 World、五类 Scene；双端 Luban 与协议导出，另有定点物理和战斗 ECS。 |
+
+客户端首屏与服务端连通是两项验收。[协议专题](3-8-Fantasy-Next服务端与双端协议.md)跟踪一笔登录和一笔建房；[战斗专题](3-9-帧同步战斗与确定性物理.md)区分已接通的开战握手、已定义的帧协议和仍需落地的逐帧模拟。
 
 | 容易误判 | 阅读或验证办法 |
 | --- | --- |

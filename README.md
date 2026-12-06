@@ -1,7 +1,7 @@
 <p align="center"><img src="Books/src/dgame-banner.png" alt="DGame" width="100%"></p>
 
-<h1 align="center">DGame</h1>
-<p align="center">面向商业游戏开发的 Unity 框架 · 代码热更新、资源管理与模块化业务</p>
+<h1 align="center">DGame · Fantasy-Next</h1>
+<p align="center">Unity 热更客户端与 .NET 10 游戏服务端 · 从登录首屏走到房间与战斗</p>
 
 <p align="center">
   <a href="GameUnity/ProjectSettings/ProjectVersion.txt"><img alt="Unity 2022.3.62f3" src="https://img.shields.io/badge/Unity-2022.3.62f3-24384c"></a>
@@ -9,37 +9,51 @@
   <a href="GameUnity/Assets/YooAsset"><img alt="YooAsset" src="https://img.shields.io/badge/YooAsset-资源包-284860"></a>
   <a href="GameUnity/Assets/Plugins/UniTask"><img alt="UniTask" src="https://img.shields.io/badge/UniTask-异步-284860"></a>
   <a href="GameConfig/luban.conf"><img alt="Luban" src="https://img.shields.io/badge/Luban-配置-284860"></a>
+  <a href="GameServer/Server/Main/Main.csproj"><img alt=".NET 10" src="https://img.shields.io/badge/.NET-10-5845ac"></a>
+  <a href="GameServer/Server/Entity/Entity.csproj"><img alt="Fantasy-Next" src="https://img.shields.io/badge/Fantasy--Next-KCP-146e81"></a>
+  <a href="GameUnity/Assets/Obfuz"><img alt="Obfuz" src="https://img.shields.io/badge/Obfuz-代码混淆-284860"></a>
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/License-MIT-308176"></a>
-  <a href="https://github.com/AmaniDawn/DGame/commits/main/"><img alt="Last Commit" src="https://img.shields.io/github/last-commit/AmaniDawn/DGame"></a>
+  <a href="https://github.com/AmaniDawn/DGame/tree/DGame_Fantasy_Next"><img alt="Last Commit" src="https://img.shields.io/github/last-commit/AmaniDawn/DGame/DGame_Fantasy_Next"></a>
   <a href="https://github.com/AmaniDawn/DGame/issues"><img alt="Issues" src="https://img.shields.io/github/issues/AmaniDawn/DGame"></a>
-  <a href="https://github.com/AmaniDawn/DGame/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/AmaniDawn/DGame"></a>
+  <a href="https://github.com/AmaniDawn/DGame"><img alt="Stars" src="https://img.shields.io/github/stars/AmaniDawn/DGame"></a>
 </p>
 
-<p align="center"><a href="#quick-start">5 分钟快速开始</a> · <a href="#books">11 篇开发手册</a> · <a href="#modules">模块入口</a></p>
+<p align="center"><a href="#quick-start">5 分钟快速开始</a> · <a href="#books">13 篇全栈手册</a> · <a href="#modules">模块入口</a></p>
 
 ## 📖 简介与定位
 
-DGame 在 [TEngine](https://github.com/ALEXTANGXIAO/TEngine) 的基础上深度优化演进，把商业游戏常用的红点、引导、存档、输入和 UI 绑定放进同一套客户端工程。
-其中的新增功能已在多个商业化游戏及百万 DAU 项目中验证。
+**DGame** 的 `DGame_Fantasy_Next` 分支把 [TEngine](https://github.com/ALEXTANGXIAO/TEngine) 演进而来的客户端工具链、Fantasy-Next 的 .NET 10 服务端和同源的配置、协议放在一个仓库中。打开 Unity 可以独立看到登录页；要穿过鉴权、选服进入大厅，需要可访问的 MongoDB 与本地服务端。
 
-- **客户端：** 主包负责准备资源与代码；热更入口接手后，业务用 `GameModule` 访问模块，用强类型接口事件协作。
-- **服务器：** 默认 `main` 可独立运行首屏；与 [Fantasy](https://github.com/qq362946/Fantasy) 联调请看 [DGame_Fantasy](https://github.com/AmaniDawn/DGame/tree/DGame_Fantasy)（Fantasy）和新版 [DGame_Fantasy_Next](https://github.com/AmaniDawn/DGame/tree/DGame_Fantasy_Next)（Fantasy-Next）分支。不要假设 `main` 的网络接口已接通服务端。
-- **开发工具：** Editor 内有资源与构建工具。Codex、Claude Code 与 Gemini（Antigravity）共享 [AGENTS.md](AGENTS.md)（Claude Code 经 [CLAUDE.md](CLAUDE.md) 导入）和[仓库技能](.agents/skills)，用当前工程的源码与验证结果协作。
+- **开发客户端：** 从 [GameStart](GameUnity/Assets/Scripts/HotFix/GameLogic/GameStart.cs) 跟到 MainLoginUI；登录后的 UI、网络和角色数据都有独立入口。
+- **开发服务端：** 从 [启动入口](GameServer/Server/Main/Program.cs) 看三个初始化器，再沿 Gate 的外网处理器跟到 Game 的房间系统。
+- **选择分支：** [main](https://github.com/AmaniDawn/DGame/tree/main) 提供客户端基线，[DGame_Fantasy](https://github.com/AmaniDawn/DGame/tree/DGame_Fantasy) 使用旧 Fantasy；本页使用 Fantasy-Next。三者的首屏和网络 API 不通用。
 
-## 🏗️ 架构总览
+## 🏗️ 双端架构与编译边界
 
-![从 HotFix 到基础设施的四层架构](Books/src/dgame-architecture.png)
+![Unity 客户端四层、内外网协议和五类服务端 Scene](Books/src/dgame-architecture.png)
 
-| 程序集 | 所在层 | 职责 |
+| 程序集 / 项目 | 输出层 | 业务职责 |
 | --- | --- | --- |
-| [DGame.Runtime](GameUnity/Assets/DGame/Runtime) | 框架 / 首包 | 模块生命周期、异步资源、状态机、音频、计时与对象池。 |
-| [DGame.Editor](GameUnity/Assets/DGame/Editor) | 编辑器 | 提供 Inspector、工具栏、生成与构建入口，不进入 Player。 |
-| [DGame.AOT](GameUnity/Assets/DGame.AOT) | AOT / 首包 | 初始化资源包、获取清单、下载与装载热更程序集。 |
-| [GameProto](GameUnity/Assets/Scripts/HotFix/GameProto) | HotFix | Luban 数据类型、Tables 与按需读表的 ConfigSystem。 |
-| [GameBattle](GameUnity/Assets/Scripts/HotFix/GameBattle) | HotFix | 战斗域程序集，当前包含战斗日志接口与实现。 |
-| [GameLogic](GameUnity/Assets/Scripts/HotFix/GameLogic) | HotFix | 主热更入口、窗口、事件、数据及玩法模块。 |
+| [DGame.Runtime](GameUnity/Assets/DGame/Runtime) | 首包 | 根组件、模块生命周期、资源与基础服务。 |
+| [DGame.FixedPoint](GameUnity/Assets/DGame/FixedPoint) | 首包 | 定点数学、随机、3D 碰撞与物理上下文。 |
+| [DGame.Obfuz](GameUnity/Assets/Obfuz) | 首包 | 混淆代码所需的生成虚拟机。 |
+| [DGame.AOT](GameUnity/Assets/DGame.AOT) | 首包 | 资源初始化、清单下载、元数据与程序集装载。 |
+| [DGame.Editor](GameUnity/Assets/DGame/Editor) | 仅 Editor | Inspector、工具栏、生成与构建入口。 |
+| [Fantasy-Next.Unity](GameUnity/Assets/Scripts/HotFix/Fantasy-Next.Unity) | 热更 | 客户端 Scene、Session、KCP 与协议分发。 |
+| [GameProto](GameUnity/Assets/Scripts/HotFix/GameProto) | 热更 | 外网协议生成物、Luban 类型及配置读取。 |
+| [GameBattle](GameUnity/Assets/Scripts/HotFix/GameBattle) | 热更 | 纯逻辑 ECS；引用定点库，与 Unity 表现分离。 |
+| [GameLogic](GameUnity/Assets/Scripts/HotFix/GameLogic) | 热更主入口 | 网络、数据、窗口、事件及表现。 |
+| [Main](GameServer/Server/Main) | .NET 10 | 初始化生成的注册表，按配置启动各进程。 |
+| [Entity](GameServer/Server/Entity) | .NET 10 | Fantasy-Next.Server、协议、配置与实体组件。 |
+| [Hotfix](GameServer/Server/Hotfix) | .NET 10 | Scene 系统、消息处理器及业务辅助类。 |
 
-四层图表达运行职责；真实编译依赖与反射边界见[程序集关系图](Books/2-框架架构与启动流程.md)。AOT 能先于业务启动，因为它按名称反射查找入口，无需静态引用 GameLogic。
+这里按项目维护职责统计 **Unity 九个程序集 + 服务端三个项目**。测试、插件和 Fantasy 的 Editor 配套不在九项内，DGame.Editor 也不进入 Player。[程序集关系图](Books/2-框架架构与启动流程.md)另画出直接引用与反射边界。
+
+## 三条全栈管线
+
+1. **协议与拓扑。** [Outer / Inner](GameServer/Tools/ProtocolExport/NetworkProtocol) 分别定义外网 ProtoBuf 和内网 MemoryPack。一次导出生成两端类型；客户端只经 KCP 连 Authentication 或 Gate，房间由 Gate 经内网交给 Game。[沿一次建房看协议](Books/3-8-Fantasy-Next服务端与双端协议.md#login)
+2. **定点物理与 ECS。** 确定性逻辑依赖固定步长和种子，Unity 只消费表现。房间加载屏障和进入推送已实现；输入合帧、权威广播与客户端步进仍待接入。[区分协议、实现与联调](Books/3-9-帧同步战斗与确定性物理.md)
+3. **双端配置与客户端保护。** 策划从 [配置表导航](GameConfig/配置表导航.xlsx) 查表；Luban 按 client/server 分别产出代码与字节。客户端再按目标平台处理 HybridCLR、Obfuz 与 AB，服务端直接读自己的配置。[双端表消费](Books/3-6-配置表与数据存档.md) · [热更与混淆](Books/3-1-资源管理与热更新.md#build)
 
 ## ✨ 相比 TEngine 的核心演进：从素材、译文到 Player
 
@@ -50,8 +64,8 @@ DGame 保留了上游的模块化和热更思路。评估差异时，可以拿�
 | 本地化 | `TextDefineEditorWindow` 分别处理代码里的 `G.R("…")` 与 Prefab 静态文本；`UITextIDBinder` 可在编辑器预览七种语言，运行时监听切语；动态文字走 `G.R` 与 `ILocalizationModule`。 | [做一次文本提取与绑定](Books/3-4-多语言与本地化工具链.md#extract) |
 | UI 生产 | `PSD2UGUIWindow` 生成/更新层级 → `UIComponentReplacer` 与美术交换原生动画组件 → `UIScriptGenerator` 与 `UIBindComponent` 绑定索引。按钮、图片、文本用 `UIButton/UIImage/UIText`；富文本、页签与安全区用 `RichTextItem / SwitchPageMgr / SetUISafeFitHelper`。 | [从 PSD 到可复用窗口](Books/3-3-UI框架与工业化工作流.md#authoring) |
 | 可视化配置与分析 | `RedDotTreeEditorWindow` 生成路径常量；序列帧导入配置、`SpineModelHelper` 提供动效资产，`AtlasConfigWindow / AtlasRefWindow / ReferenceFinder` 查合图与引用；在 Play 中观察实例池。 | [红点树](Books/3-5-红点系统与可视化编辑器.md#tree) · [美术与性能工具](Books/3-7-实用模块与美术资产管线.md#art) |
-| 编译期生成与诊断 | `DEventInterfaceGenerator` 配 `GameEventAnalyzer` 检查事件签名；`UIControllerGenerator`、`DataCenterModuleGenerator`、`GameInputDefineGenerator`、`FrameSpritePoolGenerator` 分别生成注册、映射或帧池成员。 | [五个生成器与一个分析器](Books/3-2-事件系统与源生成.md#roslyn) |
-| 构建与 AI 协作 | `BuildPipelineWindow` 对齐 Luban、HybridCLR/Obfuz、AB 和 Player；`Tools/BuildTools` 提供批处理。两级 AGENTS、共享 skills 与 Unity CLI 将操作绑定到本工程。 | [构建顺序](Books/3-1-资源管理与热更新.md#build) · [AI 验证入口](Books/4-AI协作开发工作流.md) |
+| 编译期生成与诊断 | `DEventInterfaceGenerator` 配 `GameEventAnalyzer` 检查事件签名；`UIControllerGenerator`、`DataCenterModuleGenerator`、`GameInputDefineGenerator`、`FrameSpritePoolGenerator` 分别生成注册、映射或帧池成员；GameBattle 另有 ECS 生成器和程序集边界分析器。 | [六个生成器与两个分析器](Books/3-2-事件系统与源生成.md#roslyn) |
+| 构建与 AI 协作 | `BuildPipelineWindow` 对齐 Luban、HybridCLR/Obfuz、AB 和 Player；`Tools/BuildTools` 提供批处理。仓库、Unity、服务端三级 AGENTS、共享 skills 与 Unity CLI 将操作绑定到本工程。 | [构建顺序](Books/3-1-资源管理与热更新.md#build) · [AI 验证入口](Books/4-AI协作开发工作流.md) |
 
 **如何选型：** 上游同样提供 UI 工具、资源管理和热更；不要用是否依赖同一套库作为判断标准。用[四维选型对照](Books/0-框架介绍与TEngine演进.md)核对团队已有代码、资产工作方式以及需要自己维护的差异。
 
@@ -81,119 +95,113 @@ DGame 保留了上游的模块化和热更思路。评估差异时，可以拿�
 
 ## 💡 30 秒代码风格一览
 
-这个小窗口借用已有 `MainWindow` 的 Prefab 和标题索引，展示如何按窗口生命周期监听切语，并将已有系统邮件红点绑定到一个挂点。示例挂在标题上便于观察；正式界面应在 Prefab 里留独立挂点。业务只写叶子值，徽标负责订阅与解绑。
+房间人数既可能来自建房回包，也可能来自之后的成员变化推送。本例让两条路径都写入业务值：即使消息对象已归池，UI 仍能读取人数。项目已有 RoomNetMgr；下面是说明接口的独立示例，不要重复注册到已有玩法。
 
 ```csharp
-using GameLogic;
-using UnityEngine.UI;
+using Fantasy;
+using Fantasy.Tasks;
 
-public sealed class LocalizedMenu : UIWindow
+namespace GameLogic
 {
-    public override string AssetLocation => "MainWindow";
-    private Text title;
-    protected override void ScriptGenerator() =>
-        title = gameObject.GetComponent<UIBindComponent>().GetComponent<Text>(0);
-    protected override void RegisterEvent() =>
-        AddUIEvent<int>(ILocalization_Event.OnLanguageChanged, _ => Draw());
-    protected override void OnCreate() => CreateRedDot(RedDotPathDefine.Main.Mail.Id, title.transform);
-    protected override void OnRefresh() => Draw();
-    private void Draw() => title.text = G.R(TextDefine.ID_LABEL_START_GAME);
-    public void OnMailRead() => GameModule.RedDotModule.ClearNodeValue(RedDotPathDefine.Main.Mail.System);
+    public sealed class PartyCountExample : DataCenterModule<PartyCountExample>
+    {
+        public int Count { get; private set; }
+        public override void OnInit() =>
+            GameClient.Instance.RegisterMsgHandler<G2C_RoomPlayerInfoChangedNotify>(
+                notice => Count = notice.PlayerCount);
+
+        public async FTask<bool> CreateRoom(int capacity)
+        {
+            var request = C2G_CreateRoomRequest.Create();
+            request.PlayerCount = capacity;
+            using var response = await GameClient.Instance.Call(request);
+            if (response is not G2C_CreateRoomResponse room || room.ErrorCode != 0)
+                return false;
+
+            Count = room.PlayerCount;
+            return true;
+        }
+
+        public override void OnRoleLogout() => Count = 0;
+    }
 }
 ```
 
-## 🔄 启动与热更核心时序
+[RoomNetMgr](GameUnity/Assets/Scripts/HotFix/GameLogic/NetworkMgr/RoomNetMgr.cs) 把完整房间快照交给 RoomDataMgr。更多成员字段怎样复制、内网错误怎样返回，见[服务端与协议手册](Books/3-8-Fantasy-Next服务端与双端协议.md)。
+
+## 🔄 从 GameStart 到房间
 
 ```mermaid
 sequenceDiagram
     participant S as GameStart.unity
-    participant P as AOT 流程
-    participant R as YooAsset 资源包
-    participant L as LoadAssemblyProcedure
-    participant H as GameStart
-    participant U as 热更窗口
-    S->>P: GameEntry.Awake，启动 LaunchProcedure
-    P->>P: SplashProcedure → InitPackageProcedure
-    P->>R: 初始化 DefaultPackage
-    P->>P: InitResourceProcedure
-    P->>R: 请求版本，更新 Manifest
-    opt HostPlayMode 且不边玩边下
-        P->>R: CreateDownloaderProcedure 检查待下载量
-        opt 存在补丁且用户确认下载
-            P->>R: DownloadFileProcedure 下载资源
-        end
-        R-->>P: DownloadOverProcedure 记录版本
-    end
-    P->>P: PreloadProcedure
-    P->>L: 等待代码与元数据准备完成
-    alt EditorSimulateMode 或未启用热更
-        L->>L: 查找当前 AppDomain 中的业务程序集
-    else 启用热更且从包运行
-        L->>R: 读 HotFix DLL；非 Editor 另加载 AOT 元数据
-        R-->>L: TextAsset，补元数据并加载程序集
-    end
-    L->>P: 切换 StartGameProcedure，隐藏启动 UI
-    L->>H: 反射 GameStart.Entrance
-    H->>H: GameEventLauncher.Init()，初始化语言
-    H->>U: GameModule.UIModule.ShowWindow（MainWindow）
+    participant L as AOT 流程
+    participant H as GameLogic 热更入口
+    participant U as 登录与大厅
+    participant A as Authentication
+    participant G as Gate
+    participant R as Game
+    S->>L: LaunchProcedure 准备 DefaultPackage
+    L->>L: 按模式装载或定位四个热更程序集
+    L->>H: GameStart.Entrance
+    H->>H: GameClient.InitAsync
+    H->>H: DataCenterSys.Active 订阅推送
+    H->>U: 显示 MainLoginUI
+    U->>A: KCP 账号认证
+    A-->>U: JWT 与区服列表
+    U->>G: SelectServerUI 选服后持 JWT 登录
+    G-->>U: 玩家数据，显示 GameMainUI
+    U->>G: 请求建房与战斗
+    G->>R: 内网房间调用与加载确认
+    R-->>G: 房间快照和进入参数
+    G-->>U: 推送战斗进入
+    Note over U,R: 逐帧输入与广播协议已定义，玩法收发待接入
 ```
 
-关键的两处源码是 [LoadAssemblyProcedure](GameUnity/Assets/DGame.AOT/Procedure/LoadAssemblyProcedure.cs) 和 [GameStart](GameUnity/Assets/Scripts/HotFix/GameLogic/GameStart.cs)。
-最后一个 AOT 状态关闭启动 UI；真正反射调用业务方法的是加载器。`GameModule.UIModule.ShowWindow<MainWindow>()` 则在热更侧执行。
+四个热更 DLL 是 `Fantasy-Next.Unity / GameProto / GameBattle / GameLogic`；[UpdateSettings](GameUnity/Assets/DGame/Runtime/Setting/UpdateSettings.asset) 另外列出八份 AOT 元数据，主入口是 GameLogic.dll。EditorSimulateMode 走当前域，不足以验证真机的 DLL 下载与加载。
 
 ## 🖼️ 工程实景预览
 
-![Edit Mode 下的 GameStart 层级与模块 Inspector](Books/src/unity-editor-overview.png)
+![01 编辑态：GameStart 层级、RootModule 与资源驱动](Books/src/unity-editor-overview.png)
 
-*编辑态：从 GameEntry 看 RootModule；从它的 ResourceModuleDriver 子对象看模拟模式与 DefaultPackage。*
+![02 运行态：启动日志、资源模式与 MainLoginUI](Books/src/unity-playmode-runtime.png)
 
-![Play Mode 下的真实首屏、Console 和模拟模式](Books/src/unity-playmode-runtime.png)
-
-*运行态：同一次 Play 的竖屏主菜单与 `Entrance GameStart` 日志。语言下拉框是可以直接验证的 UI 交互。*
-
-![文本处理工具：代码文本、Prefab 绑定与运行时对照](Books/src/unity-localization-tools.png)
-
-*内容生产：同一份译文，开始按钮由业务刷新，退出按钮靠 Binder 刷新。窗口里输出的是交给策划的文本文件；翻译数据经 Luban 导出后才能在游戏中读到。*
+| 其余四张实拍 | 用它核对什么 |
+| --- | --- |
+| [03 · 热更配置](Books/src/unity-module-inspector.png) | 查入口、四个热更 DLL 与八份 AOT 元数据。 |
+| [04 · 本地化](Books/src/unity-localization-tools.png) | 将工具、隔离预览实例的 TextID 与实际译文对在一起。 |
+| [05 · UI 与红点](Books/src/unity-ui-reddot-tools.png) | 从 PSD 窗口读到 Prefab 的绑定索引，再查红点树的五项统计。 |
+| [06 · 构建与启动](Books/src/unity-pipeline-tools.png) | 区分编辑期预处理与 Player 启动时注册的 11 个流程。 |
 
 <a id="quick-start"></a>
 
-## 🚀 5 分钟快速开始
+## 🚀 快速开始：先看首屏，再进服务端
 
-| 环境 | 要求 / 用途 |
-| --- | --- |
-| Unity | [2022.3.62f3](GameUnity/ProjectSettings/ProjectVersion.txt)，用 Unity Hub 打开工程。 |
-| C# | .NET Standard 2.1 API 兼容级别；.NET SDK 用于解决方案构建和 Luban 工具。 |
-| 平台 | 本地以 Editor 模拟运行；Windows、Android、iOS 有对应构建入口。 |
-| IDE | Visual Studio 或 JetBrains Rider，使用 Unity 生成的工程文件。 |
-
-**1. 克隆仓库**
+**1. 取正确的分支。**
 
 ```bash
-git clone https://github.com/AmaniDawn/DGame.git
+git clone --branch DGame_Fantasy_Next https://github.com/AmaniDawn/DGame.git
 cd DGame
 ```
 
-**2. 打开 Unity 工程**
+**2. 五分钟跑到登录页。** 用 Unity Hub 和 [2022.3.62f3](GameUnity/ProjectSettings/ProjectVersion.txt) 打开 `GameUnity`，等待导入与编译。打开 [GameStart.unity](GameUnity/Assets/Scenes/GameStart/GameStart.unity)，在 `GameEntry/ResourceModuleDriver` 确认 `EditorSimulateMode`，再点 Play。
 
-在 Unity Hub 添加克隆目录下的 `GameUnity`。第一次等待包恢复与资源导入，确认 Console 没有编译错误。
+Console 先出现 `Entrance GameStart`，随后 Fantasy 初始化完成，屏幕显示 MainLoginUI。到达这里不需要服务端；没有进入日志时先看 [AOT 资源与程序集流程](Books/2-框架架构与启动流程.md)。退出 Play 再修改资源。
 
-**3. 运行启动场景**
+**3. 启动本地服务端。** 安装 .NET 10 SDK，准备可用的开发 MongoDB，核对 [本地拓扑](GameServer/Server/Main/Fantasy.jsonc) 中的 World、地址和端口。以下从仓库根目录执行：
 
-打开 [Assets/Scenes/GameStart/GameStart.unity](GameUnity/Assets/Scenes/GameStart/GameStart.unity)。
-确认资源模式为 `EditorSimulateMode`，点击 Play。看到主菜单、Console 出现 `Entrance GameStart` 即可；再次点击 Play 退出。
+```powershell
+dotnet build GameServer/Server/Server.sln --nologo
+Push-Location GameServer/Server/Main
+try { dotnet bin/Debug/net10.0/Main.dll -m Develop } finally { Pop-Location }
+```
 
-**4. 需要验证热更时再打包**
+**4. 分两跳验收登录。** 看到各进程 `Startup Complete` 后，再用测试账号注册或登录，选择区服，确认 GameMainUI 收到玩家数据。建房验证 Gate 到 Game 的内网；登录首屏本身不能验证这一步。结束后 Ctrl+C 停掉自己启动的服务。
 
-从 [UpdateSettings.asset](GameUnity/Assets/DGame/Runtime/Setting/UpdateSettings.asset) 查程序集和资源地址。
-编辑器的 `DGame Tools/Build/打包工具窗口` 是构建入口。[快速开始与编辑器工具](Books/1-快速开始与编辑器工具.md) 列出安装器、DLL 复制、AB 与整包的顺序。
-
-> 本地模拟不要求预先构建补丁。要验证线上更新链路，应在匹配的 Player 中测试远端清单、下载和程序集装载。
-
-第一次修改可以从[主窗口手写逻辑](GameUnity/Assets/Scripts/HotFix/GameLogic/UI/Main/MainWindow.cs)开始：切换语言时，窗口收到事件后重新读取按钮文案。这条路径能同时观察 UI、事件和配置消费。
+**5. 需要验证真热更时再打包。** `DGame Tools/Build/打包工具窗口` 串联客户端导表、HybridCLR/Obfuz、AB 与整包。[快速开始与编辑器工具](Books/1-快速开始与编辑器工具.md)列出检查顺序。
 
 <a id="books"></a>
 
-## 📚 文档导航：11 篇工程手册
+## 📚 文档导航：13 篇全栈手册
 
 | 分组 | 手册 | 读完能做什么 |
 | --- | --- | --- |
@@ -201,12 +209,14 @@ cd DGame
 | 基础与架构 | [1 · 快速开始与编辑器工具](Books/1-快速开始与编辑器工具.md) | 五分钟跑通首屏，十分钟验证一次热更侧改动；从真实菜单找到工具。 |
 | 基础与架构 | [2 · 框架架构与启动流程](Books/2-框架架构与启动流程.md) | 给新功能选程序集，跟踪 11 个状态与热更交接。 |
 | 核心与热更 | [3-1 · 资源管理与热更新](Books/3-1-资源管理与热更新.md) | 配对持有与释放，准备同平台的 DLL、AB 和 Player。 |
-| 核心与热更 | [3-2 · 事件系统与源生成](Books/3-2-事件系统与源生成.md) | 对照事件签名、清理监听，识别五个生成器与一个分析器。 |
+| 核心与热更 | [3-2 · 事件系统与源生成](Books/3-2-事件系统与源生成.md) | 对照事件签名、清理监听，识别六个生成器与两个分析器。 |
 | 商业化管线与专题 | [3-3 · UI 框架与工业化工作流](Books/3-3-UI框架与工业化工作流.md) | 从 PSD 层级、动画协作到索引绑定、窗口与 Widget。 |
 | 商业化管线与专题 | [3-4 · 多语言与本地化工具链](Books/3-4-多语言与本地化工具链.md) | 分段提取代码和静态文本，预览并验证运行时切语。 |
 | 商业化管线与专题 | [3-5 · 红点系统与可视化编辑器](Books/3-5-红点系统与可视化编辑器.md) | 配置树、产出路径、让父节点聚合叶子的未读数。 |
 | 商业化管线与专题 | [3-6 · 配置表与数据存档](Books/3-6-配置表与数据存档.md) | 追踪懒加载、角色 ID 回落与本地数据迁移。 |
 | 商业化管线与专题 | [3-7 · 实用模块与美术资产管线](Books/3-7-实用模块与美术资产管线.md) | 管理 FSM、计时器、池和输入；制作序列帧并查图集引用。 |
+| 双端专题 | [3-8 · Fantasy-Next 服务端与双端协议](Books/3-8-Fantasy-Next服务端与双端协议.md) | 追踪登录、选服、协议导出与建房。 |
+| 双端专题 | [3-9 · 帧同步战斗与确定性物理](Books/3-9-帧同步战斗与确定性物理.md) | 验证固定步长、加载屏障，识别未接线的帧广播。 |
 | AI 协作 | [4 · AI 协作开发工作流](Books/4-AI协作开发工作流.md) | 选技能、绑定 Editor、填写可复核的任务记录。 |
 
 ## 📁 项目目录结构
@@ -218,6 +228,10 @@ DGame/
 ├── Books/                       开发专题；src/ 存放文档图片
 ├── GameConfig/                  Luban 数据源、模板与导表脚本
 ├── Tools/                       构建工具、源生成器与 Luban 工具
+├── GameServer/
+│   ├── Server/                  Main、Entity、Hotfix 与本地拓扑
+│   ├── Configs/                 服务端 Luban Binary
+│   └── Tools/                   ProtocolEditor 与 ProtocolExport
 └── GameUnity/
     ├── AGENTS.md                Unity 工程规则
     ├── Packages/                工程依赖与内嵌 Pipeline
@@ -225,7 +239,7 @@ DGame/
     └── Assets/
         ├── DGame/               Runtime 框架及 Editor 工具
         ├── DGame.AOT/           GameEntry、Launcher、Procedure
-        ├── Scripts/HotFix/      GameProto、GameBattle、GameLogic
+        ├── Scripts/HotFix/      Fantasy-Next.Unity、GameProto、GameBattle、GameLogic
         ├── Scenes/GameStart/    启动场景
         ├── BundleAssets/        YooAsset 收集的业务资源与配置
         ├── Resources/           Unity Resources 资源
@@ -235,7 +249,7 @@ DGame/
 
 ## 🤖 AI 协作与验证入口
 
-先读 [AGENTS.md](AGENTS.md)；操作 Unity 工程再读 [GameUnity/AGENTS.md](GameUnity/AGENTS.md)。源码、配置与 Editor 分别走对应的共享技能。
+先读 [AGENTS.md](AGENTS.md)；客户端看 [GameUnity/AGENTS.md](GameUnity/AGENTS.md)，服务端看 [GameServer/AGENTS.md](GameServer/AGENTS.md)。源码、配置与 Editor 分别走对应的共享技能。
 [AI 协作手册](Books/4-AI协作开发工作流.md) 说明 Codex、Claude Code 与 Gemini（Antigravity）的接入方式，涵盖 MCP、CLI、授权及 CI；[验证矩阵](.agents/README.md) 定义每种 profile 的证据。
 
 ```powershell
@@ -255,8 +269,8 @@ python .agents/scripts/workflow.py verify --profile docs
 | **UniTask** | 为 Unity 提供高效、零分配异步编排支持的 async/await 集成库 | [GitHub](https://github.com/Cysharp/UniTask) |
 | **Luban** | 支持多格式、强校验与懒加载的游戏配置表解决方案 | [GitHub](https://github.com/focus-creative-games/luban) |
 | **ParticleEffectForUGUI** | 无需额外 Camera 与 RenderTexture 的 UGUI 粒子渲染组件 | [GitHub](https://github.com/mob-sakai/ParticleEffectForUGUI) |
-| **Fantasy** | 源于 ETServer 但极为简洁、易于上手的商业级 C# 服务器框架（`DGame_Fantasy` / 新版 `DGame_Fantasy_Next` 分支联调） | [GitHub](https://github.com/qq362946/Fantasy) |
+| **Fantasy-Next** | 本分支的 .NET 服务端与 Unity 网络框架：Scene、KCP、内外网协议及源码生成。 | [工程依赖](GameServer/Server/Entity/Entity.csproj) |
 
 ## 🤝 开源协议
 
-DGame采用 [MIT License](LICENSE) 开源协议发布。
+DGame 采用 [MIT License](LICENSE) 开源协议发布。
