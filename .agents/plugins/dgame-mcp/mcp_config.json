@@ -1,0 +1,19 @@
+{
+  "mcpServers": {
+    "unity-cli-mcp": {
+      "command": "D:\\Unity\\GitHub_Project\\DGame\\GameUnity\\Tools\\unity.exe",
+      "args": ["mcp", "--project-path", "D:\\Unity\\GitHub_Project\\DGame\\GameUnity", "--no-log-proxy"],
+      "env": {
+        "UNITY_NO_UPDATE_CHECK": "1"
+      }
+    },
+    "rider": {
+      "command": "python",
+      "args": ["-m", "mcp_proxy", "http://localhost:64342/sse"]
+    },
+    "luban": {
+      "command": "python",
+      "args": ["D:\\Unity\\GitHub_Project\\DGame\\.agents\\skills\\luban-dev\\scripts\\luban_ai.py", "mcp"]
+    }
+  }
+}
