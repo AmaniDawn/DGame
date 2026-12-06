@@ -77,7 +77,7 @@ public static class LanguageChoice
 
 ## 与服务器怎样分工
 
-默认 `main` 可以独立演示客户端首屏。[GameClient](../GameUnity/Assets/Scripts/HotFix/GameLogic/DataCenter/GameClient.cs) 里保留了连接、消息和 RPC 的接口位置，若干方法体为空，不能据此宣称已接通服务器。需要前后端联调时，Fantasy 接入对应两条分支：[DGame_Fantasy](https://github.com/AmaniDawn/DGame/tree/DGame_Fantasy)（Fantasy）以及新版 [DGame_Fantasy_Next](https://github.com/AmaniDawn/DGame/tree/DGame_Fantasy_Next)（Fantasy-Next）；联调时按服务端版本选用对应分支，对齐协议与生成物，并与 [Fantasy](https://github.com/qq362946/Fantasy) 对齐。维护者将 TEngine 的 Fantasy 接入定位为较精简的基线，DGame 的对应线侧重项目细节和实用工具；两条线的工程结构不要互套。
+默认 `main` 可以独立演示客户端首屏。[GameClient](../GameUnity/Assets/Scripts/HotFix/GameLogic/DataCenter/GameClient.cs) 里保留了连接、消息和 RPC 的接口位置，若干方法体为空，不能据此宣称已接通服务器。需要前后端联调时，Fantasy 接入对应两条分支：[DGame_Fantasy](https://github.com/AmaniDawn/DGame/tree/DGame_Fantasy)（Fantasy2.0）以及新版 [DGame_Fantasy_Next](https://github.com/AmaniDawn/DGame/tree/DGame_Fantasy_Next)（Fantasy-Next）；联调时按服务端版本选用对应分支，对齐协议与生成物，并与 [Fantasy](https://github.com/qq362946/Fantasy) 对齐。维护者将 TEngine 的 Fantasy 接入定位为较精简的基线，DGame 的对应线侧重项目细节和实用工具；两条线的工程结构不要互套。
 
 | 容易误判 | 阅读或验证办法 |
 | --- | --- |
