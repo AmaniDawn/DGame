@@ -1,6 +1,6 @@
 ![DGame](Books/src/dgame-banner.png)
 
-# DGame · Fantasy2.0 全栈版
+<h1 align="center">DGame · Fantasy2.0 全栈版</h1>
 
 [![Unity 2022.3.62f3](https://img.shields.io/badge/Unity-2022.3.62f3-29445b)](GameUnity/ProjectSettings/ProjectVersion.txt) [![.NET 8/9](https://img.shields.io/badge/.NET-8%20%2F%209-67489a)](GameServer/Server/Main/Main.csproj) [![Fantasy2.0](https://img.shields.io/badge/Fantasy2.0-KCP-147b80)](https://github.com/qq362946/Fantasy/tree/Fantasy-2.0) [![HybridCLR](https://img.shields.io/badge/HybridCLR-热更新-24485d)](GameUnity/Packages/manifest.json) [![Obfuz](https://img.shields.io/badge/Obfuz-混淆-24485d)](GameUnity/Assets/Obfuz) [![YooAsset](https://img.shields.io/badge/YooAsset-资源-24485d)](GameUnity/Assets/YooAsset) [![UniTask](https://img.shields.io/badge/UniTask-异步-24485d)](GameUnity/Assets/Plugins/UniTask) [![Luban](https://img.shields.io/badge/Luban-双端配置-246667)](GameConfig/luban.conf) [![MIT](https://img.shields.io/badge/License-MIT-398174)](LICENSE)
 
