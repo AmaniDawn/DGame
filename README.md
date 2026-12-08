@@ -1,6 +1,7 @@
-![DGame](Books/src/dgame-banner.png)
+<p align="center"><img src="Books/src/dgame-banner.png" alt="DGame" width="100%"></p>
 
 <h1 align="center">DGame · Fantasy2.0 全栈版</h1>
+<p align="center">Unity 热更客户端与 .NET 8/9 服务端 · 登录、选服与建房</p>
 
 <p align="center">
   <a href="https://unity.com/"><img alt="Unity 2022.3.62f3" src="https://img.shields.io/badge/Unity-2022.3.62f3-29445b"></a>
@@ -17,9 +18,11 @@
   <a href="https://github.com/AmaniDawn/DGame/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/AmaniDawn/DGame"></a>
 </p>
 
-DGame 从 [TEngine](https://github.com/ALEXTANGXIAO/TEngine) 演进而来。[DGame_Fantasy](https://github.com/AmaniDawn/DGame/tree/DGame_Fantasy) 把 Unity 热更客户端、[Fantasy2.0](https://github.com/qq362946/Fantasy/tree/Fantasy-2.0) 服务端、协议定义和两端策划表放在同一个仓库中。只看登录首屏不需要数据库；通过鉴权和 Gate 进入大厅则需要正在运行的服务端与 MongoDB。独立客户端基线见 [main](https://github.com/AmaniDawn/DGame/tree/main)，使用 Fantasy-Next 的全栈版见 [DGame_Fantasy_Next](https://github.com/AmaniDawn/DGame/tree/DGame_Fantasy_Next)。
+<p align="center"><a href="#quick-start">双端快速开始</a> · <a href="#modules">模块与程序集</a> · <a href="#books">13 篇开发手册</a> · <a href="#agents">AI 协作入口</a></p>
 
-[双端快速开始](#quick-start) · [模块与程序集](#modules) · [13 篇开发手册](#books) · [AI 协作入口](#agents)
+## 📖 简介与定位
+
+DGame 从 [TEngine](https://github.com/ALEXTANGXIAO/TEngine) 演进而来。[DGame_Fantasy](https://github.com/AmaniDawn/DGame/tree/DGame_Fantasy) 把 Unity 热更客户端、[Fantasy2.0](https://github.com/qq362946/Fantasy/tree/Fantasy-2.0) 服务端、协议定义和两端策划表放在同一个仓库中。只看登录首屏不需要数据库；通过鉴权和 Gate 进入大厅则需要正在运行的服务端与 MongoDB。独立客户端基线见 [main](https://github.com/AmaniDawn/DGame/tree/main)，使用 Fantasy-Next 的全栈版见 [DGame_Fantasy_Next](https://github.com/AmaniDawn/DGame/tree/DGame_Fantasy_Next)。
 
 <a id="modules"></a>
 
