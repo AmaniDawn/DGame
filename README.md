@@ -41,7 +41,7 @@
 | [DGame.Editor](GameUnity/Assets/DGame/Editor) | 仅 Editor | Inspector、工具栏、生成与构建入口。 |
 | [Fantasy-Next.Unity](GameUnity/Assets/Scripts/HotFix/Fantasy-Next.Unity) | 热更 | 客户端 Scene、Session、KCP 与协议分发。 |
 | [GameProto](GameUnity/Assets/Scripts/HotFix/GameProto) | 热更 | 外网协议生成物、Luban 类型及配置读取。 |
-| [GameBattle](GameUnity/Assets/Scripts/HotFix/GameBattle) | 热更 | 纯逻辑 ECS；引用定点库，与 Unity 表现分离。 |
+| [GameBattle](GameUnity/Assets/Scripts/HotFix/GameBattle) | 热更 | 战斗日志接口与封装；与 Unity 表现分离。 |
 | [GameLogic](GameUnity/Assets/Scripts/HotFix/GameLogic) | 热更主入口 | 网络、数据、窗口、事件及表现。 |
 | [Main](GameServer/Server/Main) | .NET 10 | 初始化生成的注册表，按配置启动各进程。 |
 | [Entity](GameServer/Server/Entity) | .NET 10 | Fantasy-Next.Server、协议、配置与实体组件。 |
@@ -52,7 +52,7 @@
 ## 三条全栈管线
 
 1. **协议与拓扑。** [Outer / Inner](GameServer/Tools/ProtocolExport/NetworkProtocol) 分别定义外网 ProtoBuf 和内网 MemoryPack。一次导出生成两端类型；客户端只经 KCP 连 Authentication 或 Gate，房间由 Gate 经内网交给 Game。[沿一次建房看协议](Books/3-8-Fantasy-Next服务端与双端协议.md#login)
-2. **定点物理与 ECS。** 确定性逻辑依赖固定步长和种子，Unity 只消费表现。房间加载屏障和进入推送已实现；输入合帧、权威广播与客户端步进仍待接入。[区分协议、实现与联调](Books/3-9-帧同步战斗与确定性物理.md)
+2. **定点物理与帧同步。** 确定性逻辑依赖固定步长和种子，Unity 只消费表现。房间加载屏障和进入推送已实现；输入合帧、权威广播与客户端步进仍待接入。[区分协议、实现与联调](Books/3-9-帧同步战斗与确定性物理.md)
 3. **双端配置与客户端保护。** 策划从 [配置表导航](GameConfig/配置表导航.xlsx) 查表；Luban 按 client/server 分别产出代码与字节。客户端再按目标平台处理 HybridCLR、Obfuz 与 AB，服务端直接读自己的配置。[双端表消费](Books/3-6-配置表与数据存档.md) · [热更与混淆](Books/3-1-资源管理与热更新.md#build)
 
 ## ✨ 相比 TEngine 的核心演进：从素材、译文到 Player
@@ -64,7 +64,7 @@ DGame 保留了上游的模块化和热更思路。评估差异时，可以拿�
 | 本地化 | `TextDefineEditorWindow` 分别处理代码里的 `G.R("…")` 与 Prefab 静态文本；`UITextIDBinder` 可在编辑器预览七种语言，运行时监听切语；动态文字走 `G.R` 与 `ILocalizationModule`。 | [做一次文本提取与绑定](Books/3-4-多语言与本地化工具链.md#extract) |
 | UI 生产 | `PSD2UGUIWindow` 生成/更新层级 → `UIComponentReplacer` 与美术交换原生动画组件 → `UIScriptGenerator` 与 `UIBindComponent` 绑定索引。按钮、图片、文本用 `UIButton/UIImage/UIText`；富文本、页签与安全区用 `RichTextItem / SwitchPageMgr / SetUISafeFitHelper`。 | [从 PSD 到可复用窗口](Books/3-3-UI框架与工业化工作流.md#authoring) |
 | 可视化配置与分析 | `RedDotTreeEditorWindow` 生成路径常量；序列帧导入配置、`SpineModelHelper` 提供动效资产，`AtlasConfigWindow / AtlasRefWindow / ReferenceFinder` 查合图与引用；在 Play 中观察实例池。 | [红点树](Books/3-5-红点系统与可视化编辑器.md#tree) · [美术与性能工具](Books/3-7-实用模块与美术资产管线.md#art) |
-| 编译期生成与诊断 | `DEventInterfaceGenerator` 配 `GameEventAnalyzer` 检查事件签名；`UIControllerGenerator`、`DataCenterModuleGenerator`、`GameInputDefineGenerator`、`FrameSpritePoolGenerator` 分别生成注册、映射或帧池成员；GameBattle 另有 ECS 生成器和程序集边界分析器。 | [六个生成器与两个分析器](Books/3-2-事件系统与源生成.md#roslyn) |
+| 编译期生成与诊断 | `DEventInterfaceGenerator` 配 `GameEventAnalyzer` 检查事件签名；`UIControllerGenerator`、`DataCenterModuleGenerator`、`GameInputDefineGenerator`、`FrameSpritePoolGenerator` 分别生成注册、映射或帧池成员；GameBattle 的分析器检查程序集是否引入 Unity 类型。 | [五个生成器与两个分析器](Books/3-2-事件系统与源生成.md#roslyn) |
 | 构建与 AI 协作 | `BuildPipelineWindow` 对齐 Luban、HybridCLR/Obfuz、AB 和 Player；`Tools/BuildTools` 提供批处理。仓库、Unity、服务端三级 AGENTS、共享 skills 与 Unity CLI 将操作绑定到本工程。 | [构建顺序](Books/3-1-资源管理与热更新.md#build) · [AI 验证入口](Books/4-AI协作开发工作流.md) |
 
 **如何选型：** 上游同样提供 UI 工具、资源管理和热更；不要用是否依赖同一套库作为判断标准。用[四维选型对照](Books/0-框架介绍与TEngine演进.md)核对团队已有代码、资产工作方式以及需要自己维护的差异。
@@ -209,7 +209,7 @@ try { dotnet bin/Debug/net10.0/Main.dll -m Develop } finally { Pop-Location }
 | 基础与架构 | [1 · 快速开始与编辑器工具](Books/1-快速开始与编辑器工具.md) | 五分钟跑通首屏，十分钟验证一次热更侧改动；从真实菜单找到工具。 |
 | 基础与架构 | [2 · 框架架构与启动流程](Books/2-框架架构与启动流程.md) | 给新功能选程序集，跟踪 11 个状态与热更交接。 |
 | 核心与热更 | [3-1 · 资源管理与热更新](Books/3-1-资源管理与热更新.md) | 配对持有与释放，准备同平台的 DLL、AB 和 Player。 |
-| 核心与热更 | [3-2 · 事件系统与源生成](Books/3-2-事件系统与源生成.md) | 对照事件签名、清理监听，识别六个生成器与两个分析器。 |
+| 核心与热更 | [3-2 · 事件系统与源生成](Books/3-2-事件系统与源生成.md) | 对照事件签名、清理监听，识别五个生成器与两个分析器。 |
 | 商业化管线与专题 | [3-3 · UI 框架与工业化工作流](Books/3-3-UI框架与工业化工作流.md) | 从 PSD 层级、动画协作到索引绑定、窗口与 Widget。 |
 | 商业化管线与专题 | [3-4 · 多语言与本地化工具链](Books/3-4-多语言与本地化工具链.md) | 分段提取代码和静态文本，预览并验证运行时切语。 |
 | 商业化管线与专题 | [3-5 · 红点系统与可视化编辑器](Books/3-5-红点系统与可视化编辑器.md) | 配置树、产出路径、让父节点聚合叶子的未读数。 |
