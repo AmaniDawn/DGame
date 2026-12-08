@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using GameLogic;
@@ -15,17 +16,6 @@ namespace DGame
 {
     public partial class UIScriptGenerator
     {
-        private static void CheckVariableNames()
-        {
-            var cnt = (int)UIFieldCodeStyle.Max;
-            VARIABLE_NAME_REGEX = new string[cnt];
-
-            for (int i = 0; i < cnt; i++)
-            {
-                VARIABLE_NAME_REGEX[i] = GetPrefixNameByCodeStyle((UIFieldCodeStyle)i);
-            }
-        }
-
         [MenuItem("GameObject/ScriptGenerator/UIPropertyBindComponent", priority = 84)]
         public static void UIPropertyBindComponent()
         {
@@ -102,13 +92,13 @@ namespace DGame
             {
                 return false;
             }
-            CheckVariableNames();
-            StringBuilder strVar = new StringBuilder();
-            StringBuilder strBind = new StringBuilder();
-            StringBuilder strOnCreate = new StringBuilder();
-            StringBuilder strCallback = new StringBuilder();
-
-            var widgetPrefix = GetUIWidgetName();
+            var context = new GenerationContext(isUniTask);
+            if (context.Rules == null)
+            {
+                Debug.LogError(MissingRulesError, null);
+                return false;
+            }
+            var widgetPrefix = context.Rules.WidgetPrefix;
             string fileName = $"{root.name}.cs";
             if (!string.IsNullOrEmpty(className))
             {
@@ -121,15 +111,36 @@ namespace DGame
                 if (root.name.StartsWith(widgetPrefix))
                 {
                     uiTypeName = "UIWidget";
-                    fileName = $"{root.name.Replace(GetUIWidgetName(), string.Empty)}.cs";
+                    fileName = $"{root.name.Replace(widgetPrefix, string.Empty)}.cs";
                 }
             }
 
-            strVar.AppendLine($"\t\tprivate UIBindComponent m_bindComponent;");
+            var generatedClassName = fileName.Substring(0, fileName.Length - ".cs".Length);
+            if (!GenerationRules.IsValidIdentifier(generatedClassName))
+            {
+                Debug.LogError($"类名 \"{generatedClassName}\" 不是合法的 C# 标识符", Selection.activeTransform);
+                return false;
+            }
+            if (isAutoGenerate && (string.IsNullOrEmpty(savePath) || (isGenImp && string.IsNullOrEmpty(impSavePath))))
+            {
+                Debug.LogError("脚本生成目录为空，无法生成");
+                return false;
+            }
 
-            strBind.AppendLine($"\t\t\tm_bindComponent = gameObject.GetComponent<UIBindComponent>();");
-            m_bindIndex = 0;
-            AutoErgodic(root, root, ref strVar, ref strBind, ref strOnCreate, ref strCallback, isUniTask);
+            context.Variables.AppendLine($"\t\tprivate UIBindComponent m_bindComponent;");
+
+            context.Bindings.AppendLine($"\t\t\tm_bindComponent = gameObject.GetComponent<UIBindComponent>();");
+            AutoErgodic(root, context);
+            if (context.Rules.Failed)
+            {
+                return false;
+            }
+
+            string impScript = null;
+            if (isAutoGenerate && isGenImp && !GenerateImpCSharpScript(root, isUniTask, generatedClassName, out impScript))
+            {
+                return false;
+            }
             StringBuilder strFile = new StringBuilder();
 
             if (includeListener)
@@ -153,44 +164,21 @@ namespace DGame
                 strFile.AppendLine("using UnityEngine.UI;");
                 // strFile.AppendLine("using DGame;");
                 strFile.AppendLine();
-                strFile.AppendLine($"namespace {UIScriptGeneratorSettings.GetUINameSpace()}");
+                strFile.AppendLine($"namespace {context.Rules.NameSpace}");
                 strFile.AppendLine("{");
-                {
-                    if (!isAutoGenerate)
-                    {
-                        if (root.name.StartsWith(widgetPrefix))
-                        {
-                            strFile.AppendLine($"\tpublic partial class {fileName.Replace(".cs", "")} : {uiTypeName}");
-                        }
-                        else
-                        {
-                            // strFile.AppendLine($"\t[Window(UILayer.UI, location : \"{fileName.Replace(".cs", "")}\")]");
-                            strFile.AppendLine($"\tpublic partial class {fileName.Replace(".cs", "")} : {uiTypeName}");
-                        }
-                    }
-                    else
-                    {
-                        // if (string.Equals(uiTypeName, "UIWindow", StringComparison.Ordinal))
-                        // {
-                        //     strFile.AppendLine($"\t[Window(UILayer.UI, location : \"{fileName.Replace(".cs", "")}\")]");
-                        // }
-
-                        strFile.AppendLine($"\tpublic partial class {fileName.Replace(".cs", "")} : {uiTypeName}");
-                    }
-
-                    strFile.AppendLine("\t{");
-                }
+                strFile.AppendLine($"\tpublic partial class {generatedClassName} : {uiTypeName}");
+                strFile.AppendLine("\t{");
             }
 
             // 脚本工具生成的代码
             strFile.AppendLine($"\t\t#region 脚本工具生成的代码");
             strFile.AppendLine();
-            strFile.AppendLine(strVar.ToString());
+            strFile.AppendLine(context.Variables.ToString());
             strFile.AppendLine("\t\tprotected override void ScriptGenerator()");
             strFile.AppendLine("\t\t{");
             {
-                strFile.Append(strBind.ToString());
-                strFile.Append(strOnCreate.ToString());
+                strFile.Append(context.Bindings.ToString());
+                strFile.Append(context.Listeners.ToString());
             }
             strFile.AppendLine("\t\t}");
             strFile.AppendLine();
@@ -202,7 +190,7 @@ namespace DGame
                 strFile.AppendLine();
                 strFile.AppendLine("\t\t#region 事件");
                 strFile.AppendLine();
-                strFile.Append(strCallback.ToString());
+                strFile.Append(context.Callbacks.ToString());
                 strFile.AppendLine($"\t\t#endregion");
                 strFile.AppendLine("\t}");
                 strFile.AppendLine("}");
@@ -215,11 +203,7 @@ namespace DGame
 
             if (isAutoGenerate)
             {
-                string path = savePath?.Replace("\\", "/");
-                if (string.IsNullOrEmpty(path))
-                {
-                    return false;
-                }
+                string path = savePath.Replace("\\", "/");
                 if (!Directory.Exists(path))
                 {
                     Directory.CreateDirectory(path);
@@ -242,7 +226,7 @@ namespace DGame
                 File.SetAttributes(filePath, File.GetAttributes(filePath) | FileAttributes.ReadOnly);
                 if (isGenImp)
                 {
-                    GenerateImpCSharpScript(isUniTask, fileName, impSavePath, uiTypeName);
+                    WriteImpCSharpScript(fileName, impSavePath, impScript);
                 }
                 AssetDatabase.Refresh();
             }
@@ -254,119 +238,91 @@ namespace DGame
             return true;
         }
 
-        private static int m_bindIndex = 0;
-        public static void AutoErgodic(Transform root, Transform transform, ref StringBuilder strVar,
-            ref StringBuilder strBind, ref StringBuilder strOnCreate, ref StringBuilder strCallback, bool isUniTask)
+        private static void AutoErgodic(Transform transform, GenerationContext context)
         {
             for (int i = 0; i < transform.childCount; i++)
             {
                 Transform child = transform.GetChild(i);
-                WriteAutoScript(root, child, ref strVar, ref strBind, ref strOnCreate, ref strCallback, isUniTask);
+                WriteAutoScript(child, context);
                 // 跳过 "m_item"
-                if (child.name.StartsWith(GetUIWidgetName()))
+                if (child.name.StartsWith(context.Rules.WidgetPrefix))
                 {
                     continue;
                 }
 
-                AutoErgodic(root, child, ref strVar, ref strBind, ref strOnCreate, ref strCallback, isUniTask);
+                AutoErgodic(child, context);
             }
         }
 
-        private static void WriteAutoScript(Transform root, Transform child, ref StringBuilder strVar,
-            ref StringBuilder strBind, ref StringBuilder strOnCreate, ref StringBuilder strCallback, bool isUniTask)
+        private static void WriteAutoScript(Transform child, GenerationContext context)
         {
-            string varName = child.name;
-            // 查找相关的规则定义
-            var rule = UIScriptGeneratorSettings.GetScriptGenerateRulers()
-                .Find(r => varName.StartsWith(r.uiElementRegex));
-
-            if (rule == null)
+            if (!context.Rules.TryResolveField(child, out var rule, out var componentName, out var varName))
             {
                 return;
             }
 
-            var componentName = rule.componentName.ToString();
-
-            if (string.IsNullOrEmpty(componentName))
+            if (rule.componentName == UIComponentName.GameObject || rule.isUIWidget)
             {
-                return;
-            }
-
-            varName = GetVariableName(varName);
-
-            if (string.IsNullOrEmpty(varName))
-            {
-                return;
-            }
-
-            strVar.AppendLine($"\t\tprivate {componentName} {varName};");
-
-            if (rule.componentName == UIComponentName.GameObject)
-            {
-                strBind.AppendLine($"\t\t\t{varName} = m_bindComponent.GetComponent<RectTransform>({m_bindIndex}).gameObject;");
-            }
-            else if (rule.componentName != UIComponentName.GameObject && rule.isUIWidget)
-            {
-                strBind.AppendLine($"\t\t\t{varName} = CreateWidget<{componentName}>(m_bindComponent.GetComponent<RectTransform>({m_bindIndex}).gameObject);");
+                if (child.GetComponent<RectTransform>() == null)
+                {
+                    context.Rules.Fail($"{child.name} 上未找到 RectTransform", child);
+                    return;
+                }
             }
             else
             {
-                strBind.AppendLine($"\t\t\t{varName} = m_bindComponent.GetComponent<{componentName}>({m_bindIndex});");
+                if (!TryResolveComponentType(rule.componentName, componentName, out var componentType))
+                {
+                    context.Rules.Fail($"未找到对应的组件类型: {componentName}", child);
+                    return;
+                }
+                if (child.GetComponent(componentType) == null)
+                {
+                    context.Rules.Fail($"{child.name} 上未找到组件: {componentType.FullName}", child);
+                    return;
+                }
             }
-            m_bindIndex++;
 
-            switch (rule.componentName)
+            context.Variables.AppendLine($"\t\tprivate {componentName} {varName};");
+
+            if (rule.componentName == UIComponentName.GameObject)
             {
-                case UIComponentName.Button:
-                    var btnFuncName = GetButtonFuncName(varName);
-
-                    if (isUniTask)
-                    {
-                        strOnCreate.AppendLine(
-                            $"\t\t\t{varName}.onClick.AddListener(UniTask.UnityAction({btnFuncName}));");
-                        strCallback.AppendLine($"\t\tprivate partial UniTaskVoid {btnFuncName}();");
-                    }
-                    else
-                    {
-                        strOnCreate.AppendLine($"\t\t\t{varName}.onClick.AddListener({btnFuncName});");
-                        strCallback.AppendLine($"\t\tprivate partial void {btnFuncName}();");
-                    }
-
-                    strCallback.AppendLine();
-                    break;
-
-                case UIComponentName.Toggle:
-                    var toggleFuncName = GetToggleFuncName(varName);
-                    strOnCreate.AppendLine($"\t\t\t{varName}.onValueChanged.AddListener({toggleFuncName});");
-                    strCallback.AppendLine($"\t\tprivate partial void {toggleFuncName}(bool isOn);");
-                    strCallback.AppendLine();
-                    break;
-
-                case UIComponentName.Slider:
-                    var sliderFuncName = GetSliderFuncName(varName);
-                    strOnCreate.AppendLine($"\t\t\t{varName}.onValueChanged.AddListener({sliderFuncName});");
-                    strCallback.AppendLine($"\t\tprivate partial void {sliderFuncName}(float value);");
-                    strCallback.AppendLine();
-                    break;
+                context.Bindings.AppendLine($"\t\t\t{varName} = m_bindComponent.GetComponent<RectTransform>({context.BindIndex}).gameObject;");
             }
+            else if (rule.componentName != UIComponentName.GameObject && rule.isUIWidget)
+            {
+                context.Bindings.AppendLine($"\t\t\t{varName} = CreateWidget<{componentName}>(m_bindComponent.GetComponent<RectTransform>({context.BindIndex}).gameObject);");
+            }
+            else
+            {
+                context.Bindings.AppendLine($"\t\t\t{varName} = m_bindComponent.GetComponent<{componentName}>({context.BindIndex});");
+            }
+            context.BindIndex++;
+
+            WriteEvent(context.Rules, rule.componentName, varName, context.IsUniTask, EventOutput.PartialDeclaration,
+                context.Callbacks, context.Listeners);
         }
 
         #endregion
 
         #region GenerateImpCSharp
 
-        private static bool GenerateImpCSharpScript(bool isUniTask = false, string fileName = null,
-            string impSavePath = null, string uiTypeName = null)
+        private static bool GenerateImpCSharpScript(Transform root, bool isUniTask, string className, out string script)
         {
-            var root = Selection.activeTransform;
-            if (root == null || string.IsNullOrEmpty(fileName))
+            script = null;
+            var rules = GenerationRules.Capture();
+            if (rules == null)
+            {
+                Debug.LogError(MissingRulesError, null);
+                return false;
+            }
+            StringBuilder strCallback = new StringBuilder();
+
+            AutoImpErgodic(root, rules, strCallback, isUniTask);
+            if (rules.Failed)
             {
                 return false;
             }
-            CheckVariableNames();
-            StringBuilder strCallback = new StringBuilder();
-
-            AutoImpErgodic(root, root, ref strCallback, isUniTask);
             StringBuilder strFile = new StringBuilder();
 
 #if TextMeshPro
@@ -381,14 +337,10 @@ namespace DGame
             strFile.AppendLine("using UnityEngine.UI;");
             strFile.AppendLine("using DGame;");
             strFile.AppendLine();
-            strFile.AppendLine($"namespace {UIScriptGeneratorSettings.GetUINameSpace()}");
+            strFile.AppendLine($"namespace {rules.NameSpace}");
             strFile.AppendLine("{");
             {
-                if (!string.IsNullOrEmpty(uiTypeName) && string.Equals(uiTypeName, "UIWindow", StringComparison.Ordinal))
-                {
-                    // strFile.AppendLine($"\t[Window(UILayer.UI, location : \"{fileName.Replace(".cs", "")}\")]");
-                }
-                strFile.AppendLine($"\tpublic partial class {fileName.Replace(".cs", "")}");
+                strFile.AppendLine($"\tpublic partial class {className}");
                 strFile.AppendLine("\t{");
                 {
                     strFile.AppendLine("\t\t#region 事件");
@@ -400,16 +352,13 @@ namespace DGame
             }
             strFile.AppendLine("}");
 
-            m_textEditor.Delete();
-            m_textEditor.text = strFile.ToString();
-            m_textEditor.SelectAll();
-            m_textEditor.Copy();
+            script = strFile.ToString();
+            return true;
+        }
 
-            string path = impSavePath?.Replace("\\", "/");
-            if (string.IsNullOrEmpty(path))
-            {
-                return false;
-            }
+        private static void WriteImpCSharpScript(string fileName, string impSavePath, string script)
+        {
+            string path = impSavePath.Replace("\\", "/");
             if (!Directory.Exists(path))
             {
                 Directory.CreateDirectory(path);
@@ -419,94 +368,36 @@ namespace DGame
             if (File.Exists(filePath))
             {
                 Debug.LogWarning("相关实现类脚本已生成，再次生成跳过");
-                return false;
+                return;
             }
 
-            File.WriteAllText(filePath, strFile.ToString(), Encoding.UTF8);
+            File.WriteAllText(filePath, script, Encoding.UTF8);
             AssetDatabase.Refresh();
-            return true;
         }
 
-        public static void AutoImpErgodic(Transform root, Transform transform, ref StringBuilder strCallback, bool isUniTask)
+        private static void AutoImpErgodic(Transform transform, GenerationRules rules, StringBuilder strCallback, bool isUniTask)
         {
             for (int i = 0; i < transform.childCount; i++)
             {
                 Transform child = transform.GetChild(i);
-                WriteAutoImpScript(root, child, ref strCallback, isUniTask);
+                WriteAutoImpScript(child, rules, strCallback, isUniTask);
                 // 跳过 "m_item"
-                if (child.name.StartsWith(GetUIWidgetName()))
+                if (child.name.StartsWith(rules.WidgetPrefix))
                 {
                     continue;
                 }
 
-                AutoImpErgodic(root, child, ref strCallback, isUniTask);
+                AutoImpErgodic(child, rules, strCallback, isUniTask);
             }
         }
 
-        private static void WriteAutoImpScript(Transform root, Transform child, ref StringBuilder strCallback, bool isUniTask)
+        private static void WriteAutoImpScript(Transform child, GenerationRules rules, StringBuilder strCallback, bool isUniTask)
         {
-            string varName = child.name;
-            // 查找相关的规则定义
-            var rule = UIScriptGeneratorSettings.GetScriptGenerateRulers()
-                .Find(r => varName.StartsWith(r.uiElementRegex));
-
-            if (rule == null)
+            if (!rules.TryResolveField(child, out var rule, out _, out var varName))
             {
                 return;
             }
-
-            var componentName = rule.componentName.ToString();
-
-            if (string.IsNullOrEmpty(componentName))
-            {
-                return;
-            }
-
-            varName = GetVariableName(varName);
-
-            if (string.IsNullOrEmpty(varName))
-            {
-                return;
-            }
-
-            switch (rule.componentName)
-            {
-                case UIComponentName.Button:
-                    var btnFuncName = GetButtonFuncName(varName);
-
-                    if (isUniTask)
-                    {
-                        strCallback.AppendLine($"\t\tprivate async partial UniTaskVoid {btnFuncName}()");
-                        strCallback.AppendLine("\t\t{");
-                        strCallback.AppendLine("\t\t\tawait UniTask.Yield();");
-                        strCallback.AppendLine("\t\t}");
-                    }
-                    else
-                    {
-                        strCallback.AppendLine($"\t\tprivate partial void {btnFuncName}()");
-                        strCallback.AppendLine("\t\t{");
-                        strCallback.AppendLine("\t\t}");
-                    }
-
-                    strCallback.AppendLine();
-                    break;
-
-                case UIComponentName.Toggle:
-                    var toggleFuncName = GetToggleFuncName(varName);
-                    strCallback.AppendLine($"\t\tprivate partial void {toggleFuncName}(bool isOn)");
-                    strCallback.AppendLine("\t\t{");
-                    strCallback.AppendLine("\t\t}");
-                    strCallback.AppendLine();
-                    break;
-
-                case UIComponentName.Slider:
-                    var sliderFuncName = GetSliderFuncName(varName);
-                    strCallback.AppendLine($"\t\tprivate partial void {sliderFuncName}(float value)");
-                    strCallback.AppendLine("\t\t{");
-                    strCallback.AppendLine("\t\t}");
-                    strCallback.AppendLine();
-                    break;
-            }
+            WriteEvent(rules, rule.componentName, varName, isUniTask, EventOutput.PartialImplementation, strCallback);
         }
 
         #endregion
@@ -521,98 +412,99 @@ namespace DGame
             {
                 return false;
             }
-            // 检查是否在预制体编辑模式下
-            bool isInPrefabMode = IsInPrefabMode(root.gameObject);
 
-            CheckVariableNames();
-            var uiComponent = AddComponent3Window();
+            var rules = GenerationRules.Capture();
+            if (rules == null)
+            {
+                Debug.LogError(MissingRulesError, null);
+                return false;
+            }
+            var collected = new List<Component>();
+            ErgodicUIComponent(root, collected, rules);
+            if (rules.Failed)
+            {
+                return false;
+            }
 
+            var uiComponent = AddComponent2Window();
             if (uiComponent == null)
             {
                 return false;
             }
 
-            ErgodicUIComponent(root, root, uiComponent);
-            // 如果是预制体模式，需要特殊处理保存
-            if (isInPrefabMode)
+            for (int i = 0; i < collected.Count; i++)
             {
-                SavePrefabChanges(root.gameObject);
+                uiComponent.AddComponent(collected[i]);
             }
+            MarkTargetDirty(root.gameObject);
             AssetDatabase.Refresh();
             return true;
-            // Debug.Log($"<color=#1E90FF>脚本已生成到剪贴板，请自行Ctl+V粘贴</color>");
         }
 
-        public static void ErgodicUIComponent(Transform root, Transform transform, UIBindComponent uiBindComponent)
+        private static void ErgodicUIComponent(Transform transform, List<Component> collected, GenerationRules rules)
         {
             for (int i = 0; i < transform.childCount; i++)
             {
                 Transform child = transform.GetChild(i);
-                WriteScriptUIComponent(root, child, uiBindComponent);
+                WriteScriptUIComponent(child, collected, rules);
 
                 // 跳过 "m_item"
-                if (child.name.StartsWith(GetUIWidgetName()))
+                if (child.name.StartsWith(rules.WidgetPrefix))
                 {
                     continue;
                 }
 
-                ErgodicUIComponent(root, child, uiBindComponent);
+                ErgodicUIComponent(child, collected, rules);
             }
         }
 
-        private static void WriteScriptUIComponent(Transform root, Transform child, UIBindComponent uiBindComponent)
+        private static void WriteScriptUIComponent(Transform child, List<Component> collected, GenerationRules rules)
         {
-            string varName = child.name;
-            // 查找相关的规则定义
-            var rule = UIScriptGeneratorSettings.GetScriptGenerateRulers()
-                .Find(r => varName.StartsWith(r.uiElementRegex));
-
-            if (rule == null)
+            string nodeName = child.name;
+            if (!rules.TryMatchRule(nodeName, out var rule, out var componentName))
             {
                 return;
             }
-
-            var componentName = rule.componentName.ToString();
-
-            if (string.IsNullOrEmpty(componentName))
+            if (!rules.TryGetVariableName(child, out _))
             {
                 return;
             }
 
             if (rule.componentName == UIComponentName.GameObject || rule.isUIWidget)
             {
-                var c = child.gameObject.GetComponent<RectTransform>();
-                uiBindComponent.AddComponent(c);
+                var rectTransform = child.gameObject.GetComponent<RectTransform>();
+                if (rectTransform == null)
+                {
+                    rules.Fail($"{child.name} 上未找到 RectTransform", child);
+                    return;
+                }
+                collected.Add(rectTransform);
                 return;
             }
 
-            Type componentType = GetComponentTypeFromEnumName(rule.componentName);
-
-            if (componentType == null)
+            if (!TryResolveComponentType(rule.componentName, componentName, out var componentType))
             {
-                componentType = GetComponentTypeFromEnumName(componentName);
-
-                if (componentType == null)
-                {
-                    Debug.LogWarning($"未找到对应的组件类型: {componentName}");
-                    return;
-                }
-            }
-
-            varName = GetVariableName(varName);
-
-            if (string.IsNullOrEmpty(varName))
-            {
+                rules.Fail($"未找到对应的组件类型: {componentName}", child);
                 return;
             }
 
             var com = child.GetComponent(componentType);
             if (com == null)
             {
-                Debug.LogError($"{child.name}上未找到组件: {componentType.FullName}", child);
+                rules.Fail($"{child.name} 上未找到组件: {componentType.FullName}", child);
                 return;
             }
-            uiBindComponent.AddComponent(com);
+            collected.Add(com);
+        }
+
+        private static bool TryResolveComponentType(UIComponentName component, string componentName, out Type type)
+        {
+            type = GetComponentTypeFromEnumName(component);
+            if (type == null)
+            {
+                type = GetComponentTypeFromEnumName(componentName);
+            }
+            return type != null;
         }
 
         private static Type GetComponentTypeFromEnumName(string enumName)
@@ -676,11 +568,13 @@ namespace DGame
                 UIComponentName.TMP_Dropdown => typeof(TMP_Dropdown),
                 UIComponentName.TextMeshProUGUI => typeof(TextMeshProUGUI),
 #endif
+                UIComponentName.Animator => typeof(Animator),
+                UIComponentName.Animation => typeof(Animation),
                 _ => null,
             };
         }
 
-        private static UIBindComponent AddComponent3Window()
+        private static UIBindComponent AddComponent2Window()
         {
             var root = Selection.activeTransform;
 
@@ -703,56 +597,24 @@ namespace DGame
             return compt;
         }
 
-        private static bool IsInPrefabMode(GameObject gameObject)
+        private static void MarkTargetDirty(GameObject target)
         {
-#if UNITY_EDITOR
-            if (PrefabStageUtility.GetCurrentPrefabStage() != null)
+            if (target == null) return;
+            EditorUtility.SetDirty(target);
+
+            var stage = PrefabStageUtility.GetCurrentPrefabStage();
+            if (stage != null && stage.scene.IsValid())
             {
-                return true;
+                EditorSceneManager.MarkSceneDirty(stage.scene);
+                Debug.Log($"<color=#1E90FF>已更新预制体 {target.name} 的组件绑定，请按 Ctrl+S 保存预制体。</color>");
+                return;
             }
 
-            var prefabAssetType = PrefabUtility.GetPrefabAssetType(gameObject);
-
-            if (prefabAssetType != PrefabAssetType.NotAPrefab)
+            if (target.scene.IsValid())
             {
-                return true;
+                EditorSceneManager.MarkSceneDirty(target.scene);
+                Debug.Log($"<color=#1E90FF>已更新 {target.name} 的组件绑定，改动仅作用于当前场景实例；如需写回预制体，请在 Overrides 面板确认后 Apply，或打开预制体手动保存。</color>");
             }
-
-            var prefabInstanceStatus = PrefabUtility.GetPrefabInstanceStatus(gameObject);
-            return prefabInstanceStatus != PrefabInstanceStatus.NotAPrefab;
-#else
-            return false;
-#endif
-        }
-
-        private static void SavePrefabChanges(GameObject prefabObject)
-        {
-#if UNITY_EDITOR
-            try
-            {
-                EditorUtility.SetDirty(prefabObject);
-                var prefabInstanceStatus = PrefabUtility.GetPrefabInstanceStatus(prefabObject);
-
-                if (prefabInstanceStatus == PrefabInstanceStatus.Connected)
-                {
-                    var rootPrefab = PrefabUtility.GetCorrespondingObjectFromOriginalSource(prefabObject);
-
-                    if (rootPrefab != null)
-                    {
-                        PrefabUtility.ApplyPrefabInstance(prefabObject,
-                            InteractionMode.AutomatedAction);
-                    }
-                }
-                AssetDatabase.SaveAssets();
-                AssetDatabase.Refresh();
-
-                // Debug.Log("预制体修改已保存");
-            }
-            catch (System.Exception e)
-            {
-                Debug.LogError($"保存预制体时出错: {e.Message}");
-            }
-#endif
         }
 
         #endregion
