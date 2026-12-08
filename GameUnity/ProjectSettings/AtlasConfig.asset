@@ -34,7 +34,7 @@ MonoBehaviour:
   alphaDilation: 0
   compressionQuality: 50
   autoGenerate: 1
-  autoDeleteInvalidSprite: 0
+  autoDeleteInvalidSprite: 1
   enableLogging: 1
   enableV2: 1
   usePathObjectPicker: 1
