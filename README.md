@@ -4,11 +4,11 @@
 <p align="center">面向商业游戏开发的 Unity 框架 · 代码热更新、资源管理与模块化业务</p>
 
 <p align="center">
-  <a href="GameUnity/ProjectSettings/ProjectVersion.txt"><img alt="Unity 2022.3.62f3" src="https://img.shields.io/badge/Unity-2022.3.62f3-24384c"></a>
-  <a href="GameUnity/Packages/manifest.json"><img alt="HybridCLR" src="https://img.shields.io/badge/HybridCLR-代码热更-284860"></a>
-  <a href="GameUnity/Assets/YooAsset"><img alt="YooAsset" src="https://img.shields.io/badge/YooAsset-资源包-284860"></a>
-  <a href="GameUnity/Assets/Plugins/UniTask"><img alt="UniTask" src="https://img.shields.io/badge/UniTask-异步-284860"></a>
-  <a href="GameConfig/luban.conf"><img alt="Luban" src="https://img.shields.io/badge/Luban-配置-284860"></a>
+  <a href="https://unity.com/"><img alt="Unity 2022.3.62f3" src="https://img.shields.io/badge/Unity-2022.3.62f3-24384c"></a>
+  <a href="https://www.hybridclr.cn/"><img alt="HybridCLR" src="https://img.shields.io/badge/HybridCLR-代码热更-284860"></a>
+  <a href="https://www.yooasset.com/"><img alt="YooAsset" src="https://img.shields.io/badge/YooAsset-资源包-284860"></a>
+  <a href="https://github.com/Cysharp/UniTask"><img alt="UniTask" src="https://img.shields.io/badge/UniTask-异步-284860"></a>
+  <a href="https://www.datable.cn/"><img alt="Luban" src="https://img.shields.io/badge/Luban-配置-284860"></a>
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/License-MIT-308176"></a>
   <a href="https://github.com/AmaniDawn/DGame/commits/main/"><img alt="Last Commit" src="https://img.shields.io/github/last-commit/AmaniDawn/DGame"></a>
   <a href="https://github.com/AmaniDawn/DGame/issues"><img alt="Issues" src="https://img.shields.io/github/issues/AmaniDawn/DGame"></a>
