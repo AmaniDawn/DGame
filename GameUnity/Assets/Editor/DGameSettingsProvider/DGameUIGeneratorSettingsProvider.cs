@@ -21,6 +21,7 @@ public static class DGameUIGeneratorSettingsProvider
     private static Vector2 m_scrollPosition;
 
     private static SerializedProperty m_useBindComponentProperty;
+    private static SerializedProperty m_usePathObjectPickerProperty;
     private static SerializedObject m_serializedObject;
 
     [SettingsProvider]
@@ -34,6 +35,7 @@ public static class DGameUIGeneratorSettingsProvider
                 var uiScriptGeneratorSettings = UIScriptGeneratorSettings.Instance;
                 m_serializedObject = new SerializedObject(uiScriptGeneratorSettings);
                 m_useBindComponentProperty = m_serializedObject.FindProperty("useBindComponent");
+                m_usePathObjectPickerProperty = m_serializedObject.FindProperty("usePathObjectPicker");
             },
             guiHandler = (searchContext) =>
             {
@@ -125,6 +127,15 @@ public static class DGameUIGeneratorSettingsProvider
 
                 EditorGUILayout.Space(3);
 
+                if (m_usePathObjectPickerProperty != null)
+                {
+                    using (new EditorGUI.DisabledScope(!m_useBindComponentProperty.boolValue))
+                    {
+                        EditorGUILayout.PropertyField(m_usePathObjectPickerProperty,
+                            new GUIContent("拖曳选择路径", "勾选后，代码生成路径改为可拖曳的项目内文件夹"));
+                    }
+                }
+
                 if (m_useBindComponentProperty.boolValue)
                 {
                     EditorGUILayout.HelpBox("已启用自动组件绑定功能", MessageType.Info);
@@ -154,16 +165,17 @@ public static class DGameUIGeneratorSettingsProvider
                 {
                     // 代码生成路径
                     EditorGUILayout.LabelField("自动代码生成路径", EditorStyles.boldLabel);
+                    bool useObjectPicker = m_usePathObjectPickerProperty != null && m_usePathObjectPickerProperty.boolValue;
+
                     var genCodePathProperty = serializedObject.FindProperty("genCodePath");
-                    genCodePathProperty.stringValue = DrawEnhancedFolderField(
-                        "组件代码文件生成路径",
-                        "组件代码将生成到此目录",
-                        genCodePathProperty.stringValue);
+                    genCodePathProperty.stringValue = useObjectPicker
+                        ? DrawAssetFolderField("组件代码文件生成路径", "组件代码将生成到此目录", genCodePathProperty.stringValue)
+                        : DrawEnhancedFolderField("组件代码文件生成路径", "组件代码将生成到此目录", genCodePathProperty.stringValue);
+
                     var impCodePathProperty = serializedObject.FindProperty("impCodePath");
-                    impCodePathProperty.stringValue = DrawEnhancedFolderField(
-                        "实现类代码文件生成路径",
-                        "实现类代码将生成到此目录",
-                        impCodePathProperty.stringValue);
+                    impCodePathProperty.stringValue = useObjectPicker
+                        ? DrawAssetFolderField("实现类代码文件生成路径", "实现类代码将生成到此目录", impCodePathProperty.stringValue)
+                        : DrawEnhancedFolderField("实现类代码文件生成路径", "实现类代码将生成到此目录", impCodePathProperty.stringValue);
 
                     EditorGUILayout.Space(10);
                 }
@@ -344,7 +356,7 @@ public static class DGameUIGeneratorSettingsProvider
                     string newPath = EditorUtility.OpenFolderPanel(label, Application.dataPath, string.Empty);
                     if (string.IsNullOrEmpty(newPath))
                     {
-                        Debug.LogError("路径不能为空");
+                        return path;
                     }
                     else
                     {
@@ -365,6 +377,41 @@ public static class DGameUIGeneratorSettingsProvider
             }
         }
         EditorGUILayout.EndVertical();
+
+        return path;
+    }
+
+    private static string DrawAssetFolderField(string label, string tooltip, string path)
+    {
+        EditorGUILayout.BeginHorizontal();
+        {
+            var current = string.IsNullOrEmpty(path) ? null : AssetDatabase.LoadAssetAtPath<DefaultAsset>(path);
+            var picked = (DefaultAsset)EditorGUILayout.ObjectField(
+                new GUIContent(label, tooltip), current, typeof(DefaultAsset), false, GUILayout.ExpandWidth(true));
+
+            if (picked != null)
+            {
+                var pickedPath = AssetDatabase.GetAssetPath(picked);
+                if (AssetDatabase.IsValidFolder(pickedPath))
+                {
+                    path = pickedPath;
+                }
+                else
+                {
+                    Debug.LogWarning($"只能选择项目内的文件夹：{pickedPath}");
+                }
+            }
+            else if (current != null)
+            {
+                path = string.Empty;
+            }
+        }
+        EditorGUILayout.EndHorizontal();
+
+        if (string.IsNullOrEmpty(path))
+        {
+            EditorGUILayout.HelpBox("路径不能为空", MessageType.Warning);
+        }
 
         return path;
     }
