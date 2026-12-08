@@ -59,7 +59,7 @@ namespace GameLogic
 
         private readonly HashSet<string> m_duplicatePaths = new HashSet<string>();
 
-        [MenuItem("DGame Tools/RedDot/Tree Editor")]
+        [MenuItem("DGame Tools/红点树/红点树编辑器")]
         public static void ShowWindow()
         {
             var window = GetWindow<RedDotTreeEditorWindow>();
