@@ -75,5 +75,7 @@ namespace DGame
         Dropdown,
         TMP_InputField,
         TMP_Dropdown,
+        Animator,
+        Animation,
     }
 }
