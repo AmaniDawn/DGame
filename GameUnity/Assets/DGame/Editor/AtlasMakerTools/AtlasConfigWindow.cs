@@ -4,6 +4,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using UnityEditor;
+using UnityEditorInternal;
 using UnityEngine;
 
 namespace DGame
@@ -25,6 +26,12 @@ namespace DGame
         private bool m_showRootDirAtlasPath = false;
         private bool m_showSourceAtlasRootPath = false;
         private bool m_showExcludeAtlasPath = false;
+        private SerializedObject m_serializedObject;
+        private ReorderableList m_sourceAtlasRootList;
+        private ReorderableList m_excludeFolderList;
+        private ReorderableList m_rootChildAtlasList;
+        private ReorderableList m_singleAtlasList;
+        private ReorderableList m_excludeKeywordList;
 
         private static readonly string[] SPRITE_PACKER_MODE_NAMES =
         {
@@ -69,6 +76,7 @@ namespace DGame
         private void OnGUI()
         {
             var config = AtlasConfig.Instance;
+            EnsureLists(config);
             DrawHeader();
             using var scrollScope = new EditorGUILayout.ScrollViewScope(m_scrollPos);
             m_scrollPos = scrollScope.scrollPosition;
@@ -190,44 +198,7 @@ namespace DGame
             config.enableLogging = EditorGUILayout.Toggle(enableLoggingContent, config.enableLogging);
             var enableV2Content = new GUIContent(" 启用V2打包", EditorGUIUtility.IconContent("CollabNew").image);
             config.enableV2 = EditorGUILayout.Toggle(enableV2Content, config.enableV2);
-            EditorGUILayout.BeginHorizontal();
-            m_showExcludeKeyword = EditorGUILayout.BeginFoldoutHeaderGroup(m_showExcludeKeyword, "排除关键词");
-            // GUILayout.Label("", EditorStyles.boldLabel, GUILayout.ExpandWidth(true));
-            if (m_showExcludeKeyword)
-            {
-                GUILayout.Label("数量:", GUILayout.ExpandWidth(false));
-                int newSize = EditorGUILayout.IntField(config.excludeKeywords.Length, GUILayout.Width(40));
-                newSize = Mathf.Max(0, newSize);
-                if (newSize != config.excludeKeywords.Length)
-                {
-                    Array.Resize(ref config.excludeKeywords, newSize);
-                }
-                if (GUILayout.Button(EditorGUIUtility.IconContent("Toolbar Plus"), GUILayout.Width(25), GUILayout.Height(20)))
-                {
-                    Array.Resize(ref config.excludeKeywords, config.excludeKeywords.Length + 1);
-                }
-                if (GUILayout.Button(EditorGUIUtility.IconContent("Toolbar Minus"), GUILayout.Width(25), GUILayout.Height(20)) && config.excludeKeywords.Length > 0)
-                {
-                    Array.Resize(ref config.excludeKeywords, config.excludeKeywords.Length - 1);
-                }
-            }
-            EditorGUILayout.EndHorizontal();
-            if (m_showExcludeKeyword)
-            {
-                EditorGUILayout.BeginVertical("HelpBox");
-                for (int i = 0; i < config.excludeKeywords.Length; i++)
-                {
-                    var keywordsContent = new GUIContent($" 关键词 [{i}]", EditorGUIUtility.IconContent("FilterByLabel").image);
-                    config.excludeKeywords[i] = EditorGUILayout.TextField(keywordsContent, config.excludeKeywords[i]);
-                }
-                GUILayout.Space(2);
-                if (GUILayout.Button(new GUIContent(" 清空", EditorGUIUtility.IconContent("TreeEditor.Trash").image), GUILayout.Height(25)))
-                {
-                    config.excludeKeywords = Array.Empty<string>();
-                }
-                EditorGUILayout.EndVertical();
-            }
-            EditorGUILayout.EndFoldoutHeaderGroup();
+            DrawList("排除关键词", m_excludeKeywordList, ref m_showExcludeKeyword);
             EditorGUILayout.EndVertical();
             EditorGUILayout.Space();
         }
@@ -296,10 +267,10 @@ namespace DGame
 
             // config.sourceAtlasRootDir = DrawFolderField("收集目录", "FolderOpened Icon", config.sourceAtlasRootDir);
 
-            DrawPathArrItem("收集目录", "收集目录", "Collab.FolderAdded", ref config.sourceAtlasRootDir, ref m_showSourceAtlasRootPath);
-            DrawPathArrItem("排除目录", "排除目录", "Collab.FolderIgnored", ref config.excludeFolder, ref m_showExcludeAtlasPath);
-            DrawPathArrItem("以根目录的子级目录生成图集", "根目录", "Collab.FolderAdded", ref config.rootChildAtlasDir, ref m_showRootDirAtlasPath);
-            DrawPathArrItem("每张图都单独生成图集的目录", "单张图集目录", "Collab.FolderAdded", ref config.singleAtlasDir, ref m_showSingleAtlasPath);
+            DrawList("收集目录", m_sourceAtlasRootList, ref m_showSourceAtlasRootPath);
+            DrawList("排除目录", m_excludeFolderList, ref m_showExcludeAtlasPath);
+            DrawList("以根目录的子级目录生成图集", m_rootChildAtlasList, ref m_showRootDirAtlasPath);
+            DrawList("每张图都单独生成图集的目录", m_singleAtlasList, ref m_showSingleAtlasPath);
 
             // EditorGUILayout.Space(5);
             // EditorGUILayout.BeginHorizontal();
@@ -346,101 +317,143 @@ namespace DGame
             EditorGUILayout.Space();
         }
 
-        private void DrawPathArrItem(string label, string itemLabel, string iconName,ref string[] paths,ref bool isShow)
+        private void EnsureLists(AtlasConfig config)
         {
-            EditorGUILayout.Space(5);
-            EditorGUILayout.BeginHorizontal();
-            isShow = EditorGUILayout.BeginFoldoutHeaderGroup(isShow, label);
-            // GUILayout.Label("", EditorStyles.boldLabel, GUILayout.ExpandWidth(true));
-            if (isShow)
+            if (m_serializedObject != null && m_serializedObject.targetObject == config)
             {
-                GUILayout.Label("数量:", GUILayout.ExpandWidth(false));
-                int newSize = EditorGUILayout.IntField(paths.Length, GUILayout.Width(40));
-                newSize = Mathf.Max(0, newSize);
-                if (newSize != paths.Length)
-                {
-                    Array.Resize(ref paths, newSize);
-                }
-                if (GUILayout.Button(EditorGUIUtility.IconContent("Toolbar Plus"), GUILayout.Width(25), GUILayout.Height(20)))
-                {
-                    Array.Resize(ref paths, paths.Length + 1);
-                }
-                if (GUILayout.Button(EditorGUIUtility.IconContent("Toolbar Minus"), GUILayout.Width(25), GUILayout.Height(20)) && paths.Length > 0)
-                {
-                    Array.Resize(ref paths, paths.Length - 1);
-                }
+                return;
             }
-            EditorGUILayout.EndHorizontal();
-            if (isShow)
-            {
-                EditorGUILayout.BeginVertical("HelpBox");
-                for (int i = 0; i < paths.Length; i++)
-                {
-                    paths[i] = DrawFolderField($"{itemLabel}[{i}]", iconName, paths[i]);
-                    // var keywordsContent = new GUIContent($" 关键词 [{i}]", EditorGUIUtility.IconContent("FilterByLabel").image);
-                    // config.excludeKeywords[i] = EditorGUILayout.TextField(keywordsContent, config.excludeKeywords[i]);
-                }
-                GUILayout.Space(2);
-                if (GUILayout.Button(new GUIContent(" 清空", EditorGUIUtility.IconContent("d_TreeEditor.Trash").image), GUILayout.Height(25)))
-                {
-                    paths = Array.Empty<string>();
-                }
-                EditorGUILayout.EndVertical();
-            }
-            EditorGUILayout.EndFoldoutHeaderGroup();
+
+            m_serializedObject?.Dispose();
+            m_serializedObject = new SerializedObject(config);
+            m_sourceAtlasRootList = CreateList(nameof(AtlasConfig.sourceAtlasRootDir), "收集目录[{0}]", "Collab.FolderAdded", DrawFolderField);
+            m_excludeFolderList = CreateList(nameof(AtlasConfig.excludeFolder), "排除目录[{0}]", "Collab.FolderIgnored", DrawFolderField);
+            m_rootChildAtlasList = CreateList(nameof(AtlasConfig.rootChildAtlasDir), "根目录[{0}]", "Collab.FolderAdded", DrawFolderField);
+            m_singleAtlasList = CreateList(nameof(AtlasConfig.singleAtlasDir), "单张图集目录[{0}]", "Collab.FolderAdded", DrawFolderField);
+            m_excludeKeywordList = CreateList(nameof(AtlasConfig.excludeKeywords), "关键词 [{0}]", "FilterByLabel", EditorGUI.TextField);
         }
 
-        private string DrawFolderField(string label, string labelIcon, string path)
+        private void OnDisable()
         {
-            using var horizontalScope = new EditorGUILayout.HorizontalScope();
-            var labelGUIContent = new GUIContent(" " + label, EditorGUIUtility.IconContent(labelIcon).image);
+            m_serializedObject?.Dispose();
+            m_serializedObject = null;
+        }
 
+        private ReorderableList CreateList(string fieldName, string itemLabelFormat, string iconName,
+            Func<Rect, GUIContent, string, string> drawField)
+        {
+            var array = m_serializedObject.FindProperty(fieldName);
+            var list = new ReorderableList(m_serializedObject, array, true, true, true, true);
+            var icon = EditorGUIUtility.IconContent(iconName).image;
+            list.drawHeaderCallback = rect =>
+            {
+                EditorGUI.LabelField(rect, $"{array.arraySize} 项");
+                var clearRect = new Rect(rect.xMax - 42, rect.y, 42, rect.height);
+                using var disabled = new EditorGUI.DisabledScope(array.arraySize == 0);
+                if (GUI.Button(clearRect, "清空", EditorStyles.miniButton))
+                {
+                    array.ClearArray();
+                    list.ClearSelection();
+                }
+            };
+            list.drawElementCallback = (rect, index, isActive, isFocused) =>
+            {
+                rect.y += (rect.height - EditorGUIUtility.singleLineHeight) * 0.5f;
+                rect.height = EditorGUIUtility.singleLineHeight;
+                var element = array.GetArrayElementAtIndex(index);
+                var label = new GUIContent(string.Format(itemLabelFormat, index), icon);
+                var value = element.stringValue;
+                var newValue = drawField(rect, label, value);
+                if (newValue != value)
+                {
+                    element.stringValue = newValue;
+                }
+            };
+            list.onAddCallback = addedList =>
+            {
+                int index = array.arraySize;
+                array.arraySize = index + 1;
+                array.GetArrayElementAtIndex(index).stringValue = string.Empty;
+                addedList.index = index;
+            };
+            return list;
+        }
+
+        private void DrawList(string label, ReorderableList list, ref bool expanded)
+        {
+            EditorGUILayout.Space(5);
+            bool configChanged = GUI.changed;
+            expanded = EditorGUILayout.BeginFoldoutHeaderGroup(expanded, label);
+            if (expanded)
+            {
+                // 其他控件直接修改 config，每个列表都单独同步并提交。
+                m_serializedObject.Update();
+                list.DoLayoutList();
+                configChanged |= m_serializedObject.ApplyModifiedProperties();
+            }
+            EditorGUILayout.EndFoldoutHeaderGroup();
+            GUI.changed = configChanged;
+        }
+
+        private static string DrawFolderField(string label, string labelIcon, string path)
+        {
+            var content = new GUIContent(" " + label, EditorGUIUtility.IconContent(labelIcon).image);
+            return DrawFolderField(EditorGUILayout.GetControlRect(), content, path);
+        }
+
+        private static string DrawFolderField(Rect rect, GUIContent label, string path)
+        {
             if (AtlasConfig.Instance.usePathObjectPicker)
             {
                 var current = string.IsNullOrEmpty(path) ? null : AssetDatabase.LoadAssetAtPath<DefaultAsset>(path);
-                var picked = (DefaultAsset)EditorGUILayout.ObjectField(
-                    labelGUIContent, current, typeof(DefaultAsset), false);
+                var picked = (DefaultAsset)EditorGUI.ObjectField(rect, label, current, typeof(DefaultAsset), false);
+                if (picked == current)
+                {
+                    return path;
+                }
 
                 if (picked != null)
                 {
                     var pickedPath = AssetDatabase.GetAssetPath(picked);
                     if (AssetDatabase.IsValidFolder(pickedPath))
                     {
-                        path = pickedPath;
+                        return pickedPath;
                     }
-                    else
-                    {
-                        Debug.LogWarning($"只能选择项目内的文件夹：{pickedPath}");
-                    }
+                    Debug.LogWarning($"只能选择项目内的文件夹：{pickedPath}");
                 }
                 else if (current != null)
                 {
-                    path = string.Empty;
+                    return string.Empty;
                 }
                 return path;
             }
 
-            var buttonGUIContent = new GUIContent("选择", EditorGUIUtility.IconContent("Folder Icon").image);
-            path = EditorGUILayout.TextField(labelGUIContent, path);
-
-            if (GUILayout.Button(buttonGUIContent, GUILayout.Width(60), GUILayout.Height(20)))
+            var buttonRect = new Rect(rect.xMax - 60, rect.y, 60, rect.height);
+            rect.xMax = buttonRect.xMin - EditorGUIUtility.standardVerticalSpacing;
+            path = EditorGUI.TextField(rect, label, path);
+            if (!GUI.Button(buttonRect, new GUIContent("选择", EditorGUIUtility.IconContent("Folder Icon").image)))
             {
-                var newPath = EditorUtility.OpenFolderPanel(label, Application.dataPath, string.Empty);
-
-                if (string.IsNullOrEmpty(newPath))
-                {
-                    return path;
-                }
-
-                if (newPath.StartsWith(Application.dataPath))
-                {
-                    path = "Assets" + newPath.Substring(Application.dataPath.Length);
-                }
-                else
-                {
-                    Debug.LogError("路径不在Unity项目内: " + newPath);
-                }
+                return path;
             }
+
+            var selected = EditorUtility.OpenFolderPanel(label.text, Application.dataPath, string.Empty);
+            if (string.IsNullOrEmpty(selected))
+            {
+                return path;
+            }
+
+            selected = selected.Replace('\\', '/').TrimEnd('/');
+            var assetsRoot = Application.dataPath;
+            var comparison = Application.platform == RuntimePlatform.WindowsEditor
+                ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            if (selected.Equals(assetsRoot, comparison) || selected.StartsWith(assetsRoot + "/", comparison))
+            {
+                var assetPath = "Assets" + selected.Substring(assetsRoot.Length);
+                GUI.changed |= assetPath != path;
+                return assetPath;
+            }
+
+            Debug.LogError("路径不在Unity项目内: " + selected);
             return path;
         }
 
