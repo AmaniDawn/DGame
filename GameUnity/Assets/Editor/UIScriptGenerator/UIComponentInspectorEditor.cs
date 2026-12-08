@@ -1,6 +1,5 @@
 ﻿#if UNITY_EDITOR
 
-using System.Collections.Generic;
 using System.Linq;
 using DGame;
 using UnityEditor;
@@ -24,7 +23,6 @@ namespace GameLogic
         private SerializedProperty m_dataTypeName;
         private SerializedProperty m_widgetTypeName;
 
-        private List<UIGenType> m_uiGenTypes = new List<UIGenType>();
         private string[] m_uiTypeOptions;
         private int m_selectedIndex = 0;
 
@@ -41,9 +39,6 @@ namespace GameLogic
             m_widgetTypeName = serializedObject.FindProperty("widgetTypeName");
 
             serializedObject.Update();
-            // m_className.stringValue = target.name;
-            // m_genCodePath.stringValue = UIScriptGeneratorSettings.GetGenCodePath();
-            // m_impCodePath.stringValue = UIScriptGeneratorSettings.GetImpCodePath();
             // 仅在首次（为空）时初始化，避免覆盖用户在 UIComponentEditor.cs 中配置的持久化数据
             if (string.IsNullOrEmpty(m_className.stringValue))
             {
@@ -151,6 +146,12 @@ namespace GameLogic
 
         private void DrawTopButtons()
         {
+            var uiGenTypes = UIScriptGeneratorSettings.Instance != null ? UIScriptGeneratorSettings.Instance.UIGenTypes : null;
+            m_uiTypeOptions = uiGenTypes == null
+                ? System.Array.Empty<string>()
+                : uiGenTypes.Select(t => t.uiTypeName).ToArray();
+            bool hasUiTypes = m_uiTypeOptions.Length > 0;
+
             EditorGUILayout.BeginVertical("HelpBox");
             EditorGUILayout.BeginHorizontal();
             {
@@ -158,35 +159,35 @@ namespace GameLogic
                 {
                     RebindComponents();
                 }
-                var bothGeneric = UIScriptGeneratorSettings.GetUIGenType(m_uiType.stringValue)?.bothGeneric ?? false;
+                var bothGeneric = hasUiTypes && UIScriptGeneratorSettings.GetUIGenType(m_uiType.stringValue)?.bothGeneric == true;
+                EditorGUI.BeginDisabledGroup(!hasUiTypes);
                 if (GUILayout.Button("自动生成脚本", GUILayout.Height(25)))
                 {
-                    if (bothGeneric)
+                    if (!hasUiTypes) return;
+                    if (bothGeneric && (string.IsNullOrWhiteSpace(m_widgetTypeName.stringValue) || string.IsNullOrWhiteSpace(m_dataTypeName.stringValue)))
                     {
-                        if (string.IsNullOrWhiteSpace(m_widgetTypeName.stringValue) || string.IsNullOrWhiteSpace(m_dataTypeName.stringValue))
-                        {
-                            UnityEngine.Debug.LogError($"如果选择UI类型为: {m_uiType.stringValue} 则Widget的类型或者Data的数据类型不能为空。请检查{target.name}的UIBindComponent的设置！");
-                            return;
-                        }
+                        UnityEngine.Debug.LogError($"如果选择UI类型为: {m_uiType.stringValue} 则Widget的类型或者Data的数据类型不能为空。请检查{target.name}的UIBindComponent的设置！");
                     }
-                    // RemoveNullComponents();
-                    UIScriptGenerator.GenerateCSharpScript(true, false, true, m_genCodePath.stringValue,
-                        m_className.stringValue, m_uiTypeOptions[m_selectedIndex], m_isGenImpClass.boolValue, m_impCodePath.stringValue, m_widgetTypeName.stringValue, m_dataTypeName.stringValue);
+                    else
+                    {
+                        UIScriptGenerator.GenerateCSharpScript(true, false, true, m_genCodePath.stringValue,
+                            m_className.stringValue, m_uiTypeOptions[m_selectedIndex], m_isGenImpClass.boolValue, m_impCodePath.stringValue, m_widgetTypeName.stringValue, m_dataTypeName.stringValue);
+                    }
                 }
                 if (GUILayout.Button("自动生成UniTask脚本", GUILayout.Height(25)))
                 {
-                    if (bothGeneric)
+                    if (!hasUiTypes) return;
+                    if (bothGeneric && (string.IsNullOrWhiteSpace(m_widgetTypeName.stringValue) || string.IsNullOrWhiteSpace(m_dataTypeName.stringValue)))
                     {
-                        if (string.IsNullOrWhiteSpace(m_widgetTypeName.stringValue) || string.IsNullOrWhiteSpace(m_dataTypeName.stringValue))
-                        {
-                            UnityEngine.Debug.LogError($"如果选择UI类型为: {m_uiType.stringValue} 则Widget的类型或者Data的数据类型不能为空。请检查{target.name}的UIBindComponent的设置！");
-                            return;
-                        }
+                        UnityEngine.Debug.LogError($"如果选择UI类型为: {m_uiType.stringValue} 则Widget的类型或者Data的数据类型不能为空。请检查{target.name}的UIBindComponent的设置！");
                     }
-                    // RemoveNullComponents();
-                    UIScriptGenerator.GenerateCSharpScript(true, true, true, m_genCodePath.stringValue,
-                        m_className.stringValue, m_uiTypeOptions[m_selectedIndex], m_isGenImpClass.boolValue, m_impCodePath.stringValue, m_widgetTypeName.stringValue, m_dataTypeName.stringValue);
+                    else
+                    {
+                        UIScriptGenerator.GenerateCSharpScript(true, true, true, m_genCodePath.stringValue,
+                            m_className.stringValue, m_uiTypeOptions[m_selectedIndex], m_isGenImpClass.boolValue, m_impCodePath.stringValue, m_widgetTypeName.stringValue, m_dataTypeName.stringValue);
+                    }
                 }
+                EditorGUI.EndDisabledGroup();
             }
             EditorGUILayout.EndHorizontal();
             EditorGUILayout.BeginHorizontal();
@@ -212,9 +213,6 @@ namespace GameLogic
                 EditorGUILayout.LabelField("代码生成设置", EditorStyles.boldLabel);
 
                 bool isBothGeneric = false;
-                m_uiGenTypes = UIScriptGeneratorSettings.Instance.UIGenTypes;
-                // 获取所有的 uiTypeName
-                m_uiTypeOptions = m_uiGenTypes.Select(t => t.uiTypeName).ToArray();
                 // 确保有选项时才显示 Popup
                 if (m_uiTypeOptions.Length > 0)
                 {
@@ -289,25 +287,8 @@ namespace GameLogic
         private void RebindComponents()
         {
             if (m_uiBindComponent == null) return;
-            m_uiBindComponent.Clear();
             UIScriptGenerator.GenerateUIComponentScript();
             UIScriptGenerator.GenerateCSharpScript(false);
-        }
-
-        private void RemoveNullComponents()
-        {
-            if (m_uiBindComponent == null) return;
-
-            for (int i = m_componentsProperty.arraySize - 1; i >= 0; i--)
-            {
-                SerializedProperty element = m_componentsProperty.GetArrayElementAtIndex(i);
-                if (element.objectReferenceValue == null)
-                {
-                    m_componentsProperty.DeleteArrayElementAtIndex(i);
-                }
-            }
-            serializedObject.ApplyModifiedProperties();
-            Debug.Log($"已清除空引用，剩余组件数量: {m_componentsProperty.arraySize}");
         }
 
         private static void DrawFolderField(string label, string labelIcon, SerializedProperty pathProperty)
@@ -331,27 +312,24 @@ namespace GameLogic
             }
             if (GUILayout.Button(buttonGUIContent, GUILayout.Width(60), GUILayout.Height(20)))
             {
+                var serializedObjectRef = pathProperty.serializedObject;
+                var propertyPath = pathProperty.propertyPath;
                 string currentPath = pathProperty.stringValue;
 
                 EditorApplication.delayCall += () =>
                 {
-                    var newPath = EditorUtility.OpenFolderPanel(label, currentPath, string.Empty);
-                    if (string.IsNullOrEmpty(newPath))
-                    {
-                        Debug.LogError("路径不能为空" + newPath);
-                        string defaultPath = GetDefaultPathByPropertyType(pathProperty);
-                        pathProperty.stringValue = defaultPath;
+                    if (serializedObjectRef == null || serializedObjectRef.targetObject == null) return;
+                    var property = serializedObjectRef.FindProperty(propertyPath);
+                    if (property == null) return;
 
-                    }
-                    else
+                    var newPath = EditorUtility.OpenFolderPanel(label, currentPath, string.Empty);
+                    if (string.IsNullOrEmpty(newPath)) return;
+                    if (newPath.StartsWith(Application.dataPath))
                     {
-                        if (newPath.StartsWith(Application.dataPath))
-                        {
-                            newPath = newPath.Replace(Application.dataPath, "Assets");
-                        }
-                        pathProperty.stringValue = newPath;
+                        newPath = newPath.Replace(Application.dataPath, "Assets");
                     }
-                    pathProperty.serializedObject.ApplyModifiedProperties();
+                    property.stringValue = newPath;
+                    property.serializedObject.ApplyModifiedProperties();
                 };
             }
             if (GUILayout.Button("默认", GUILayout.Width(60), GUILayout.Height(20)))

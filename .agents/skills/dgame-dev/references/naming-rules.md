@@ -58,12 +58,12 @@ public int NodeCount => m_nodeDict.Count;   // 公开属性：PascalCase
 
 UI 脚本生成前缀以 `GameUnity/Assets/Editor/UIScriptGenerator/UIScriptGeneratorSettings.asset` 的 `scriptGenerateRulers` 为准。Transform 前缀是 `m_tf`，没有 `m_trans`。
 
-配置中共有 25 条规则，按源码列表顺序匹配：
+配置中共有 26 条规则，按源码列表顺序匹配：
 
 | 顺序 | 前缀 | `UIComponentName` | 生成字段类型 | 备注 |
 |------|------|-------------------|--------------|------|
 | 1 | `m_go` | `GameObject` | `GameObject` | 普通 GameObject |
-| 2 | `m_item` | `GameObject` | `GameObject` | `isUIWidget: true`，同时作为 Widget 子树跳过标记 |
+| 2 | `m_item` | `GameObject` | `GameObject` | `isUIWidget: true`，但对 `GameObject` 规则不生效；遍历时按名字前缀跳过其子树 |
 | 3 | `m_tf` | `Transform` | `Transform` | Transform 前缀，不是 `m_trans` |
 | 4 | `m_rect` | `RectTransform` | `RectTransform` |  |
 | 5 | `m_text` | `Text` | `Text` | uGUI Text |
@@ -79,20 +79,21 @@ UI 脚本生成前缀以 `GameUnity/Assets/Editor/UIScriptGenerator/UIScriptGene
 | 15 | `m_vlay` | `VerticalLayoutGroup` | `VerticalLayoutGroup` |  |
 | 16 | `m_slider` | `Slider` | `Slider` | 会生成 slider 回调 |
 | 17 | `m_group` | `ToggleGroup` | `ToggleGroup` |  |
-| 18 | `m_curve` | `AnimationCurve` | `AnimationCurve` |  |
-| 19 | `m_canvasGroup` | `CanvasGroup` | `CanvasGroup` | 必须在 `m_canvas` 前，大写 G |
-| 20 | `m_canvas` | `Canvas` | `Canvas` |  |
-| 21 | `m_toggle` | `Toggle` | `Toggle` | 会生成 toggle 回调 |
-| 22 | `m_dropDown` | `Dropdown` | `Dropdown` | uGUI Dropdown，大写 D |
-| 23 | `m_tmpInput` | `TMP_InputField` | `TMP_InputField` | TextMeshPro，需 `TextMeshPro` 编译符号 |
-| 24 | `m_tmpDropdown` | `TMP_Dropdown` | `TMP_Dropdown` | TextMeshPro，Dropdown 大写 D |
-| 25 | `m_tmp` | `TextMeshProUGUI` | `TextMeshProUGUI` | 必须在 TMP 复合前缀之后 |
+| 18 | `m_canvasGroup` | `CanvasGroup` | `CanvasGroup` | 必须在 `m_canvas` 前，大写 G |
+| 19 | `m_canvas` | `Canvas` | `Canvas` |  |
+| 20 | `m_toggle` | `Toggle` | `Toggle` | 会生成 toggle 回调 |
+| 21 | `m_dropDown` | `Dropdown` | `Dropdown` | uGUI Dropdown，大写 D |
+| 22 | `m_tmpInput` | `TMP_InputField` | `TMP_InputField` | TextMeshPro，需 `TextMeshPro` 编译符号 |
+| 23 | `m_tmpDropdown` | `TMP_Dropdown` | `TMP_Dropdown` | TextMeshPro，Dropdown 大写 D |
+| 24 | `m_tmp` | `TextMeshProUGUI` | `TextMeshProUGUI` | 必须在 TMP 复合前缀之后 |
+| 25 | `m_animator` | `Animator` | `Animator` | 绑定 `UnityEngine.Animator` |
+| 26 | `m_animation` | `Animation` | `Animation` | 旧版 `Animation` 组件，不是 `Animator` |
 
 以 `UIScriptGeneratorSettings.asset`、现有 `UI/Gen` 生成代码和窗口代码为准。
 
 ### 匹配顺序陷阱
 
-生成器使用 `UIScriptGeneratorSettings.GetScriptGenerateRulers().Find(r => varName.StartsWith(r.uiElementRegex))`，命中第一条规则就停止。前缀存在包含关系时，长前缀必须排在短前缀前：
+生成器在每个生成入口用生成上下文调用 `GenerationRules.Capture()` 取一次规则快照，遍历内按列表顺序用 `StartsWith` 找第一条匹配，命中即停止（`GenerationRules.TryMatchRule`），不再每个节点重复访问配置。前缀存在包含关系时，长前缀必须排在短前缀前：
 
 | 节点名 | 正确命中 | 错误顺序会导致 |
 |--------|----------|----------------|
@@ -105,7 +106,7 @@ UI 脚本生成前缀以 `GameUnity/Assets/Editor/UIScriptGenerator/UIScriptGene
 
 ### UI 组件类型映射表
 
-生成字段使用 `UIComponentName.ToString()` 作为 C# 类型名；实际组件查找由 `UIScriptAutoGenerator.GetComponentTypeFromEnumName` 映射。
+生成字段使用 `UIComponentName.ToString()` 作为 C# 类型名；实际组件查找由 `TryResolveComponentType` 完成——先按 `UIComponentName` 枚举映射，失败再按类型名回退到 `GetComponentTypeFromEnumName` 扫描。绑定路径与代码生成路径共用这套解析，节点缺组件时报错并中止生成。
 
 | `UIComponentName` | 实际类型/命名空间 | 备注 |
 |-------------------|------------------|------|
@@ -126,15 +127,39 @@ UI 脚本生成前缀以 `GameUnity/Assets/Editor/UIScriptGenerator/UIScriptGene
 | `Slider` | `UnityEngine.UI.Slider` |  |
 | `Toggle` | `UnityEngine.UI.Toggle` |  |
 | `ToggleGroup` | `UnityEngine.UI.ToggleGroup` |  |
-| `AnimationCurve` | `UnityEngine.AnimationCurve` |  |
+| `AnimationCurve` | `UnityEngine.AnimationCurve` | 非 Component，当前无规则使用；枚举成员仅为序列化兼容保留 |
 | `CanvasGroup` | `UnityEngine.CanvasGroup` |  |
 | `TextMeshProUGUI` | `TMPro.TextMeshProUGUI` | 需 `TextMeshPro` 编译符号和 `using TMPro;` |
 | `Canvas` | `UnityEngine.Canvas` |  |
 | `Dropdown` | `UnityEngine.UI.Dropdown` |  |
 | `TMP_InputField` | `TMPro.TMP_InputField` | 需 `TextMeshPro` 编译符号和 `using TMPro;` |
 | `TMP_Dropdown` | `TMPro.TMP_Dropdown` | 需 `TextMeshPro` 编译符号和 `using TMPro;` |
+| `Animator` | `UnityEngine.Animator` | 非 uGUI 组件，直接挂在节点上 |
+| `Animation` | `UnityEngine.Animation` | 旧版动画组件，直接挂在节点上 |
 
-字段名由节点名去掉代码风格前缀后再加当前代码风格前缀生成，组件语义片段会保留。当前 `UIScriptGeneratorSettings.asset` 的 `codeStyle` 是 `MPrefix`，例如 `m_btnClose` 生成 `private Button m_btnClose;`，`m_dropDownLanguage` 生成 `private Dropdown m_dropDownLanguage;`。
+生成字段名时，只去掉节点名开头的代码风格前缀，再加上当前代码风格前缀，组件语义片段会保留。当前 `UIScriptGeneratorSettings.asset` 的 `codeStyle` 是 `MPrefix`，例如 `m_btnClose` 生成 `private Button m_btnClose;`，`m_dropDownLanguage` 生成 `private Dropdown m_dropDownLanguage;`。`m_item_cell_xxx` 生成 `private GameObject m_item_cell_xxx;`（不会被改写成 `m_itecell_xxx`）。
+
+### 生成前校验与失败处理
+
+生成器在写文件、写剪贴板或改动 `UIBindComponent` 之前先做校验，任一失败即 `Debug.LogError` 并中止本次生成：
+
+| 校验项 | 触发条件 |
+|--------|----------|
+| 标识符 | 节点名去掉代码风格前缀后不是合法 C# 标识符 |
+| 字段重名 | 两个节点生成同一个字段名 |
+| 组件缺失 | 节点命中规则但没挂对应组件，或 `GameObject`/Widget 节点没有 `RectTransform` |
+| 类名 | 根节点名或类名不是合法标识符 |
+| 规则未配置 | `UIScriptGeneratorSettings` 缺失或规则为空 |
+
+失败时的状态保证：
+
+- 不写 `*_Gen.g.cs`、不写实现类、不覆盖剪贴板；
+- 不创建、不清空、不改动目标对象上的 `UIBindComponent`，原有绑定保持不变；
+- 错误日志关联到出问题的节点，点击控制台条目即可在 Hierarchy 中定位（类名与规则类错误分别关联选中根对象和无对象）。
+
+绑定路径与代码生成路径共用同一套校验，因此不会出现"绑定失败但脚本仍按下标生成"的不一致。
+
+预制体方面：生成成功后只把目标标记为已修改——Prefab Stage 内提示 `Ctrl+S`，场景实例提示在 Overrides 面板确认后 Apply，**不会**自动把改动写回预制体资产。
 
 ## 使用模式
 

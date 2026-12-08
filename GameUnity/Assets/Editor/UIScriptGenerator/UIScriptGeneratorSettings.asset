@@ -96,9 +96,6 @@ MonoBehaviour:
   - uiElementRegex: m_group
     componentName: 16
     isUIWidget: 0
-  - uiElementRegex: m_curve
-    componentName: 17
-    isUIWidget: 0
   - uiElementRegex: m_canvasGroup
     componentName: 18
     isUIWidget: 0
@@ -119,4 +116,10 @@ MonoBehaviour:
     isUIWidget: 0
   - uiElementRegex: m_tmp
     componentName: 19
+    isUIWidget: 0
+  - uiElementRegex: m_animator
+    componentName: 24
+    isUIWidget: 0
+  - uiElementRegex: m_animation
+    componentName: 25
     isUIWidget: 0
