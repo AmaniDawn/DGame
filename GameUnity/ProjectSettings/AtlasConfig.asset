@@ -32,6 +32,7 @@ MonoBehaviour:
   autoGenerate: 1
   enableLogging: 1
   enableV2: 1
+  usePathObjectPicker: 1
   checkMipmaps: 0
   enableMipmaps: 1
   textureCompression: 0

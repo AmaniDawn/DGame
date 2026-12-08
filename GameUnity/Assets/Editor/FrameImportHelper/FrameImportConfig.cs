@@ -10,6 +10,8 @@ namespace DGame
         [Header("目录设置")] [Tooltip("序列帧导入根目录")]
         [SerializeField] public string importFrameRootDir = "Assets/BundleAssets/Actor/FrameSprite";
         [SerializeField] public string frameConfigGenerateDir = "Assets/BundleAssets/Prefabs/FrameConfigs";
+        [Tooltip("勾选后用可拖曳的项目内文件夹对象选择路径")]
+        [SerializeField] public bool usePathObjectPicker = true;
         [SerializeField] public int spriteMaxSize = 400;
         [SerializeField] public int spriteMaxCapacity = 12;
 

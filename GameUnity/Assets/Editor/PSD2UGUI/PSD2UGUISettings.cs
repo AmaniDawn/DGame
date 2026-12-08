@@ -194,12 +194,12 @@ namespace DGame.PSD2UGUI
             }
         }
 
-        [MenuItem("DGame Tools/UISettings/Open PSD2UGUI Settings")]
-        public static void OpenSettings()
-        {
-            Selection.activeObject = Instance;
-            EditorGUIUtility.PingObject(Instance);
-        }
+        // [MenuItem("DGame Tools/UISettings/Open PSD2UGUI Settings")]
+        // public static void OpenSettings()
+        // {
+        //     Selection.activeObject = Instance;
+        //     EditorGUIUtility.PingObject(Instance);
+        // }
     }
 }
 #endif
