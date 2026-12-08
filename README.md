@@ -2,7 +2,20 @@
 
 <h1 align="center">DGame · Fantasy2.0 全栈版</h1>
 
-[![Unity 2022.3.62f3](https://img.shields.io/badge/Unity-2022.3.62f3-29445b)](GameUnity/ProjectSettings/ProjectVersion.txt) [![.NET 8/9](https://img.shields.io/badge/.NET-8%20%2F%209-67489a)](GameServer/Server/Main/Main.csproj) [![Fantasy2.0](https://img.shields.io/badge/Fantasy2.0-KCP-147b80)](https://github.com/qq362946/Fantasy/tree/Fantasy-2.0) [![HybridCLR](https://img.shields.io/badge/HybridCLR-热更新-24485d)](GameUnity/Packages/manifest.json) [![Obfuz](https://img.shields.io/badge/Obfuz-混淆-24485d)](GameUnity/Assets/Obfuz) [![YooAsset](https://img.shields.io/badge/YooAsset-资源-24485d)](GameUnity/Assets/YooAsset) [![UniTask](https://img.shields.io/badge/UniTask-异步-24485d)](GameUnity/Assets/Plugins/UniTask) [![Luban](https://img.shields.io/badge/Luban-双端配置-246667)](GameConfig/luban.conf) [![MIT](https://img.shields.io/badge/License-MIT-398174)](LICENSE)
+<p align="center">
+  <a href="https://unity.com/"><img alt="Unity 2022.3.62f3" src="https://img.shields.io/badge/Unity-2022.3.62f3-29445b"></a>
+  <a href="https://dotnet.microsoft.com/zh-cn/download/dotnet"><img alt=".NET 8/9" src="https://img.shields.io/badge/.NET-8%20%2F%209-67489a"></a>
+  <a href="https://github.com/qq362946/Fantasy/tree/Fantasy-2.0"><img alt="Fantasy2.0" src="https://img.shields.io/badge/Fantasy2.0-KCP-147b80"></a>
+  <a href="https://www.hybridclr.cn/"><img alt="HybridCLR" src="https://img.shields.io/badge/HybridCLR-热更新-24485d"></a>
+  <a href="https://www.obfuz.com/"><img alt="Obfuz" src="https://img.shields.io/badge/Obfuz-混淆-24485d"></a>
+  <a href="https://www.yooasset.com/"><img alt="YooAsset" src="https://img.shields.io/badge/YooAsset-资源-24485d"></a>
+  <a href="https://github.com/Cysharp/UniTask"><img alt="UniTask" src="https://img.shields.io/badge/UniTask-异步-24485d"></a>
+  <a href="https://www.datable.cn/"><img alt="Luban" src="https://img.shields.io/badge/Luban-双端配置-246667"></a>
+  <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/License-MIT-398174"></a>
+  <a href="https://github.com/AmaniDawn/DGame/commits/DGame_Fantasy/"><img alt="Last Commit" src="https://img.shields.io/github/last-commit/AmaniDawn/DGame/DGame_Fantasy"></a>
+  <a href="https://github.com/AmaniDawn/DGame/issues"><img alt="Issues" src="https://img.shields.io/github/issues/AmaniDawn/DGame"></a>
+  <a href="https://github.com/AmaniDawn/DGame/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/AmaniDawn/DGame"></a>
+</p>
 
 DGame 从 [TEngine](https://github.com/ALEXTANGXIAO/TEngine) 演进而来。[DGame_Fantasy](https://github.com/AmaniDawn/DGame/tree/DGame_Fantasy) 把 Unity 热更客户端、[Fantasy2.0](https://github.com/qq362946/Fantasy/tree/Fantasy-2.0) 服务端、协议定义和两端策划表放在同一个仓库中。只看登录首屏不需要数据库；通过鉴权和 Gate 进入大厅则需要正在运行的服务端与 MongoDB。独立客户端基线见 [main](https://github.com/AmaniDawn/DGame/tree/main)，使用 Fantasy-Next 的全栈版见 [DGame_Fantasy_Next](https://github.com/AmaniDawn/DGame/tree/DGame_Fantasy_Next)。
 
