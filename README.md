@@ -9,13 +9,13 @@
   <a href="https://www.yooasset.com/"><img alt="YooAsset" src="https://img.shields.io/badge/YooAsset-资源包-284860"></a>
   <a href="https://github.com/Cysharp/UniTask"><img alt="UniTask" src="https://img.shields.io/badge/UniTask-异步-284860"></a>
   <a href="https://www.datable.cn/"><img alt="Luban" src="https://img.shields.io/badge/Luban-配置-284860"></a>
-  <a href="GameServer/Server/Main/Main.csproj"><img alt=".NET 10" src="https://img.shields.io/badge/.NET-10-5845ac"></a>
-  <a href="GameServer/Server/Entity/Entity.csproj"><img alt="Fantasy-Next" src="https://img.shields.io/badge/Fantasy--Next-KCP-146e81"></a>
-  <a href="GameUnity/Assets/Obfuz"><img alt="Obfuz" src="https://img.shields.io/badge/Obfuz-代码混淆-284860"></a>
+  <a href="https://dotnet.microsoft.com/zh-cn/download/dotnet/10.0"><img alt=".NET 10" src="https://img.shields.io/badge/.NET-10-5845ac"></a>
+  <a href="https://github.com/qq362946/Fantasy"><img alt="Fantasy-Next" src="https://img.shields.io/badge/Fantasy--Next-KCP-146e81"></a>
+  <a href="https://www.obfuz.com/"><img alt="Obfuz" src="https://img.shields.io/badge/Obfuz-代码混淆-284860"></a>
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/License-MIT-308176"></a>
-  <a href="https://github.com/AmaniDawn/DGame/tree/DGame_Fantasy_Next"><img alt="Last Commit" src="https://img.shields.io/github/last-commit/AmaniDawn/DGame/DGame_Fantasy_Next"></a>
+  <a href="https://github.com/AmaniDawn/DGame/commits/DGame_Fantasy_Next/"><img alt="Last Commit" src="https://img.shields.io/github/last-commit/AmaniDawn/DGame/DGame_Fantasy_Next"></a>
   <a href="https://github.com/AmaniDawn/DGame/issues"><img alt="Issues" src="https://img.shields.io/github/issues/AmaniDawn/DGame"></a>
-  <a href="https://github.com/AmaniDawn/DGame"><img alt="Stars" src="https://img.shields.io/github/stars/AmaniDawn/DGame"></a>
+  <a href="https://github.com/AmaniDawn/DGame/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/AmaniDawn/DGame"></a>
 </p>
 
 <p align="center"><a href="#quick-start">5 分钟快速开始</a> · <a href="#books">13 篇全栈手册</a> · <a href="#modules">模块入口</a></p>
