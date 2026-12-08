@@ -39,7 +39,7 @@ DGame 从 [TEngine](https://github.com/ALEXTANGXIAO/TEngine) 演进而来。[DGa
 | [DGame.Editor](GameUnity/Assets/DGame/Editor) | 创作工具 | Inspector、图集、Hotfix 设置与构建菜单，仅编辑器使用。 |
 | [Fantasy.Unity](GameUnity/Assets/Scripts/HotFix/Fantasy.Unity) | 热更网络 | 客户端 Scene、Session、KCP、注册与消息分发。 |
 | [GameProto](GameUnity/Assets/Scripts/HotFix/GameProto) | 热更数据 | Luban 表与工具导出的 Outer 协议。 |
-| [GameBattle](GameUnity/Assets/Scripts/HotFix/GameBattle) | 热更逻辑 | 不引用引擎的 ECS，配合外置 System 生成器及程序集分析器。 |
+| [GameBattle](GameUnity/Assets/Scripts/HotFix/GameBattle) | 热更逻辑 | 提供战斗日志接口；程序集分析器检查 Unity 引擎依赖。 |
 | [GameLogic](GameUnity/Assets/Scripts/HotFix/GameLogic) | 热更主业务 | 游戏入口、网络与数据管理、登录、选服、大厅和房间。 |
 | [Main](GameServer/Server/Main) | .NET 8/9 入口 | 加载 Entity/Hotfix，初始化 NLog，启动 Fantasy2.0 服务端。 |
 | [Entity](GameServer/Server/Entity) | .NET 8/9 数据 | 实体与组件、XML 拓扑、内外网协议及服务器配置表。 |
@@ -135,7 +135,7 @@ sequenceDiagram
 | [1 · 快速开始与编辑器工具](Books/1-快速开始与编辑器工具.md) | 运行登录页，区分只读菜单与生产操作。 |
 | [2 · 框架架构与启动流程](Books/2-框架架构与启动流程.md) | 追踪 11 个流程与热更交接。 |
 | [3-1 · 资源管理与热更新](Books/3-1-资源管理与热更新.md) | 分清资源所有权、五个热更 DLL 和七项元数据。 |
-| [3-2 · 事件系统与源生成](Books/3-2-事件系统与源生成.md) | 找到接口事件的注册处及八套 Roslyn 工具的检查边界。 |
+| [3-2 · 事件系统与源生成](Books/3-2-事件系统与源生成.md) | 找到接口事件的注册处，区分五个生成器和两个分析器。 |
 | [3-3 · UI 框架与工业化工作流](Books/3-3-UI框架与工业化工作流.md) | 从 PSD 到绑定索引，维护登录、选服和大厅。 |
 | [3-4 · 多语言与本地化工具链](Books/3-4-多语言与本地化工具链.md) | 跟踪文本 ID、翻译表、Binder 与预览。 |
 | [3-5 · 红点系统与可视化编辑器](Books/3-5-红点系统与可视化编辑器.md) | 从叶子写值到父节点聚合。 |

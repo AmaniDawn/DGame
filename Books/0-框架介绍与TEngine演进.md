@@ -64,7 +64,7 @@ public static class RoomActions
 | 客户端与翻译 | [文本处理窗口](3-4-多语言与本地化工具链.md#extract)将代码与 Prefab 静态字分段提取；导表后用 `UITextIDBinder` 预览七语，在真实文本节点校对译文。 |
 | UI 美术与开发 | [UI 生产流程](3-3-UI框架与工业化工作流.md#authoring)连接 PSD、组件往返、自动绑定和生成的 partial 类。 |
 | 玩法与技术美术 | [红点树](3-5-红点系统与可视化编辑器.md#tree)生成路径；[序列帧、Spine、图集与引用分析](3-7-实用模块与美术资产管线.md#art)处理动效素材、合图和查引用。 |
-| 框架开发 | [八套 Roslyn 工具](3-2-事件系统与源生成.md#roslyn)：`DEventInterfaceGenerator`、`UIControllerGenerator`、`DataCenterModuleGenerator`、`GameInputDefineGenerator`、`FrameSpritePoolGenerator` 提供生成代码；`GameEventAnalyzer` 检查监听签名；战斗另有 ECS 注册与 BATTLE001 诊断。 |
+| 框架开发 | [七套 Roslyn 工具](3-2-事件系统与源生成.md#roslyn)：`DEventInterfaceGenerator`、`UIControllerGenerator`、`DataCenterModuleGenerator`、`GameInputDefineGenerator`、`FrameSpritePoolGenerator` 提供生成代码；`GameEventAnalyzer` 检查监听签名；`BATTLE001` 检查战斗程序集的引擎依赖。 |
 | 构建与自动化 | [打包窗口与批处理](3-1-资源管理与热更新.md#build)串接 Luban、HybridCLR/Obfuz、YooAsset；[AI 协作](4-AI协作开发工作流.md)记录目标、授权、工程身份与证据。 |
 
 ## 模块分布：先选层，再选工具
