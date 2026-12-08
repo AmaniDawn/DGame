@@ -288,6 +288,9 @@ namespace DGame
             EditorGUILayout.BeginVertical("HelpBox");
             var labelGUIContent = new GUIContent(" 目录设置", EditorGUIUtility.IconContent("Folder Icon").image);
             GUILayout.Label(labelGUIContent, EditorStyles.boldLabel, GUILayout.ExpandWidth(true), GUILayout.Height(20));
+            config.usePathObjectPicker = EditorGUILayout.Toggle(
+                new GUIContent("拖曳选择路径", "勾选后路径改为可拖曳的项目内文件夹"),
+                config.usePathObjectPicker);
             config.outputAtlasDir = DrawFolderField("输出目录", "FolderOpened Icon", config.outputAtlasDir);
             // config.excludeFolder = DrawFolderField("排除目录", "FolderEmpty On Icon", config.excludeFolder);
 
@@ -390,15 +393,46 @@ namespace DGame
         private string DrawFolderField(string label, string labelIcon, string path)
         {
             using var horizontalScope = new EditorGUILayout.HorizontalScope();
-            var buttonGUIContent = new GUIContent("选择", EditorGUIUtility.IconContent("Folder Icon").image);
             var labelGUIContent = new GUIContent(" " + label, EditorGUIUtility.IconContent(labelIcon).image);
+
+            if (AtlasConfig.Instance.usePathObjectPicker)
+            {
+                var current = string.IsNullOrEmpty(path) ? null : AssetDatabase.LoadAssetAtPath<DefaultAsset>(path);
+                var picked = (DefaultAsset)EditorGUILayout.ObjectField(
+                    labelGUIContent, current, typeof(DefaultAsset), false);
+
+                if (picked != null)
+                {
+                    var pickedPath = AssetDatabase.GetAssetPath(picked);
+                    if (AssetDatabase.IsValidFolder(pickedPath))
+                    {
+                        path = pickedPath;
+                    }
+                    else
+                    {
+                        Debug.LogWarning($"只能选择项目内的文件夹：{pickedPath}");
+                    }
+                }
+                else if (current != null)
+                {
+                    path = string.Empty;
+                }
+                return path;
+            }
+
+            var buttonGUIContent = new GUIContent("选择", EditorGUIUtility.IconContent("Folder Icon").image);
             path = EditorGUILayout.TextField(labelGUIContent, path);
 
             if (GUILayout.Button(buttonGUIContent, GUILayout.Width(60), GUILayout.Height(20)))
             {
                 var newPath = EditorUtility.OpenFolderPanel(label, Application.dataPath, string.Empty);
 
-                if (!string.IsNullOrEmpty(newPath) && newPath.StartsWith(Application.dataPath))
+                if (string.IsNullOrEmpty(newPath))
+                {
+                    return path;
+                }
+
+                if (newPath.StartsWith(Application.dataPath))
                 {
                     path = "Assets" + newPath.Substring(Application.dataPath.Length);
                 }

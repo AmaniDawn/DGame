@@ -38,6 +38,8 @@ namespace DGame
         public bool autoGenerate = true;
         public bool enableLogging = true;
         public bool enableV2 = true;
+        [Tooltip("勾选后用可拖曳的项目内文件夹对象选择路径")]
+        public bool usePathObjectPicker = true;
 
         [Header("Sprite导入设置")]
         public bool checkMipmaps = true;

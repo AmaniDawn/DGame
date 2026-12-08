@@ -10,7 +10,7 @@ namespace GameLogic
     /// </summary>
     public static class RedDotTreeConfigCreator
     {
-        [MenuItem("DGame Tools/RedDot/Create Sample Config")]
+        [MenuItem("DGame Tools/红点树/创建红点树实例配置")]
         public static void CreateSampleConfig()
         {
             // 创建配置资源
