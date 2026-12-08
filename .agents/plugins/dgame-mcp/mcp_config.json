@@ -3,7 +3,6 @@
     "unity-cli-mcp": {
       "command": "python",
       "args": ["${PLUGIN_ROOT}/scripts/unity_mcp.py", "--no-log-proxy"],
-      "cwd": "${PLUGIN_ROOT}/../../..",
       "env": {
         "UNITY_NO_UPDATE_CHECK": "1"
       }
@@ -14,8 +13,7 @@
     },
     "luban": {
       "command": "python",
-      "args": ["${PLUGIN_ROOT}/../../skills/luban-dev/scripts/luban_ai.py", "mcp"],
-      "cwd": "${PLUGIN_ROOT}/../../.."
+      "args": ["${PLUGIN_ROOT}/../../skills/luban-dev/scripts/luban_ai.py", "mcp"]
     }
   }
 }
