@@ -293,6 +293,52 @@ namespace GameLogic
 
         private static void DrawFolderField(string label, string labelIcon, SerializedProperty pathProperty)
         {
+            if (UIScriptGeneratorSettings.Instance != null && UIScriptGeneratorSettings.Instance.UsePathObjectPicker)
+            {
+                EditorGUILayout.BeginHorizontal();
+                {
+                    var current = string.IsNullOrEmpty(pathProperty.stringValue)
+                        ? null
+                        : AssetDatabase.LoadAssetAtPath<DefaultAsset>(pathProperty.stringValue);
+
+                    var picked = (DefaultAsset)EditorGUILayout.ObjectField(
+                        new GUIContent(label, "从 Project 拖入文件夹"), current, typeof(DefaultAsset), false, GUILayout.ExpandWidth(true));
+
+                    if (picked != null)
+                    {
+                        var pickedPath = AssetDatabase.GetAssetPath(picked);
+                        if (AssetDatabase.IsValidFolder(pickedPath))
+                        {
+                            pathProperty.stringValue = pickedPath;
+                        }
+                        else
+                        {
+                            Debug.LogWarning($"只能选择项目内的文件夹：{pickedPath}");
+                        }
+                    }
+                    else if (current != null)
+                    {
+                        pathProperty.stringValue = string.Empty;
+                    }
+
+                    if (GUILayout.Button("默认", GUILayout.Width(60), GUILayout.Height(20)))
+                    {
+                        string defaultPath = GetDefaultPathByPropertyType(pathProperty);
+                        if (!string.IsNullOrEmpty(defaultPath))
+                        {
+                            pathProperty.stringValue = defaultPath;
+                        }
+                    }
+                }
+                EditorGUILayout.EndHorizontal();
+
+                if (string.IsNullOrEmpty(pathProperty.stringValue))
+                {
+                    EditorGUILayout.HelpBox("路径不能为空", MessageType.Warning);
+                }
+                return;
+            }
+
             EditorGUILayout.BeginHorizontal();
             string path = pathProperty.stringValue;
             var buttonGUIContent = new GUIContent("选择", EditorGUIUtility.IconContent("Folder Icon").image);

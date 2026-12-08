@@ -11,6 +11,7 @@ namespace DGame
     {
         [SerializeField] private GameObject uiRoot;
         [SerializeField] private bool useBindComponent;
+        [SerializeField] private bool usePathObjectPicker = true;
         [SerializeField] private string genCodePath = "Assets/Scripts/HotFix/GameLogic/UI/Gen";
         [SerializeField] private string impCodePath = "Assets/Scripts/HotFix/GameLogic/UI";
         [SerializeField] private string nameSpace = "GameLogic";
@@ -25,6 +26,7 @@ namespace DGame
         public List<UIGenType> UIGenTypes => uiGenTypes;
         public GameObject UIRoot => uiRoot;
         public bool UseBindComponent => useBindComponent;
+        public bool UsePathObjectPicker => usePathObjectPicker;
         public string GenCodePath => genCodePath;
         public string ImpCodePath => impCodePath;
         public string NameSpace => nameSpace;
