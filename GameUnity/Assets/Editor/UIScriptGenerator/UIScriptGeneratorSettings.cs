@@ -11,12 +11,14 @@ namespace DGame
     {
         [SerializeField] private GameObject uiRoot;
         [SerializeField] private bool useBindComponent;
+        [SerializeField] private bool usePathObjectPicker = true;
         [SerializeField] private string genCodePath = "Assets/Scripts/HotFix/GameLogic/UI/Gen";
         [SerializeField] private string impCodePath = "Assets/Scripts/HotFix/GameLogic/UI";
         [SerializeField] private string nameSpace = "GameLogic";
         [SerializeField] private string widgetName = "item";
         [SerializeField] private UIFieldCodeStyle codeStyle = UIFieldCodeStyle.MPrefix;
-        [SerializeField] private List<UIGenType> uiGenTypes = new List<UIGenType>()
+        [SerializeField]
+        private List<UIGenType> uiGenTypes = new List<UIGenType>()
         {
             new UIGenType("UIWindow", false),
             new UIGenType("UIWidget", false),
@@ -24,13 +26,15 @@ namespace DGame
         public List<UIGenType> UIGenTypes => uiGenTypes;
         public GameObject UIRoot => uiRoot;
         public bool UseBindComponent => useBindComponent;
+        public bool UsePathObjectPicker => usePathObjectPicker;
         public string GenCodePath => genCodePath;
         public string ImpCodePath => impCodePath;
         public string NameSpace => nameSpace;
         public string WidgetName => widgetName;
         public UIFieldCodeStyle CodeStyle => codeStyle;
 
-        [SerializeField] private List<UIScriptGenerateRuler> scriptGenerateRulers = new List<UIScriptGenerateRuler>()
+        [SerializeField]
+        private List<UIScriptGenerateRuler> scriptGenerateRulers = new List<UIScriptGenerateRuler>()
         {
             new UIScriptGenerateRuler("m_go", UIComponentName.GameObject),
             new UIScriptGenerateRuler("m_item", UIComponentName.GameObject),
@@ -49,7 +53,6 @@ namespace DGame
             new UIScriptGenerateRuler("m_vlay", UIComponentName.VerticalLayoutGroup),
             new UIScriptGenerateRuler("m_slider", UIComponentName.Slider),
             new UIScriptGenerateRuler("m_group", UIComponentName.ToggleGroup),
-            new UIScriptGenerateRuler("m_curve", UIComponentName.AnimationCurve),
             new UIScriptGenerateRuler("m_canvasGroup", UIComponentName.CanvasGroup),
             new UIScriptGenerateRuler("m_canvas", UIComponentName.Canvas),
             new UIScriptGenerateRuler("m_toggle", UIComponentName.Toggle),
@@ -59,6 +62,8 @@ namespace DGame
             new UIScriptGenerateRuler("m_tmpDropdown", UIComponentName.TMP_Dropdown),
             new UIScriptGenerateRuler("m_tmp", UIComponentName.TextMeshProUGUI),
 #endif
+            new UIScriptGenerateRuler("m_animator", UIComponentName.Animator),
+            new UIScriptGenerateRuler("m_animation", UIComponentName.Animation),
         };
 
         public List<UIScriptGenerateRuler> ScriptGenerateRulers => scriptGenerateRulers;
@@ -116,14 +121,20 @@ namespace DGame
 
         public static string GetUIComponentWithoutPrefixName(UIComponentName uiComponentName)
         {
-            if (Instance.ScriptGenerateRulers == null)
+            return GetUIComponentWithoutPrefixName(uiComponentName, Instance.ScriptGenerateRulers);
+        }
+
+        internal static string GetUIComponentWithoutPrefixName(UIComponentName uiComponentName,
+            IReadOnlyList<UIScriptGenerateRuler> rules)
+        {
+            if (rules == null)
             {
                 return string.Empty;
             }
 
-            for (int i = 0; i < Instance.ScriptGenerateRulers.Count; i++)
+            for (int i = 0; i < rules.Count; i++)
             {
-                var rule = Instance.ScriptGenerateRulers[i];
+                var rule = rules[i];
 
                 if (rule.componentName == uiComponentName)
                 {

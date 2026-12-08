@@ -14,6 +14,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   uiRoot: {fileID: 3662584845349564629, guid: 3983b8718d4c6cf4bae119ef45daef58, type: 3}
   useBindComponent: 1
+  usePathObjectPicker: 1
   genCodePath: Assets/Scripts/HotFix/GameLogic/UI/Gen
   impCodePath: Assets/Scripts/HotFix/GameLogic/UI
   nameSpace: GameLogic
@@ -96,9 +97,6 @@ MonoBehaviour:
   - uiElementRegex: m_group
     componentName: 16
     isUIWidget: 0
-  - uiElementRegex: m_curve
-    componentName: 17
-    isUIWidget: 0
   - uiElementRegex: m_canvasGroup
     componentName: 18
     isUIWidget: 0
@@ -119,4 +117,10 @@ MonoBehaviour:
     isUIWidget: 0
   - uiElementRegex: m_tmp
     componentName: 19
+    isUIWidget: 0
+  - uiElementRegex: m_animator
+    componentName: 24
+    isUIWidget: 0
+  - uiElementRegex: m_animation
+    componentName: 25
     isUIWidget: 0
