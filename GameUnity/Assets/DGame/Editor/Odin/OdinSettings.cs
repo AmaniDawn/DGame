@@ -12,13 +12,13 @@ namespace DGame
     {
         private static string ENABLE_ODIN_INSPECTOR = "ENABLE_ODIN_INSPECTOR";
 
-        [MenuItem("DGame Tools/Odin Settings/开启Odin编辑器功能", false, 101)]
+        [MenuItem("DGame Tools/Odin设置/开启Odin编辑器功能", false, 101)]
         private static void EnableOdin()
         {
             ScriptingDefineSymbolsTools.EnableScriptingDefineSymbol(ENABLE_ODIN_INSPECTOR);
         }
 
-        [MenuItem("DGame Tools/Odin Settings/禁用Odin编辑器功能", false, 102)]
+        [MenuItem("DGame Tools/Odin设置/禁用Odin编辑器功能", false, 102)]
         private static void DisableOdin()
         {
             ScriptingDefineSymbolsTools.DisableScriptingDefineSymbol(ENABLE_ODIN_INSPECTOR);
