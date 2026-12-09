@@ -14,7 +14,9 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "UIControllerGenerator", "UI
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DataCenterModuleGenerator", "DataCenterModuleGenerator\DataCenterModuleGenerator.csproj", "{E62E2AD2-3675-4D48-83B4-CED2C654BCD2}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "GameBattleAssemblyAnalyzer", "..\..\Generata Tools\SourceGenerator\GameBattleAssemblyAnalyzer\GameBattleAssemblyAnalyzer.csproj", "{E0DDA49F-BE96-4BA3-A072-C055EC3409B4}"
+Project("{FAE04EC0-301F-4D48-83B4-CED2C654BCD2}") = "DGameEntityGenerator", "DGameEntityGenerator\DGameEntityGenerator.csproj", "{F1A2B3C4-D5E6-4789-A012-3456789ABCDE}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "GameBattleAssemblyAnalyzer", "GameBattleAssemblyAnalyzer\GameBattleAssemblyAnalyzer.csproj", "{E0DDA49F-BE96-4BA3-A072-C055EC3409B4}"
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
@@ -50,6 +52,10 @@ Global
 		{E0DDA49F-BE96-4BA3-A072-C055EC3409B4}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{E0DDA49F-BE96-4BA3-A072-C055EC3409B4}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{E0DDA49F-BE96-4BA3-A072-C055EC3409B4}.Release|Any CPU.Build.0 = Release|Any CPU
+		{F1A2B3C4-D5E6-4789-A012-3456789ABCDE}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{F1A2B3C4-D5E6-4789-A012-3456789ABCDE}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{F1A2B3C4-D5E6-4789-A012-3456789ABCDE}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{F1A2B3C4-D5E6-4789-A012-3456789ABCDE}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
