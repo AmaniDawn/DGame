@@ -146,6 +146,75 @@ namespace DGame
             return result;
         }
 
+        internal string[] GetConfiguredAtlasFolders() =>
+            sourceAtlasRootDir.Concat(rootChildAtlasDir).Concat(singleAtlasDir)
+                .Select(NormalizePath)
+                .Where(folder => folder.Length > 0)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+
+        private bool GetInheritedTightPacking(string folder)
+        {
+            int bestLength = -1;
+            bool result = tightPacking;
+            foreach (var rule in tightPackingOverrides)
+            {
+                string ruleFolder = NormalizePath(rule.folder);
+                if (!IsUnderFolder(folder, ruleFolder))
+                    continue;
+                if (ruleFolder.Length > bestLength || (ruleFolder.Length == bestLength && !rule.tightPacking))
+                {
+                    bestLength = ruleFolder.Length;
+                    result = rule.tightPacking;
+                }
+            }
+            return result;
+        }
+
+        internal bool GetFolderTightPacking(string folder)
+        {
+            string normalized = NormalizePath(folder);
+            foreach (var rule in tightPackingOverrides)
+            {
+                if (NormalizePath(rule.folder).Equals(normalized, StringComparison.OrdinalIgnoreCase))
+                    return rule.tightPacking;
+            }
+            return GetInheritedTightPacking(normalized);
+        }
+
+        internal bool SetFolderTightPacking(string folder, bool value)
+        {
+            string normalized = NormalizePath(folder);
+            if (normalized.Length == 0 || GetFolderTightPacking(normalized) == value)
+                return false;
+
+            var list = tightPackingOverrides
+                .Where(rule => !NormalizePath(rule.folder).Equals(normalized, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            if (value != GetInheritedTightPacking(normalized))
+            {
+                list.Add(new TightPackingOverride { folder = normalized, tightPacking = value });
+            }
+            tightPackingOverrides = list.ToArray();
+            return true;
+        }
+
+        internal bool PruneTightPackingOverrides()
+        {
+            if (tightPackingOverrides.Length == 0)
+                return false;
+
+            var configured = new HashSet<string>(GetConfiguredAtlasFolders(), StringComparer.OrdinalIgnoreCase);
+            var kept = tightPackingOverrides
+                .Where(rule => configured.Contains(NormalizePath(rule.folder)))
+                .ToArray();
+            if (kept.Length == tightPackingOverrides.Length)
+                return false;
+
+            tightPackingOverrides = kept;
+            return true;
+        }
+
         private static string GetSingleAtlasName(string path, string root)
         {
             string relative = path.Substring(root.Length + 1, path.LastIndexOf('.') - root.Length - 1);
