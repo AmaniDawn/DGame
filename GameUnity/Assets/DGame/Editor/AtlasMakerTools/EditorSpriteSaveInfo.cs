@@ -8,825 +8,581 @@ using UnityEditor;
 using UnityEditor.U2D;
 using UnityEngine;
 using UnityEngine.U2D;
+using Object = UnityEngine.Object;
 
 namespace DGame
 {
+    [InitializeOnLoad]
     public static class EditorSpriteSaveInfo
     {
-        private const string ATLAS_CONFIG_PATH = "ProjectSettings/AtlasConfig.asset";
-        private static readonly HashSet<string> m_dirtyAtlasNames = new HashSet<string>();
-        private static readonly Dictionary<string, List<string>> m_atlasMap = new Dictionary<string, List<string>>();
-        private static bool m_intialized;
-        private static bool m_isInScanExistingSprites;
+        private const string REFRESH_SELECTED_MENU = "Assets/DGame Tools/图集工具/刷新选中图集";
+        private const ImportAssetOptions IMPORT_OPTIONS =
+            ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport;
+        private static readonly HashSet<string> m_dirtyAtlasNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private static readonly Dictionary<string, HashSet<string>> m_atlasMap =
+            new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+        private static bool m_initialized;
+        private static bool s_refreshRequested;
         private static AtlasConfig Config => AtlasConfig.Instance;
+        private static string OutputDirectory
+        {
+            get
+            {
+                string path = AtlasConfig.NormalizePath(Config.outputAtlasDir);
+                return (path.Equals("Assets", StringComparison.OrdinalIgnoreCase) || AtlasConfig.IsUnderFolder(path, "Assets"))
+                       && !path.Split('/').Any(part => part == ".." || part == ".") ? path : string.Empty;
+            }
+        }
 
         static EditorSpriteSaveInfo()
         {
-            EditorApplication.update -= OnUpdate;
             EditorApplication.update += OnUpdate;
-            Initialize();
         }
 
-        [MenuItem("DGame Tools/图集工具/立即重新生成变动的图集数据")]
-        public static void ForceGenerateAll()
-        {
-            ForceGenerateAll(false);
-        }
-
-        /// <summary>
-        /// 同步刷新图集。forceAll 为 true 时原地更新全部图集，并在全部成功后清理失效图集。
-        /// </summary>
-        public static void ForceGenerateAll(bool forceAll)
-        {
-            m_isInScanExistingSprites = true;
-
-            try
-            {
-                EditorUtility.DisplayProgressBar("生成图集", "正在初始化...", 0f);
-                ClearCache();
-                EditorUtility.DisplayProgressBar("生成图集", "扫描现有精灵...", 0.2f);
-                ScanExistingSprites(false);
-
-                EditorUtility.DisplayProgressBar("生成图集", "分析变更...", 0.4f);
-                int current = 0;
-                int total = m_atlasMap.Count;
-
-                foreach (var item in m_atlasMap)
-                {
-                    current++;
-
-                    if (total > 0)
-                    {
-                        EditorUtility.DisplayProgressBar("生成图集", $"检查图集变更 ({current}/{total})...",
-                            0.4f + 0.2f * current / total);
-                    }
-
-                    if (forceAll || NeedsAtlasUpdate(item.Key, item.Value))
-                    {
-                        m_dirtyAtlasNames.Add(item.Key);
-                    }
-                }
-
-                EditorUtility.DisplayProgressBar("生成图集", "生成图集文件...", 0.6f);
-                ProcessDirtyAtlases();
-                DeleteStaleAtlases(m_atlasMap.Keys);
-            }
-            finally
-            {
-                EditorUtility.ClearProgressBar();
-                m_isInScanExistingSprites = false;
-            }
-        }
-
-        /// <summary>
-        /// 构建前同步刷新全部图集。保留现有图集资产与 GUID，仅删除已经没有来源的孤儿图集。
-        /// </summary>
-        public static void RefreshAllForBuild()
-        {
-            ForceGenerateAll(true);
-        }
-
-        private static void DeleteStaleAtlases(IEnumerable<string> expectedAtlasNames)
-        {
-            if (!Directory.Exists(Config.outputAtlasDir))
-            {
-                return;
-            }
-
-            var expectedNames = new HashSet<string>(expectedAtlasNames, StringComparer.OrdinalIgnoreCase);
-            string expectedExtension = Config.enableV2 ? ".spriteatlasv2" : ".spriteatlas";
-            string[] atlasFiles = Directory.GetFiles(Config.outputAtlasDir, "*.spriteatlas",
-                    SearchOption.AllDirectories)
-                .Concat(Directory.GetFiles(Config.outputAtlasDir, "*.spriteatlasv2",
-                    SearchOption.AllDirectories))
-                .ToArray();
-            int deletedCount = 0;
-
-            foreach (string atlasPath in atlasFiles)
-            {
-                bool hasExpectedExtension = string.Equals(Path.GetExtension(atlasPath), expectedExtension,
-                    StringComparison.OrdinalIgnoreCase);
-
-                if (hasExpectedExtension && expectedNames.Contains(Path.GetFileNameWithoutExtension(atlasPath)))
-                {
-                    continue;
-                }
-
-                DeleteAtlas(atlasPath.Replace('\\', '/'));
-                deletedCount++;
-            }
-
-            if (deletedCount > 0)
-            {
-                Debug.Log($"已删除 {deletedCount} 个失效图集文件");
-            }
-        }
-
-        private static void ProcessDirtyAtlases()
-        {
-            string[] atlasNames = m_dirtyAtlasNames.OrderBy(name => name, StringComparer.Ordinal).ToArray();
-            int totalCount = atlasNames.Length;
-            int processedCount = 0;
-            bool showProgress = totalCount > 3 && m_isInScanExistingSprites;
-
-            try
-            {
-                foreach (string atlasName in atlasNames)
-                {
-                    if (showProgress)
-                    {
-                        processedCount++;
-                        EditorUtility.DisplayProgressBar("生成图集", $"更新图集: {atlasName} ({processedCount}/{totalCount})",
-                            0.6f + 0.4f * processedCount / totalCount);
-                    }
-
-                    GenerateAtlas(atlasName);
-                    m_dirtyAtlasNames.Remove(atlasName);
-                }
-            }
-            finally
-            {
-                AssetDatabase.SaveAssets();
-            }
-        }
-
-        private static void GenerateAtlas(string atlasName)
-        {
-            var outputPath = $"{Config.outputAtlasDir}/{atlasName}.spriteatlas";
-            var outputPathV2 = outputPath.Replace(".spriteatlas", ".spriteatlasv2");
-            string deletePath = outputPath;
-
-            if (Config.enableV2)
-            {
-                DeleteAtlas(outputPath);
-                deletePath = outputPathV2;
-            }
-            else
-            {
-                DeleteAtlas(outputPathV2);
-                deletePath = outputPath;
-            }
-
-            var sprites = LoadValidSprites(atlasName);
-            EnsureOutputDirectory();
-
-            if (sprites.Count == 0)
-            {
-                DeleteAtlas(deletePath);
-                return;
-            }
-
-            InternalGenerateAtlas(atlasName, sprites, outputPath);
-        }
-
-        private static string InternalGenerateAtlas(string atlasName, List<Sprite> sprites, string outputPath)
-        {
-            SpriteAtlasAsset spriteAtlasAsset = null;
-            SpriteAtlas atlas = null;
-
-            if (Config.enableV2)
-            {
-                outputPath = outputPath.Replace(".spriteatlas", ".spriteatlasv2");
-
-                // V2 的旧 packables 可能包含已删除或更换 GUID 的资源。
-                // 这类失效引用无法通过 GetPackables() 还原成 UnityEngine.Object，
-                // 因此不能依赖 Remove(olds) 清理。直接重建内容并覆盖原文件，
-                // 保留原 .meta，从而同时清除失效引用并保持图集 GUID 不变。
-                spriteAtlasAsset = new SpriteAtlasAsset();
-            }
-
-            if (Config.enableV2)
-            {
-                spriteAtlasAsset?.Add(sprites.ToArray());
-                SpriteAtlasAsset.Save(spriteAtlasAsset, outputPath);
-                AssetDatabase.ImportAsset(outputPath,
-                    ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);
-#if UNITY_2022_1_OR_NEWER
-                SpriteAtlasImporter sai = AssetImporter.GetAtPath(outputPath) as SpriteAtlasImporter;
-
-                if (sai == null)
-                {
-                    throw new InvalidOperationException($"无法获取图集导入器: {outputPath}");
-                }
-
-                ConfigureAtlasV2Settings(sai);
-
-                if (AssetDatabase.WriteImportSettingsIfDirty(outputPath))
-                {
-                    AssetDatabase.ImportAsset(outputPath,
-                        ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);
-                }
-#else
-                ConfigureAtlasV2Settings(spriteAtlasAsset);
-                SpriteAtlasAsset.Save(spriteAtlasAsset, outputPath);
-                AssetDatabase.ImportAsset(outputPath,
-                    ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);
-#endif
-                atlas = AssetDatabase.LoadAssetAtPath<SpriteAtlas>(outputPath);
-            }
-            else
-            {
-                atlas = AssetDatabase.LoadAssetAtPath<SpriteAtlas>(outputPath);
-
-                if (atlas != null)
-                {
-                    var olds = atlas.GetPackables();
-
-                    if (olds != null)
-                    {
-                        atlas.Remove(olds);
-                    }
-
-                    ConfigureAtlasSettings(atlas);
-                    atlas.Add(sprites.ToArray());
-                    atlas.SetIsVariant(false);
-                }
-                else
-                {
-                    atlas = new SpriteAtlas();
-                    ConfigureAtlasSettings(atlas);
-                    atlas.Add(sprites.ToArray());
-                    atlas.SetIsVariant(false);
-                    AssetDatabase.CreateAsset(atlas, outputPath);
-                }
-            }
-
-            if (atlas != null)
-            {
-                EditorUtility.SetDirty(atlas);
-            }
-
-            if (Config.enableLogging)
-            {
-                Debug.Log($"<b>[Generate Atlas]</b>: {atlasName} ({sprites.Count} sprites)");
-            }
-
-            return outputPath;
-        }
-
-        private static void ConfigureAtlasSettings(SpriteAtlas atlas)
-        {
-            void SetPlatform(string platform, TextureImporterFormat format)
-            {
-                var settings = atlas.GetPlatformSettings(platform);
-                settings.overridden = true;
-                settings.format = format;
-                settings.compressionQuality = Config.compressionQuality;
-                atlas.SetPlatformSettings(settings);
-            }
-
-            SetPlatform("Android", Config.androidFormat);
-            SetPlatform("iPhone", Config.iosFormat);
-            SetPlatform("WebGL", Config.webGLFormat);
-
-            var PackingSettings = new SpriteAtlasPackingSettings()
-            {
-                padding = Config.padding,
-                enableRotation = Config.enableRotation,
-                blockOffset = Config.blockOffset,
-                enableTightPacking = Config.tightPacking,
-                enableAlphaDilation = Config.alphaDilation
-            };
-            atlas.SetPackingSettings(PackingSettings);
-        }
-
-#if UNITY_2022_1_OR_NEWER
-        private static void ConfigureAtlasV2Settings(SpriteAtlasImporter atlasImporter)
-        {
-            void SetPlatform(string platform, TextureImporterFormat format)
-            {
-                var settings = atlasImporter.GetPlatformSettings(platform);
-
-                if (settings == null)
-                {
-                    return;
-                }
-
-                settings.overridden = true;
-                settings.format = format;
-                settings.compressionQuality = Config.compressionQuality;
-                atlasImporter.SetPlatformSettings(settings);
-            }
-
-            SetPlatform("Android", Config.androidFormat);
-            SetPlatform("iPhone", Config.iosFormat);
-            SetPlatform("WebGL", Config.webGLFormat);
-            var packingSettings = new SpriteAtlasPackingSettings
-            {
-                padding = Config.padding,
-                enableRotation = Config.enableRotation,
-                blockOffset = Config.blockOffset,
-                enableTightPacking = Config.tightPacking,
-                enableAlphaDilation = Config.alphaDilation
-            };
-            atlasImporter.packingSettings = packingSettings;
-        }
-#else
-        private static void ConfigureAtlasV2Settings(SpriteAtlasAsset atlasImporter)
-        {
-            void SetPlatform(string platform, TextureImporterFormat format)
-            {
-                var settings = atlasImporter.GetPlatformSettings(platform);
-                if (settings == null)
-                {
-                    return;
-                }
-                settings.overridden = true;
-                settings.format = format;
-                settings.compressionQuality = Config.compressionQuality;
-                atlasImporter.SetPlatformSettings(settings);
-            }
-            SetPlatform("Android", Config.androidFormat);
-            SetPlatform("iPhone", Config.iosFormat);
-            SetPlatform("WebGL", Config.webGLFormat);
-            var packingSettings = new SpriteAtlasPackingSettings
-            {
-                padding = Config.padding,
-                enableRotation = Config.enableRotation,
-                blockOffset = Config.blockOffset,
-                enableTightPacking = Config.tightPacking,
-                enableAlphaDilation = true
-            };
-            atlasImporter.SetPackingSettings(packingSettings);
-        }
-#endif
-
-        private static List<Sprite> LoadValidSprites(string atlasName)
-        {
-            if (m_atlasMap.TryGetValue(atlasName, out var spriteList))
-            {
-                var allSprites = new List<Sprite>();
-
-                foreach (var spritePath in spriteList.Where(File.Exists))
-                {
-                    var sprites = AssetDatabase.LoadAllAssetsAtPath(spritePath)
-                        .OfType<Sprite>()
-                        .Where(s => s != null)
-                        .ToArray();
-                    allSprites.AddRange(sprites);
-                }
-
-                return allSprites;
-            }
-
-            return new List<Sprite>();
-        }
-
-        private static void Initialize()
-        {
-            if (m_intialized)
-            {
-                return;
-            }
-
-            ScanExistingSprites(false);
-            m_intialized = true;
-        }
-
-        public static void OnImportSprite(string spritePath, bool isCreateNew = false)
-        {
-            string atlasName = AddSpriteToMap(spritePath);
-
-            if (string.IsNullOrEmpty(atlasName))
-            {
-                return;
-            }
-
-            // 已存在 Sprite 重新导入时同样刷新所属图集。
-            MarkDirty(atlasName, isCreateNew);
-            MarkParentAtlasesDirty(spritePath, isCreateNew);
-        }
-
-        public static void OnDeleteSprite(string spritePath, bool isCreateNew = true)
-        {
-            spritePath = spritePath.Replace("\\", "/");
-
-            if (!ShouldProcess(spritePath))
-            {
-                return;
-            }
-
-            var atlasName = ResolveAtlasName(spritePath);
-
-            if (string.IsNullOrEmpty(atlasName))
-            {
-                return;
-            }
-
-            if (m_atlasMap.TryGetValue(atlasName, out var atlasList))
-            {
-                atlasList.Remove(spritePath);
-            }
-
-            MarkDirty(atlasName, isCreateNew);
-            MarkParentAtlasesDirty(spritePath, isCreateNew);
-        }
-
-        private static string AddSpriteToMap(string spritePath)
-        {
-            spritePath = spritePath.Replace("\\", "/");
-
-            if (!ShouldProcess(spritePath))
-            {
-                return null;
-            }
-
-            string atlasName = ResolveAtlasName(spritePath);
-
-            if (string.IsNullOrEmpty(atlasName))
-            {
-                return null;
-            }
-
-            if (!m_atlasMap.TryGetValue(atlasName, out var atlasList))
-            {
-                atlasList = new List<string>();
-                m_atlasMap[atlasName] = atlasList;
-            }
-
-            if (!atlasList.Contains(spritePath))
-            {
-                atlasList.Add(spritePath);
-            }
-
-            return atlasName;
-        }
-
-        public static void MarkParentAtlasesDirty(string spritePath, bool isCreateNew)
-        {
-            string currentPath = Path.GetDirectoryName(spritePath)?.Replace("\\", "/");
-
-            if (string.IsNullOrEmpty(currentPath))
-            {
-                return;
-            }
-
-            var rootPaths = new List<string>(Config.sourceAtlasRootDir);
-            rootPaths.AddRange(Config.rootChildAtlasDir);
-
-            foreach (string rootPath in rootPaths)
-            {
-                string normalizedRoot = rootPath.Replace("\\", "/").TrimEnd('/');
-                string tempCurrentPath = currentPath;
-
-                if (!IsSameOrChildPath(tempCurrentPath, normalizedRoot))
-                {
-                    continue;
-                }
-
-                while (tempCurrentPath != null && IsSameOrChildPath(tempCurrentPath, normalizedRoot))
-                {
-                    string parentAtlasName = GetAtlasNameForDirectory(tempCurrentPath);
-
-                    if (!string.IsNullOrEmpty(parentAtlasName) && m_atlasMap.ContainsKey(parentAtlasName))
-                    {
-                        MarkDirty(parentAtlasName, isCreateNew);
-                    }
-
-                    tempCurrentPath = Path.GetDirectoryName(tempCurrentPath)?.Replace("\\", "/");
-                }
-            }
-        }
-
-        private static string GetAtlasNameForDirectory(string directoryPath)
-        {
-            foreach (string rootPath in Config.sourceAtlasRootDir)
-            {
-                string normalizedRoot = rootPath.Replace("\\", "/").TrimEnd('/');
-
-                if (!IsPathUnderRoot(directoryPath, normalizedRoot))
-                {
-                    continue;
-                }
-
-                string relativePath = directoryPath.Substring(normalizedRoot.Length + 1);
-                string rootFolderName = Path.GetFileName(normalizedRoot);
-                return $"{rootFolderName}_{relativePath.Replace('/', '_')}";
-            }
-
-            return null;
-        }
-
-        private static void ScanExistingSprites(bool markDirty = true)
-        {
-            var sprites = new HashSet<string>(AssetDatabase.FindAssets("t:sprite", Config.sourceAtlasRootDir));
-            sprites.UnionWith(AssetDatabase.FindAssets("t:sprite", Config.rootChildAtlasDir));
-
-            foreach (var guid in sprites)
-            {
-                var path = AssetDatabase.GUIDToAssetPath(guid);
-
-                string atlasName = AddSpriteToMap(path);
-
-                if (markDirty && !string.IsNullOrEmpty(atlasName))
-                {
-                    MarkDirty(atlasName);
-                }
-            }
-        }
-
-        private static void OnUpdate()
-        {
-            if (m_isInScanExistingSprites) return;
-
-            if (m_dirtyAtlasNames.Count > 0)
-            {
-                ProcessDirtyAtlases();
-            }
-        }
-
-        /// <summary>
-        /// 根据 AtlasConfig 的目录规则解析 Sprite 对应的图集名称。
-        /// </summary>
         public static string ResolveAtlasName(string spritePath)
         {
-            spritePath = spritePath.Replace("\\", "/");
-            string atlasName = GetAtlasName(spritePath);
-
-            if (string.IsNullOrEmpty(atlasName))
-            {
-                return atlasName;
-            }
-
-            if (CheckIsNeedGenerateSingleAtlas(spritePath))
-            {
-                return GetSingleAtlasName(spritePath);
-            }
-
-            if (CheckIsNeedGenerateRootChildDirAtlas(spritePath))
-            {
-                return GetRootChildDirAtlasName(spritePath);
-            }
-
-            return atlasName;
-        }
-
-        private static string GetAtlasName(string spritePath)
-        {
-            var tempRootDirArr = new List<string>(Config.sourceAtlasRootDir);
-            tempRootDirArr.AddRange(Config.rootChildAtlasDir);
-
-            foreach (var rootPath in tempRootDirArr)
-            {
-                var tempPath = rootPath.Replace("\\", "/").TrimEnd('/');
-
-                if (!IsPathUnderRoot(spritePath, tempPath))
-                {
-                    continue;
-                }
-
-                var relativePath = spritePath.Substring(tempPath.Length + 1).Split('/');
-
-                // 根目录下文本不处理
-                if (relativePath.Length < 2)
-                {
-                    return null;
-                }
-
-                // 提取目录部分
-                var directories = relativePath.Take(relativePath.Length - 1);
-                var atlasNames = string.Join("_", directories);
-                // 根目录文件名
-                var rootFolderName = Path.GetFileName(tempPath);
-                return $"{rootFolderName}_{atlasNames}";
-            }
-
-            return null;
-        }
-
-        private static string GetRootChildDirAtlasName(string spritePath)
-        {
-            foreach (var rootPath in Config.rootChildAtlasDir)
-            {
-                var tempPath = rootPath.Replace("\\", "/").TrimEnd('/');
-
-                if (!IsPathUnderRoot(spritePath, tempPath))
-                {
-                    continue;
-                }
-
-                string relativePath = spritePath.Substring(tempPath.Length + 1);
-                int separatorIndex = relativePath.IndexOf('/');
-
-                if (separatorIndex <= 0)
-                {
-                    return null;
-                }
-
-                string rootName = Path.GetFileName(tempPath);
-                string directoryName = relativePath.Substring(0, separatorIndex);
-                return $"{rootName}_{directoryName}";
-            }
-
-            return null;
-        }
-
-        private static string GetSingleAtlasName(string spritePath)
-        {
-            foreach (var rootPath in Config.sourceAtlasRootDir)
-            {
-                var tempPath = rootPath.Replace("\\", "/").TrimEnd('/');
-
-                if (!IsPathUnderRoot(spritePath, tempPath))
-                {
-                    continue;
-                }
-
-                var relativePath = spritePath.Substring(tempPath.Length + 1).Split('/');
-
-                // 根目录下文本不处理
-                if (relativePath.Length < 2)
-                {
-                    return null;
-                }
-
-                // 提取目录部分
-                // var directories = relativePath.Take(relativePath.Length - 1);
-                relativePath[^1] = Path.GetFileNameWithoutExtension(spritePath);
-                var atlasNames = string.Join("_", relativePath);
-                // 根目录文件名
-                var rootFolderName = Path.GetFileName(tempPath);
-                return $"{rootFolderName}_{atlasNames}";
-            }
-
-            return null;
-        }
-
-        private static bool ShouldProcess(string spritePath)
-        {
-            return CheckIsImageFile(spritePath) && !CheckIsExcluded(spritePath);
-        }
-
-        private static bool CheckIsExcluded(string spritePath)
-        {
-            // 检查是否是需要排除的路径
-            return CheckIsExcludeFolder(spritePath) //spritePath.StartsWith(Config.excludeFolder)
-                   || Config.excludeKeywords.Any(key =>
-                       spritePath.IndexOf(key, StringComparison.OrdinalIgnoreCase) >= 0);
-        }
-
-        private static bool CheckIsNeedGenerateSingleAtlas(string spritePath)
-        {
-            // 检查是否是需要排除的路径
-            return !CheckIsExcludeFolder(spritePath) //spritePath.StartsWith(Config.excludeFolder)
-                   && Config.singleAtlasDir.Any(rootPath => IsPathUnderRoot(spritePath, rootPath));
-        }
-
-        private static bool CheckIsNeedGenerateRootChildDirAtlas(string spritePath)
-        {
-            // 检查是否是需要排除的路径
-            return !CheckIsExcludeFolder(spritePath) //spritePath.StartsWith(Config.excludeFolder)
-                   && Config.rootChildAtlasDir.Any(rootPath => IsPathUnderRoot(spritePath, rootPath));
-        }
-
-        private static bool CheckIsExcludeFolder(string assetPath)
-        {
-            foreach (var rootPath in AtlasConfig.Instance.excludeFolder)
-            {
-                var tempPath = rootPath.Replace("\\", "/").TrimEnd('/');
-
-                if (IsPathUnderRoot(assetPath, tempPath))
-                {
-                    return true;
-                }
-            }
-
-            return false;
-        }
-
-        private static bool IsPathUnderRoot(string assetPath, string rootPath)
-        {
-            if (string.IsNullOrEmpty(assetPath) || string.IsNullOrEmpty(rootPath))
-            {
-                return false;
-            }
-
-            string normalizedPath = assetPath.Replace("\\", "/");
-            string normalizedRoot = rootPath.Replace("\\", "/").TrimEnd('/');
-            return normalizedPath.StartsWith(normalizedRoot + "/", StringComparison.OrdinalIgnoreCase);
-        }
-
-        private static bool IsSameOrChildPath(string assetPath, string rootPath)
-        {
-            if (string.IsNullOrEmpty(assetPath) || string.IsNullOrEmpty(rootPath))
-            {
-                return false;
-            }
-
-            string normalizedRoot = rootPath.Replace("\\", "/").TrimEnd('/');
-            return string.Equals(assetPath.Replace("\\", "/"), normalizedRoot,
-                       StringComparison.OrdinalIgnoreCase)
-                   || IsPathUnderRoot(assetPath, normalizedRoot);
-        }
-
-        private static bool CheckIsImageFile(string spritePath)
-        {
-            // 检测是否是符合格式的Sprite资源
-            var ext = Path.GetExtension(spritePath).ToLower();
-            return ext.Equals(".png") || ext.Equals(".jpg") || ext.Equals(".jpeg");
-        }
-
-        private static void MarkDirty(string atlasName, bool isCreateNew = false)
-        {
-            if (string.IsNullOrEmpty(atlasName))
-            {
-                return;
-            }
-
-            m_dirtyAtlasNames.Add(atlasName);
-        }
-
-        private static bool NeedsAtlasUpdate(string atlasName, IReadOnlyCollection<string> spritePaths)
-        {
-            string atlasPath = GetAtlasPath(atlasName);
-
-            if (!File.Exists(atlasPath))
-            {
-                return true;
-            }
-
-            SpriteAtlas atlas = AssetDatabase.LoadAssetAtPath<SpriteAtlas>(atlasPath);
-
-            if (atlas == null)
-            {
-                return true;
-            }
-
-            UnityEngine.Object[] packables = atlas.GetPackables();
-
-            if (packables == null || packables.Any(packable => packable == null))
-            {
-                return true;
-            }
-
-            var actualPaths = new HashSet<string>(packables
-                .Select(AssetDatabase.GetAssetPath)
-                .Where(path => !string.IsNullOrEmpty(path)), StringComparer.OrdinalIgnoreCase);
-            var expectedPaths = new HashSet<string>(spritePaths, StringComparer.OrdinalIgnoreCase);
-            return !actualPaths.SetEquals(expectedPaths)
-                   || GetLatestAtlasTime(atlasPath) < GetLatestSpriteTime(spritePaths);
-        }
-
-        private static DateTime GetLatestSpriteTime(IEnumerable<string> spritePaths)
-        {
-            DateTime maxTime = GetLastWriteTimeUtc(ATLAS_CONFIG_PATH);
-
-            foreach (string path in spritePaths)
-            {
-                maxTime = Max(maxTime, GetLastWriteTimeUtc(path));
-                maxTime = Max(maxTime, GetLastWriteTimeUtc(path + ".meta"));
-            }
-
-            return maxTime;
-        }
-
-        private static DateTime GetLatestAtlasTime(string atlasPath)
-        {
-            return Max(GetLastWriteTimeUtc(atlasPath), GetLastWriteTimeUtc(atlasPath + ".meta"));
-        }
-
-        private static DateTime GetLastWriteTimeUtc(string path)
-        {
-            return File.Exists(path) ? File.GetLastWriteTimeUtc(path) : DateTime.MinValue;
-        }
-
-        private static DateTime Max(DateTime left, DateTime right)
-        {
-            return left >= right ? left : right;
-        }
-
-        private static string GetAtlasPath(string atlasName)
-        {
-            string extension = Config.enableV2 ? ".spriteatlasv2" : ".spriteatlas";
-            return $"{Config.outputAtlasDir}/{atlasName}{extension}";
-        }
-
-        private static void DeleteAtlas(string atlasPath)
-        {
-            if (File.Exists(atlasPath))
-            {
-                AssetDatabase.DeleteAsset(atlasPath);
-
-                if (Config.enableLogging)
-                {
-                    Debug.Log($"<b>[DeleteAtlas]</b> {atlasPath} path: {Path.GetFileName(atlasPath)}");
-                }
-            }
-        }
-
-        private static void EnsureOutputDirectory()
-        {
-            if (!Directory.Exists(Config.outputAtlasDir))
-            {
-                Directory.CreateDirectory(Config.outputAtlasDir);
-            }
+            Config.TryGetSource(spritePath, out string name);
+            return name;
         }
 
         public static void ClearCache()
         {
             m_dirtyAtlasNames.Clear();
             m_atlasMap.Clear();
+            m_initialized = false;
+            s_refreshRequested = false;
+            SpritePostprocessor.ResetCache();
         }
+
+        private static void Initialize(string[] folders = null)
+        {
+            if (!m_initialized)
+                ScanExistingSprites(folders ?? Config.GetScanFolders());
+        }
+
+        private static void ScanExistingSprites(string[] folders)
+        {
+            m_initialized = false;
+            m_atlasMap.Clear();
+            if (folders.Length > 0)
+            {
+                foreach (string guid in AssetDatabase.FindAssets("t:Sprite", folders))
+                {
+                    string path = AssetDatabase.GUIDToAssetPath(guid);
+                    string name = ResolveAtlasName(path);
+                    if (name != null && SpritePostprocessor.IsValidSpriteName(path))
+                        AddSprite(name, path);
+                }
+            }
+            m_initialized = true;
+        }
+
+        private static void AddSprite(string name, string path)
+        {
+            if (!m_atlasMap.TryGetValue(name, out var paths))
+                m_atlasMap.Add(name, paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+            paths.Add(path);
+        }
+
+        public static void OnImportSprite(string spritePath)
+        {
+            Initialize();
+            string path = AtlasConfig.NormalizePath(spritePath);
+            string name = ResolveAtlasName(path);
+            if (name == null)
+                return;
+
+            if (!SpritePostprocessor.IsValidSpriteName(path))
+            {
+                OnDeleteSprite(path);
+                return;
+            }
+            AddSprite(name, path);
+            MarkDirty(name);
+        }
+
+        public static void OnDeleteSprite(string spritePath)
+        {
+            Initialize();
+            string path = AtlasConfig.NormalizePath(spritePath);
+            string name = ResolveAtlasName(path);
+            if (name == null)
+                return;
+
+            if (m_atlasMap.TryGetValue(name, out var paths) && paths.Remove(path) && paths.Count == 0)
+                m_atlasMap.Remove(name);
+            MarkDirty(name);
+        }
+
+        private static void MarkDirty(string name)
+        {
+            m_dirtyAtlasNames.Add(name);
+            s_refreshRequested = true;
+        }
+
+        private static void OnUpdate()
+        {
+            if (!s_refreshRequested || !Config.autoGenerate)
+                return;
+            s_refreshRequested = false;
+            ProcessDirtyAtlases(m_dirtyAtlasNames);
+        }
+
+        [MenuItem("DGame Tools/图集工具/立即重新生成变动的图集数据")]
+        public static void ForceGenerateAll() => ForceGenerateAll(false);
+
+        public static void RefreshAllForBuild() => ForceGenerateAll(true);
+
+        public static void ForceGenerateAll(bool forceAll)
+        {
+            try
+            {
+                EditorUtility.DisplayProgressBar("生成图集", "扫描源图", 0f);
+                ClearCache();
+                var folders = Config.GetScanFolders();
+                if (folders.Length == 0)
+                {
+                    Debug.LogWarning("没有有效的图集源目录，已跳过全量扫描与清理。");
+                    return;
+                }
+
+                ScanExistingSprites(folders);
+                var expected = ProcessDirtyAtlases(m_atlasMap.Keys, !forceAll, true);
+                foreach (string path in EnumerateOutputAtlases())
+                {
+                    if (!expected.Contains(path))
+                        DeleteAtlas(path);
+                }
+            }
+            finally
+            {
+                EditorUtility.ClearProgressBar();
+            }
+        }
+
+        private static Sprite[] LoadValidSprites(IEnumerable<string> paths)
+        {
+            return paths.Where(File.Exists).OrderBy(path => path, StringComparer.Ordinal)
+                .SelectMany(path => AssetDatabase.LoadAllAssetsAtPath(path).OfType<Sprite>()
+                    .OrderBy(sprite => sprite.name, StringComparer.Ordinal)
+                    .ThenBy(sprite =>
+                    {
+                        AssetDatabase.TryGetGUIDAndLocalFileIdentifier(sprite, out _, out long id);
+                        return id;
+                    }))
+                .ToArray();
+        }
+
+        private static HashSet<string> ProcessDirtyAtlases(IEnumerable<string> atlasNames,
+            bool onlyChanged = false, bool showProgress = false)
+        {
+            Initialize();
+            var names = atlasNames.OrderBy(name => name, StringComparer.Ordinal).ToArray();
+            m_dirtyAtlasNames.ExceptWith(names);
+            try
+            {
+                return GenerateAtlases(names, onlyChanged, showProgress);
+            }
+            catch
+            {
+                // 保留失败批次，下一次导入或手动刷新可重试。
+                m_dirtyAtlasNames.UnionWith(names);
+                throw;
+            }
+        }
+
+        private static HashSet<string> GenerateAtlases(string[] names, bool onlyChanged, bool showProgress)
+        {
+            var expected = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var obsolete = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var writes = new List<Action>();
+            var generated = new List<string>();
+#if UNITY_2022_1_OR_NEWER
+            var newImporters = new List<(string path, bool tight)>();
+#endif
+            for (int i = 0; i < names.Length; i++)
+            {
+                string name = names[i];
+                if (showProgress)
+                    EditorUtility.DisplayProgressBar("生成图集", name, (float)i / names.Length);
+
+                string path = GetAtlasPath(name) ?? throw new InvalidOperationException(
+                    $"图集输出目录必须位于 Assets 内。当前路径为「{Config.outputAtlasDir}」。");
+                obsolete.Add(Path.ChangeExtension(path, Config.enableV2 ? ".spriteatlas" : ".spriteatlasv2"));
+                if (!m_atlasMap.TryGetValue(name, out var paths))
+                {
+                    obsolete.Add(path);
+                    continue;
+                }
+                var sprites = LoadValidSprites(paths);
+                if (sprites.Length == 0)
+                {
+                    obsolete.Add(path);
+                    continue;
+                }
+
+                expected.Add(path);
+                bool tight = Config.GetTightPacking(paths);
+                if (onlyChanged && !NeedsAtlasUpdate(path, paths, sprites, tight))
+                    continue;
+
+                if (Config.enableV2)
+                {
+#if UNITY_2022_1_OR_NEWER
+                    // 已有图集的设置与成员一起导入。新图集的 importer 在第一批导入结束后才可用。
+                    if (File.Exists(path) && AssetImporter.GetAtPath(path) is SpriteAtlasImporter importer)
+                        WriteImporterSettings(importer, tight);
+                    else
+                        newImporters.Add((path, tight));
+#endif
+                    writes.Add(() => WriteAtlasV2(path, sprites, tight));
+                }
+                else
+                {
+                    var atlas = AssetDatabase.LoadAssetAtPath<SpriteAtlas>(path);
+                    writes.Add(() => WriteAtlasV1(path, atlas, sprites, tight));
+                }
+                generated.Add(path);
+            }
+
+            if (writes.Count > 0)
+            {
+                EnsureOutputDirectory();
+                RunAssetWrites(writes);
+            }
+#if UNITY_2022_1_OR_NEWER
+            writes.Clear();
+            foreach (var (path, tight) in newImporters)
+            {
+                var importer = AssetImporter.GetAtPath(path) as SpriteAtlasImporter;
+                if (importer == null)
+                    throw new InvalidOperationException($"无法获取图集导入器 {path}");
+                if (WriteImporterSettings(importer, tight))
+                    writes.Add(() => AssetDatabase.ImportAsset(path, IMPORT_OPTIONS));
+            }
+            RunAssetWrites(writes);
+#endif
+            foreach (string path in generated)
+            {
+                if (AssetDatabase.LoadAssetAtPath<SpriteAtlas>(path) == null)
+                    throw new InvalidOperationException($"无法加载生成的图集 {path}");
+                if (Config.enableLogging)
+                    Debug.Log($"[生成图集] {path}");
+            }
+            foreach (string path in obsolete)
+                DeleteAtlas(path);
+            return expected;
+        }
+
+        private static void RunAssetWrites(List<Action> writes)
+        {
+            bool batch = writes.Count > 1;
+            if (batch)
+                AssetDatabase.StartAssetEditing();
+            try
+            {
+                foreach (var write in writes)
+                    write();
+            }
+            finally
+            {
+                if (batch)
+                    AssetDatabase.StopAssetEditing();
+            }
+        }
+
+        private static void WriteAtlasV2(string path, Sprite[] sprites, bool tight)
+        {
+            // 重写成员文件以清除失效引用，保留 .meta 和 GUID。
+            var source = new SpriteAtlasAsset();
+            try
+            {
+                source.Add(sprites);
+#if !UNITY_2022_1_OR_NEWER
+                SyncSettings(tight, source.GetPackingSettings(), source.GetTextureSettings(), source.GetPlatformSettings,
+                    source.SetPackingSettings, source.SetTextureSettings, source.SetPlatformSettings);
+#endif
+                SpriteAtlasAsset.Save(source, path);
+            }
+            finally
+            {
+                Object.DestroyImmediate(source);
+            }
+            AssetDatabase.ImportAsset(path, IMPORT_OPTIONS);
+        }
+
+        private static void WriteAtlasV1(string path, SpriteAtlas atlas, Sprite[] sprites, bool tight)
+        {
+            bool create = atlas == null;
+            if (create)
+                atlas = new SpriteAtlas();
+            else
+            {
+                // 清空 Inspector 成员数组也能移除 GUID 已丢失的条目。
+                using var serialized = new SerializedObject(atlas);
+                serialized.FindProperty("m_EditorData.packables").ClearArray();
+                serialized.ApplyModifiedPropertiesWithoutUndo();
+            }
+            atlas.SetIsVariant(false);
+            atlas.Add(sprites);
+            SyncSettings(tight, atlas.GetPackingSettings(), atlas.GetTextureSettings(), atlas.GetPlatformSettings,
+                atlas.SetPackingSettings, atlas.SetTextureSettings, atlas.SetPlatformSettings);
+            if (create)
+                AssetDatabase.CreateAsset(atlas, path);
+            else
+            {
+                EditorUtility.SetDirty(atlas);
+                AssetDatabase.SaveAssetIfDirty(atlas);
+            }
+        }
+
+        // 省略 setter 时只比对，以便预览、增量检测和写入共享全部受管字段。
+        private static bool SyncSettings(bool tight, SpriteAtlasPackingSettings packing, SpriteAtlasTextureSettings texture,
+            Func<string, TextureImporterPlatformSettings> getPlatform, Action<SpriteAtlasPackingSettings> setPacking = null,
+            Action<SpriteAtlasTextureSettings> setTexture = null, Action<TextureImporterPlatformSettings> setPlatform = null)
+        {
+            var config = Config;
+            bool changed = false;
+            if (packing.padding != config.padding || packing.enableRotation != config.enableRotation
+                || packing.blockOffset != config.blockOffset || packing.enableTightPacking != tight
+                || packing.enableAlphaDilation != config.alphaDilation)
+            {
+                changed = true;
+                packing.padding = config.padding;
+                packing.enableRotation = config.enableRotation;
+                packing.blockOffset = config.blockOffset;
+                packing.enableTightPacking = tight;
+                packing.enableAlphaDilation = config.alphaDilation;
+                setPacking?.Invoke(packing);
+            }
+            if (texture.generateMipMaps || texture.readable)
+            {
+                changed = true;
+                texture.generateMipMaps = false;
+                texture.readable = false;
+                setTexture?.Invoke(texture);
+            }
+
+            void CheckPlatform(string name, TextureImporterFormat? format = null)
+            {
+                var settings = getPlatform(name);
+                if (settings.maxTextureSize == config.maxTextureSize
+                    && (!format.HasValue || (settings.overridden && settings.format == format.Value
+                                             && settings.compressionQuality == config.compressionQuality)))
+                    return;
+                changed = true;
+                if (setPlatform == null)
+                    return;
+                settings.maxTextureSize = config.maxTextureSize;
+                if (format.HasValue)
+                {
+                    settings.overridden = true;
+                    settings.format = format.Value;
+                    settings.compressionQuality = config.compressionQuality;
+                }
+                setPlatform(settings);
+            }
+            CheckPlatform("DefaultTexturePlatform");
+            CheckPlatform("Android", config.androidFormat);
+            CheckPlatform("iPhone", config.iosFormat);
+            CheckPlatform("WebGL", config.webGLFormat);
+            return changed;
+        }
+
+#if UNITY_2022_1_OR_NEWER
+        private static bool WriteImporterSettings(SpriteAtlasImporter importer, bool tight)
+        {
+            bool changed = SyncSettings(tight, importer.packingSettings, importer.textureSettings, importer.GetPlatformSettings,
+                value => importer.packingSettings = value, value => importer.textureSettings = value, importer.SetPlatformSettings);
+            if (changed)
+                EditorUtility.SetDirty(importer);
+            return changed && AssetDatabase.WriteImportSettingsIfDirty(importer.assetPath);
+        }
+#endif
+
+        private static Object[] GetPackables(string path, SpriteAtlas atlas)
+        {
+#if UNITY_2022_1_OR_NEWER
+            if (Config.enableV2)
+            {
+                // Inspector 从 V2 源文件读取有序成员，其中包含各个切片的子资源引用。
+                var source = SpriteAtlasAsset.Load(path);
+                if (source == null)
+                    return null;
+                try
+                {
+                    using var serialized = new SerializedObject(source);
+                    var members = serialized.FindProperty("m_ImporterData.packables");
+                    var packables = new Object[members.arraySize];
+                    for (int i = 0; i < packables.Length; i++)
+                        packables[i] = members.GetArrayElementAtIndex(i).objectReferenceValue;
+                    return packables;
+                }
+                finally
+                {
+                    Object.DestroyImmediate(source);
+                }
+            }
+#endif
+            return atlas.GetPackables();
+        }
+
+        internal static bool IsPackedSource(string spritePath)
+        {
+            string name = ResolveAtlasName(spritePath);
+            if (name == null)
+                return false;
+
+            string path = GetAtlasPath(name);
+            if (!File.Exists(path))
+                return false;
+            var atlas = AssetDatabase.LoadAssetAtPath<SpriteAtlas>(path);
+            return atlas != null && GetPackables(path, atlas)?.Any(member => member != null
+                && AssetDatabase.GetAssetPath(member).Equals(spritePath, StringComparison.OrdinalIgnoreCase)) == true;
+        }
+
+        private static bool NeedsAtlasUpdate(string path, IEnumerable<string> paths, Sprite[] sprites, bool tight)
+        {
+            if (!File.Exists(path))
+                return true;
+            var atlas = AssetDatabase.LoadAssetAtPath<SpriteAtlas>(path);
+            if (atlas == null)
+                return true;
+            var packables = GetPackables(path, atlas);
+            if (packables == null || !packables.SequenceEqual<Object>(sprites))
+                return true;
+
+            var atlasTime = File.GetLastWriteTimeUtc(path);
+            if (paths.Any(source => File.GetLastWriteTimeUtc(source) > atlasTime
+                                    || File.GetLastWriteTimeUtc(source + ".meta") > atlasTime))
+                return true;
+#if UNITY_2022_1_OR_NEWER
+            if (Config.enableV2)
+            {
+                var importer = AssetImporter.GetAtPath(path) as SpriteAtlasImporter;
+                return importer == null || SyncSettings(tight, importer.packingSettings, importer.textureSettings,
+                    importer.GetPlatformSettings);
+            }
+#endif
+            return SyncSettings(tight, atlas.GetPackingSettings(), atlas.GetTextureSettings(), atlas.GetPlatformSettings);
+        }
+
+        private static string GetAtlasPath(string name)
+        {
+            string output = OutputDirectory;
+            return output.Length == 0 ? null : $"{output}/{name}{(Config.enableV2 ? ".spriteatlasv2" : ".spriteatlas")}";
+        }
+
+        private static bool IsAtlasPath(string path)
+        {
+            string ext = Path.GetExtension(path);
+            return ext.Equals(".spriteatlas", StringComparison.OrdinalIgnoreCase)
+                   || ext.Equals(".spriteatlasv2", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static IEnumerable<string> EnumerateOutputAtlases()
+        {
+            string output = OutputDirectory;
+            if (output.Length == 0 || !AssetDatabase.IsValidFolder(output))
+                return Enumerable.Empty<string>();
+            var depth = output.Equals("Assets", StringComparison.OrdinalIgnoreCase)
+                ? SearchOption.TopDirectoryOnly : SearchOption.AllDirectories;
+            return Directory.GetFiles(output, "*", depth).Where(IsAtlasPath).Select(AtlasConfig.NormalizePath);
+        }
+
+        private static void EnsureOutputDirectory()
+        {
+            string output = OutputDirectory;
+            if (!AssetDatabase.IsValidFolder(output))
+            {
+                Directory.CreateDirectory(output);
+                AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
+            }
+        }
+
+        private static void DeleteAtlas(string path)
+        {
+            if (!File.Exists(path))
+                return;
+            if (!AssetDatabase.DeleteAsset(path))
+                throw new IOException($"无法删除失效图集 {path}");
+            if (Config.enableLogging)
+                Debug.Log($"[清理图集] {path}");
+        }
+
+        [MenuItem(REFRESH_SELECTED_MENU, true)]
+        private static bool CanRefreshSelected() => Selection.assetGUIDs.Length > 0;
+
+        [MenuItem(REFRESH_SELECTED_MENU)]
+        private static void RefreshSelected()
+        {
+            var folders = Config.GetScanFolders();
+            Initialize(folders);
+            var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var selectedOutputs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string guid in Selection.assetGUIDs)
+            {
+                string path = AssetDatabase.GUIDToAssetPath(guid);
+                if (AssetDatabase.IsValidFolder(path))
+                {
+                    if (folders.Length == 0)
+                        continue;
+                    foreach (var pair in m_atlasMap)
+                    {
+                        if (pair.Value.Any(source => AtlasConfig.IsUnderFolder(source, path)))
+                            names.Add(pair.Key);
+                    }
+                    foreach (string output in EnumerateOutputAtlases())
+                    {
+                        string name = Path.GetFileNameWithoutExtension(output);
+                        if (AtlasConfig.IsUnderFolder(output, path)
+                            || Config.OwnsAtlasInFolder(path, name, !m_atlasMap.ContainsKey(name)))
+                        {
+                            names.Add(name);
+                            selectedOutputs.Add(output);
+                        }
+                    }
+                }
+                else if (IsAtlasPath(path) && AtlasConfig.IsUnderFolder(path, OutputDirectory))
+                {
+                    names.Add(Path.GetFileNameWithoutExtension(path));
+                    selectedOutputs.Add(path);
+                }
+                else
+                {
+                    string name = ResolveAtlasName(path);
+                    if (name != null)
+                        names.Add(name);
+                }
+            }
+
+            var expected = ProcessDirtyAtlases(names);
+            foreach (string path in selectedOutputs)
+            {
+                if (!expected.Contains(path))
+                    DeleteAtlas(path);
+            }
+        }
+
+        internal static List<(string name, int count, string status, string assetPath)> ScanPreview()
+        {
+            ScanExistingSprites(Config.GetScanFolders());
+            return m_atlasMap.Keys.OrderBy(name => name, StringComparer.Ordinal).Select(GetPreview).ToList();
+        }
+
+        internal static (string name, int count, string status, string assetPath) GetPreview(string name)
+        {
+            Initialize();
+            IEnumerable<string> paths = m_atlasMap.TryGetValue(name, out var sources) ? sources : Enumerable.Empty<string>();
+            var sprites = LoadValidSprites(paths);
+            string path = GetAtlasPath(name);
+            bool exists = File.Exists(path);
+            string status = !exists ? "缺失" : NeedsAtlasUpdate(path, paths, sprites, Config.GetTightPacking(paths))
+                ? "待更新" : "最新";
+            return (name, sprites.Length, status, exists ? path : null);
+        }
+
+        internal static void RefreshAtlas(string name) => ProcessDirtyAtlases(new[] { name });
     }
 }
 
