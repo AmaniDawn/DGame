@@ -11,7 +11,7 @@ namespace DGame
 {
     public sealed class FrameImportHelper
     {
-        [MenuItem("Assets/GenerateTools/序列帧/导入序列帧资源")]
+        [MenuItem("Assets/DGame Tools/序列帧/导入序列帧资源")]
         public static void ImportFrame()
         {
             var selectedFolderPaths = UnityEditorUtil.GetSelectedObjectFolderPaths();
@@ -30,19 +30,19 @@ namespace DGame
             ImportFrameSprite(importPath);
         }
 
-        [MenuItem("Assets/GenerateTools/序列帧/重置锚点")]
+        [MenuItem("Assets/DGame Tools/序列帧/重置锚点")]
         public static void ResetPivot()
         {
             UnityEditorUtil.DoActionWithSelectedTargets(OnResetFrameSpritePivot);
         }
 
-        [MenuItem("Assets/GenerateTools/序列帧/生成序列帧配置")]
+        [MenuItem("Assets/DGame Tools/序列帧/生成序列帧配置")]
         public static void StartGenerateFrameConfig()
         {
             UnityEditorUtil.DoActionWithSelectedTargets(GenerateFrameConfig);
         }
 
-        [MenuItem("Assets/GenerateTools/序列帧/生成所有序列帧配置")]
+        [MenuItem("Assets/DGame Tools/序列帧/生成所有序列帧配置")]
         public static void StartGenerateAllFrameConfig()
         {
             UnityEditorUtil.DoActionWithSelectedTargets(GenerateAllFrameConfig);
