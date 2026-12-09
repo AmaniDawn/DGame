@@ -488,6 +488,10 @@ namespace DGame
         {
             var assetPath = AssetDatabase.GetAssetPath(sprite);
             string atlasName = EditorSpriteSaveInfo.ResolveAtlasName(assetPath);
+            if (string.IsNullOrEmpty(atlasName))
+            {
+                return null;
+            }
             var path = $"{AtlasFolderPath}/{atlasName}{AtlasExtension}";
             return AssetDatabase.LoadAssetAtPath<SpriteAtlas>(path);
         }
