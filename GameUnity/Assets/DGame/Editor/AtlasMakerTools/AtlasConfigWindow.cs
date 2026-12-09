@@ -33,7 +33,6 @@ namespace DGame
         private ReorderableList m_rootChildAtlasList;
         private ReorderableList m_singleAtlasList;
         private ReorderableList m_excludeKeywordList;
-        private ReorderableList m_tightPackingOverrideList;
 
         private static readonly int[] PADDING_VALUES = { 2, 4, 8 };
         private static readonly string[] PADDING_NAMES = Array.ConvertAll(PADDING_VALUES, value => value.ToString());
@@ -99,6 +98,10 @@ namespace DGame
             pathsChanged |= DrawAdvancedSettings(config);
 
             bool settingsChanged = EditorGUI.EndChangeCheck() || overrideChanged;
+            if (pathsChanged)
+            {
+                config.PruneTightPackingOverrides();
+            }
             if (pathsChanged || settingsChanged)
             {
                 AtlasConfig.Save();
@@ -222,12 +225,58 @@ namespace DGame
             config.enableRotation = EditorGUILayout.Toggle(rotationContent, config.enableRotation);
             var tightPackingContent = new GUIContent(" 剔除透明区域", EditorGUIUtility.IconContent("ViewToolOrbit").image);
             config.tightPacking = EditorGUILayout.Toggle(tightPackingContent, config.tightPacking);
-            bool overrideChanged = DrawList("剔除透明区域目录覆盖", m_tightPackingOverrideList, ref m_showTightPackingOverrides);
+            bool overrideChanged = DrawTightPackingOverrides(config);
             var alphaDilationContent = new GUIContent(" Alpha扩张", EditorGUIUtility.IconContent("ViewToolOrbit").image);
             config.alphaDilation = EditorGUILayout.Toggle(alphaDilationContent, config.alphaDilation);
             EditorGUILayout.EndVertical();
             EditorGUILayout.Space();
             return overrideChanged;
+        }
+
+        private bool DrawTightPackingOverrides(AtlasConfig config)
+        {
+            EditorGUILayout.Space(5);
+            bool prevChanged = GUI.changed;
+            bool changed = false;
+            m_showTightPackingOverrides = EditorGUILayout.BeginFoldoutHeaderGroup(m_showTightPackingOverrides, "剔除透明区域目录覆盖");
+            if (m_showTightPackingOverrides)
+            {
+                var folders = config.GetConfiguredAtlasFolders();
+                if (folders.Length == 0)
+                {
+                    EditorGUILayout.LabelField("未配置图集源目录", EditorStyles.miniLabel);
+                }
+                else
+                {
+                    var folderIcon = EditorGUIUtility.IconContent("Folder Icon").image;
+                    EditorGUILayout.BeginVertical("box");
+                    foreach (string folder in folders)
+                    {
+                        var rect = EditorGUILayout.GetControlRect(false, EditorGUIUtility.singleLineHeight);
+                        const float toggleWidth = 54f;
+                        var buttonRect = new Rect(rect.x, rect.y, rect.width - toggleWidth - 6f, rect.height);
+                        var toggleRect = new Rect(rect.xMax - toggleWidth, rect.y, toggleWidth, rect.height);
+                        var folderAsset = AssetDatabase.LoadAssetAtPath<DefaultAsset>(folder);
+                        using (new EditorGUI.DisabledScope(folderAsset == null))
+                        {
+                            if (GUI.Button(buttonRect, new GUIContent(" " + folder, folderIcon), EditorStyles.label))
+                            {
+                                EditorGUIUtility.PingObject(folderAsset);
+                            }
+                        }
+                        bool current = config.GetFolderTightPacking(folder);
+                        bool updated = EditorGUI.ToggleLeft(toggleRect, "剔除", current);
+                        if (updated != current)
+                        {
+                            changed |= config.SetFolderTightPacking(folder, updated);
+                        }
+                    }
+                    EditorGUILayout.EndVertical();
+                }
+            }
+            EditorGUILayout.EndFoldoutHeaderGroup();
+            GUI.changed = prevChanged;
+            return changed;
         }
 
         private void DrawPackerMode(AtlasConfig config)
@@ -394,54 +443,6 @@ namespace DGame
             m_rootChildAtlasList = CreateList(nameof(AtlasConfig.rootChildAtlasDir), "根目录[{0}]", "Collab.FolderAdded", DrawFolderField);
             m_singleAtlasList = CreateList(nameof(AtlasConfig.singleAtlasDir), "单张图集目录[{0}]", "Collab.FolderAdded", DrawFolderField);
             m_excludeKeywordList = CreateList(nameof(AtlasConfig.excludeKeywords), "关键词 [{0}]", "FilterByLabel", EditorGUI.TextField);
-            m_tightPackingOverrideList = CreateTightPackingOverrideList();
-        }
-
-        private ReorderableList CreateTightPackingOverrideList()
-        {
-            var array = m_serializedObject.FindProperty(nameof(AtlasConfig.tightPackingOverrides));
-            var list = new ReorderableList(m_serializedObject, array, true, true, true, true);
-            var icon = EditorGUIUtility.IconContent("Folder Icon").image;
-            list.drawHeaderCallback = rect =>
-            {
-                EditorGUI.LabelField(rect, $"{array.arraySize} 项");
-                var clearRect = new Rect(rect.xMax - 42, rect.y, 42, rect.height);
-                using var disabled = new EditorGUI.DisabledScope(array.arraySize == 0);
-                if (GUI.Button(clearRect, "清空", EditorStyles.miniButton))
-                {
-                    array.ClearArray();
-                    list.ClearSelection();
-                }
-            };
-            list.drawElementCallback = (rect, index, isActive, isFocused) =>
-            {
-                rect.y += (rect.height - EditorGUIUtility.singleLineHeight) * 0.5f;
-                rect.height = EditorGUIUtility.singleLineHeight;
-                var element = array.GetArrayElementAtIndex(index);
-                var folderProp = element.FindPropertyRelative(nameof(TightPackingOverride.folder));
-                var tightProp = element.FindPropertyRelative(nameof(TightPackingOverride.tightPacking));
-
-                const float toggleWidth = 64f;
-                var toggleRect = new Rect(rect.xMax - toggleWidth, rect.y, toggleWidth, rect.height);
-                var folderRect = new Rect(rect.x, rect.y, rect.width - toggleWidth - 6f, rect.height);
-                var label = new GUIContent($"目录[{index}]", icon);
-                string newFolder = DrawFolderField(folderRect, label, folderProp.stringValue);
-                if (newFolder != folderProp.stringValue)
-                {
-                    folderProp.stringValue = newFolder;
-                }
-                tightProp.boolValue = EditorGUI.ToggleLeft(toggleRect, "剔除", tightProp.boolValue);
-            };
-            list.onAddCallback = addedList =>
-            {
-                int index = array.arraySize;
-                array.arraySize = index + 1;
-                var element = array.GetArrayElementAtIndex(index);
-                element.FindPropertyRelative(nameof(TightPackingOverride.folder)).stringValue = string.Empty;
-                element.FindPropertyRelative(nameof(TightPackingOverride.tightPacking)).boolValue = !AtlasConfig.Instance.tightPacking;
-                addedList.index = index;
-            };
-            return list;
         }
 
         private void OnDisable()
