@@ -35,19 +35,18 @@
 | 程序集 / 项目 | 输出层 | 业务职责 |
 | --- | --- | --- |
 | [DGame.Runtime](GameUnity/Assets/DGame/Runtime) | 首包 | 根组件、模块生命周期、资源与基础服务。 |
-| [DGame.FixedPoint](GameUnity/Assets/DGame/FixedPoint) | 首包 | 定点数学、随机、3D 碰撞与物理上下文。 |
 | [DGame.Obfuz](GameUnity/Assets/Obfuz) | 首包 | 混淆代码所需的生成虚拟机。 |
 | [DGame.AOT](GameUnity/Assets/DGame.AOT) | 首包 | 资源初始化、清单下载、元数据与程序集装载。 |
 | [DGame.Editor](GameUnity/Assets/DGame/Editor) | 仅 Editor | Inspector、工具栏、生成与构建入口。 |
 | [Fantasy-Next.Unity](GameUnity/Assets/Scripts/HotFix/Fantasy-Next.Unity) | 热更 | 客户端 Scene、Session、KCP 与协议分发。 |
 | [GameProto](GameUnity/Assets/Scripts/HotFix/GameProto) | 热更 | 外网协议生成物、Luban 类型及配置读取。 |
-| [GameBattle](GameUnity/Assets/Scripts/HotFix/GameBattle) | 热更 | 战斗日志接口与封装；与 Unity 表现分离。 |
-| [GameLogic](GameUnity/Assets/Scripts/HotFix/GameLogic) | 热更主入口 | 网络、数据、窗口、事件及表现。 |
+| [GameBattle](GameUnity/Assets/Scripts/HotFix/GameBattle) | 热更 | 纯逻辑战斗域：Entity 框架、定点数学（`DGame.FixedPoint`）、纯逻辑物理（`DGame.Physics`）与日志封装。 |
+| [GameLogic](GameUnity/Assets/Scripts/HotFix/GameLogic) | 热更主入口 | 网络、数据、窗口、事件、定点表现桥（`DGame.FixedPoint`）及表现层。 |
 | [Main](GameServer/Server/Main) | .NET 10 | 初始化生成的注册表，按配置启动各进程。 |
 | [Entity](GameServer/Server/Entity) | .NET 10 | Fantasy-Next.Server、协议、配置与实体组件。 |
 | [Hotfix](GameServer/Server/Hotfix) | .NET 10 | Scene 系统、消息处理器及业务辅助类。 |
 
-这里按项目维护职责统计 **Unity 九个程序集 + 服务端三个项目**。测试、插件和 Fantasy-Next 的 Editor 配套不在九项内，DGame.Editor 也不进入 Player。[程序集关系图](Books/2-框架架构与启动流程.md)另画出直接引用与反射边界。
+这里按项目维护职责统计 **Unity 八个程序集 + 服务端三个项目**。测试、插件和 Fantasy-Next 的 Editor 配套不在八项内，DGame.Editor 也不进入 Player。[程序集关系图](Books/2-框架架构与启动流程.md)另画出直接引用与反射边界。
 
 ## 三条全栈管线
 

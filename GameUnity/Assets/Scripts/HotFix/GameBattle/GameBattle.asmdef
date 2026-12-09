@@ -2,8 +2,7 @@
     "name": "GameBattle",
     "rootNamespace": "GameBattle",
     "references": [
-        "GUID:05296613c39b1924fbd548dd3b1f1ab9",
-        "GUID:355757da5f354168a8d896de5dec0dc1"
+        "GUID:05296613c39b1924fbd548dd3b1f1ab9"
     ],
     "includePlatforms": [],
     "excludePlatforms": [],

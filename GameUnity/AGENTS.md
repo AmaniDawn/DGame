@@ -37,7 +37,7 @@
 
 ## 核心约束
 
-1. **分层落位**：框架运行时放 `Assets/DGame/Runtime`；编辑器工具放 `Assets/DGame/Editor`；热更业务放 `Assets/Scripts/HotFix/GameLogic`；纯逻辑战斗与内置 ECS（`DGame.Entity`，命名空间 `GameBattle`，由 `DGameEntityGenerator` 生成 `GameBattle_EntitySystemRegistrar`）放 `Assets/Scripts/HotFix/GameBattle`；配置生成代码放 `Assets/Scripts/HotFix/GameProto`。
+1. **分层落位**：框架运行时放 `Assets/DGame/Runtime`；编辑器工具放 `Assets/DGame/Editor`；热更业务放 `Assets/Scripts/HotFix/GameLogic`（含定点表现桥 `DGame.FixedPoint`，命名空间 `GameLogic.FixedPoint`）；纯逻辑战斗与内置 `DGame.Entity`（命名空间 `GameBattle`）、`DGame.FixedPoint` / `DGame.Physics`（命名空间 `GameBattle.FixedPoint`）放 `Assets/Scripts/HotFix/GameBattle`；配置生成代码放 `Assets/Scripts/HotFix/GameProto`。
 2. **优先复用 DGame 封装**：新增服务前先确认 `GameModule`、`DGame/Runtime/Module` 和 `GameLogic/Module` 是否已有封装。
 3. **模块访问**：业务层通过 `GameLogic.GameModule.XXX` 访问模块，不在业务层散落 `ModuleSystem.GetModule<T>()`。
 4. **异步优先**：IO、资源、场景等耗时操作优先使用 `UniTask`，不要新增 Coroutine 工作流。
