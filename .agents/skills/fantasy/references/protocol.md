@@ -106,7 +106,7 @@ message C2G_FieldTypes // IMessage
 
 - **Outer 字段编号就是 ProtoBuf 的字段号**，上线后不要改已有字段的编号，加字段用新编号。Inner 按声明顺序序列化，没有编号的兼容性。
 - 响应自动加的 `ErrorCode`：Outer 响应取第一个没被占用的编号（`PlayerId = 1` 时它是 2），Inner 响应固定在所有字段之前。
-- 字段引用的消息和枚举必须在**同一目录**里，Outer 协议不能引用 Inner 里定义的类型。
+- Outer 协议不能引用 Inner 里定义的类型；Inner 消息可以嵌入 Outer 消息类型（导出工具会自动生成 `[MemoryPackAllowSerialize]` 并注册序列化格式化器），本仓库现有内网协议保持独立 DTO 结构即可。
 
 ## 4. 枚举
 

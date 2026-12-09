@@ -50,8 +50,8 @@
 
 ### Fantasy Unity 项目边界
 
-- Fantasy 客户端框架位于 `Assets/Scripts/HotFix/Fantasy-Next.Unity`，是上游包的热更源码副本。本地适配限于收发日志和客户端推送订阅；升级时按 `GameLogic/DataCenter/ReadMe.md` 合并带 `DGame 本地改动` 标记的代码。
-- 业务通过 `GameClient.Instance` 收发消息；在模块 `OnInit` 调用 `RegisterMsgHandler<T>` 即可订阅推送，不写转发 Handler。订阅跨 Session，优先于原生 Handler；无订阅时才走原生处理器。四条尚未实现玩法的战斗推送在 `GameLogic/NetworkMgr/BattleNetMgr.cs` 显式订阅。
+- Fantasy 客户端框架位于 `Assets/Scripts/HotFix/Fantasy-Next.Unity`，保持与上游包一致、无本地补丁。
+- 业务经 `GameClient.Instance` 收发消息。网络模块 `XxxNetMgr` 放 `GameLogic/NetworkMgr/`，数据模块 `XxxDataMgr` 放 `GameLogic/DataMgr/`；RPC 写成无返回值 `FTask XxxRequest` + `void OnXxxResponse`，结果经 `GameEvent` 分发，非零 `ErrorCode` 统一调 `GameModule.UIModule.ShowTipsUI`、不硬编码错误码分支；推送用 `RegisterMsgHandler<T>` 注册一次。完整写法见 [fantasy-unity](../.agents/skills/fantasy-unity/SKILL.md)；四条未接玩法的战斗推送在 `BattleNetMgr.cs` 显式订阅。
 - `Assets/Scripts/HotFix/GameProto/Generate/NetworkProtocol` 是协议导出产物；协议源和导出配置以仓库根目录 `GameServer/Tools/ProtocolExport/NetworkProtocol`、`GameServer/Tools/ProtocolExport/ProtocolExport/Properties/launchSettings.json` 为准，生成文件不得手改。
 - 使用 Fantasy 的热更程序集是 `GameProto`（协议）和 `GameLogic`（业务订阅）。它们各自的 `csc.rsp`（内容为 `-define:FANTASY`）用来启用 Fantasy 的源码生成器，新增使用 Fantasy 的热更程序集时同样要加这个文件。
 - HybridCLR 热更程序集注册、推送订阅及 RPC 响应回收见 [fantasy-unity](../.agents/skills/fantasy-unity/SKILL.md)。

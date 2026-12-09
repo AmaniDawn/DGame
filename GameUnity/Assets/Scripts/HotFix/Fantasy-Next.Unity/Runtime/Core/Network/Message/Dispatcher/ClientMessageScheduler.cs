@@ -26,7 +26,9 @@ namespace Fantasy.Network.Message
             {
                 case OpCodeType.OuterPingResponse:
                 {
+                    var pingId = packStream.RpcId;
                     packStream.Return();
+                    _session.OnPingResponse(pingId);
                     return;
                 }
                 case OpCodeType.OuterHandshakeResponse:
@@ -60,8 +62,7 @@ namespace Fantasy.Network.Message
                             return;
                         }
 
-                        // DGame 本地改动：通知消息日志的监听者。
-                        MessageLogger.RaiseReceive(_session, aResponse);
+                        _session.RaiseMessageReceived(aResponse);
 
                         if (!_callback.Remove(packStream.RpcId, out var callback))
                         {

@@ -52,7 +52,7 @@ Fantasy 是一个 C# 分布式游戏服务器框架。本 skill 讲的是它的�
 **注册与匹配**
 - 处理器必须**直接**继承 `Message<T>` / `MessageRPC<,>` / `Peer<,>` / `PeerRPC<,,>` / `Roaming<,>` / `RoamingRPC<,,>`，中间夹一层自己的抽象基类就不会被注册。实体系统类、事件处理器必须标 `[Entity]` / `[Event]`。**实体类本身不标 `[Entity]`**，继承 `Entity` 就会被发现。
 - 一次请求的**发起方和处理方都要写进协议的 `option (NetworkProtocol)`**（如 `"Gate,Map"`），否则发起方解析不了回包，`Call` 立刻抛异常；目标 Scene 不认识协议号时消息被直接忽略，发送方 20 秒后超时。
-- 服务端 Scene 认识协议却没有处理器时会报 `Found Unhandled Message` 并断开连接；DGame Unity 对已知推送先查订阅，再查原生 Handler，两者皆无才断线。给请求写服务端处理器，给业务推送写 Unity 订阅。
+- 服务端 Scene 认识协议却没有处理器时会报 `Found Unhandled Message` 并断开连接；客户端既无原生 `Message<T>` 处理器也无 `Session.On<T>` 监听时仅记警告并丢弃、不断线。给请求写服务端处理器，给业务推送写 Unity 订阅（`GameClient.Instance.RegisterMsgHandler<T>`，底层经 `session.On<T>` 在建连后自动重绑）。
 - `SceneLifecycle`、`HttpLifecycle`、`MongoDatabaseLifecycle`、`SceneDiscoveryLifecycle`、`RoamingLifecycle` / `TerminusLifecycle`（按 roamingType）每种 Scene 只能有一个；不带参数的 `[Collectible]` 也算进每种 Scene。
 
 **异步与线程**
@@ -88,15 +88,16 @@ Fantasy 是一个 C# 分布式游戏服务器框架。本 skill 讲的是它的�
 |----------|----|
 | 安装、建项目、源码引用框架 | `install-package.md`、`install-source.md` |
 | 服务器入口、初始化类的名字、多个程序集 | `startup-server.md` |
-| .NET 客户端（控制台 / WPF / WinForms） | `startup-dotnet-client.md`、`session.md` |
-| Unity 客户端 | `startup-unity.md`、`session.md` |
+| .NET 客户端（控制台 / WPF / WinForms） | `startup-dotnet-client.md`、`session.md`、`client-message.md` |
+| Unity 客户端 | `startup-unity.md`、`session.md`、`client-message.md` |
 | `Fantasy.jsonc` 字段、多机多进程、环境变量 | `configuration.md` |
 | 命令行参数、部署、优雅关闭、SIGTERM | `command-line.md` |
 | Scene 线程模型、`SceneLifecycle`、Scene 上的调度器 | `scene-lifecycle.md` |
 | 写 `.proto`：接口、字段类型、枚举、RoamingType | `protocol.md` |
 | 导出协议、OpCode 缓存、生成代码怎么用 | `protocol-export.md` |
 | 连接、收发、心跳、断线、推送、广播 | `session.md` |
-| 写消息处理器、错误码、异常行为 | `message-handler.md` |
+| 写服务端消息处理器、错误码、异常行为 | `message-handler.md` |
+| 客户端接收服务器推送、`Session.On/Off`、收发统一日志 | `client-message.md` |
 | Scene 之间发消息、超时与断线 | `inner-messaging.md` |
 | 漫游路由、Terminus、传送、顶号重连 | `roaming.md` |
 | HTTP 接口、ASP.NET Core 控制器 | `http.md` |
@@ -121,7 +122,7 @@ Fantasy 是一个 C# 分布式游戏服务器框架。本 skill 讲的是它的�
 1. **定义协议**（`protocol.md`）：在 `Outer/` 对应 Scene 的 `.proto` 里加 `// IRequest,响应名` 的请求和 `// IResponse` 的响应；不要自己声明 `ErrorCode`。如果处理时要找别的 Scene，再在 `Inner/` 加内网协议，归属写两端。
 2. **导出**（`protocol-export.md`）：按项目的导出命令重新导出，客户端和服务器都更新；`.Cache` 一起提交。
 3. **服务器处理器**（`message-handler.md`）：`[Message("Gate")]` + 直接继承 `MessageRPC<请求, 响应>`，放进已初始化的程序集。
-4. **DGame Unity 调用**：`XxxRequest.Create()` 后填字段，`using var response = await GameClient.Instance.Call(request);`，匹配实际响应类型并检查 `ErrorCode`。示例见[创建房间](../fantasy-add-message/SKILL.md)。
+4. **DGame Unity 调用**：在 `XxxNetMgr` 写 `async FTask XxxRequest` 组包并 `Call`，由配对的 `OnXxxResponse` 校验类型与 `ErrorCode`、写入 `XxxDataMgr` 后经 `GameEvent` 分发。示例见[创建房间](../fantasy-add-message/SKILL.md)。
 5. **验证**：构建两端，启动服务器看日志，客户端调一次。
 
 ## 6. 验证
@@ -129,7 +130,7 @@ Fantasy 是一个 C# 分布式游戏服务器框架。本 skill 讲的是它的�
 改完代码至少构建一次；能运行时启动服务器，用日志判断：
 
 - `Process:N Startup Complete SceneCount:M`：启动成功；HTTP Scene 要另外等到 `HTTPServer Listen`。
-- `Found Unhandled Message`：协议认识但没处理器（见第 3 节）。
+- `Found Unhandled Message`：协议认识但没处理器（见第 3 节）。服务器上会断开连接；客户端只是警告，表示这条推送既没有原生 `Message<T>` 处理器也没有 `session.On` 监听。
 - `... is not a registered Entity type ...`：实体类型不满足注册条件或程序集没初始化。
 - `HTTPServer 启动失败`、`Database unreachable`：这两类失败不会让进程退出，只有日志。
 - 编译报 `FANTASY001` ~ `FANTASY004`：实体序列化 / 数据库标注有问题，见 `source-generator.md`。

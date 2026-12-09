@@ -11,7 +11,7 @@
 - 启服配置是 `Server/Main/Fantasy.jsonc`，编辑器校验用的是同目录的 `Fantasy.schema.json`（由 NuGet 包在构建时同步）。当前的 Scene 类型是 `Operations`、`Authentication`、`Address`、`Gate`、`Game`；`Authentication` 和 `Gate` 对客户端开放，协议都是 KCP。
 - 日志使用框架内置的 `Log`，没有单独的日志配置文件。
 - 协议源文件位于 `Tools/ProtocolExport/NetworkProtocol/Outer`、`Tools/ProtocolExport/NetworkProtocol/Inner`，漫游类型在同目录的 `RoamingType.conf`，协议号缓存在 `Outer/Outer.Cache`、`Inner/Inner.Cache`。
-- 协议导出工具是 `Tools/ProtocolExport/ProtocolExport`，导出目标配置在它的 `Properties/launchSettings.json`。桌面编辑器是 `Tools/ProtocolEditor`，两者共用同一套解析和导出逻辑。
+- 协议导出工具是 `Tools/ProtocolExport/ProtocolExport`，导出目标配置在它的 `Properties/launchSettings.json`。桌面编辑器是 `Tools/ProtocolEditor/Fantasy-Next.ProtocolEditor.exe`，两者共用同一套解析和导出逻辑；桌面编辑器包含 DGame 本地改动：启动时优先按相对路径 `..\ProtocolExport\NetworkProtocol`（依次基于 `Environment.ProcessPath` 目录与 `AppContext.BaseDirectory` 解析）自动打开本仓库协议工作区，升级重新打包时须保留该改动。
 - 配置生成代码位于 `Server/Entity/Generate/Config`，协议生成代码位于 `Server/Entity/Generate/NetworkProtocol`；客户端协议输出目录由导出配置指向 `GameUnity/Assets/Scripts/HotFix/GameProto/Generate/NetworkProtocol`。
 - 配置运行时文件位于 `GameServer/Configs/`；配置源文件仍以仓库根目录 `GameConfig/` 为准。
 
@@ -38,7 +38,7 @@
 4. Source Generator 生成的 `Server/Entity/Generate/**`、协议导出产物和配置导出产物不得手改；应修改协议、配置源或模板后重新生成。
 5. `Fantasy.jsonc` 的 machine、process、world、scene、端口和数据库关系必须与实际部署拓扑一致；修改前先核对 fantasy skill 的 `references/configuration.md` 以及当前源码调用点。Scene 的 `id` 和 `type` 被消息处理器和实体 Id 依赖，上线后不要改。
 6. 协议修改必须同时核对 Outer/Inner 归属、服务端 Handler、客户端输出目录和导出结果；不要只改单侧生成代码。协议文件的 `option (NetworkProtocol)`、处理器的 `[Message("X")]` 必须与 `Fantasy.jsonc` 里的 Scene `type` 完全一致。
-7. 内网协议（`Inner/`）不能引用外网协议（`Outer/`）里定义的类型，需要共用的数据结构时在 `Inner/` 中另写一份。
+7. 内网协议（`Inner/`）默认使用 MemoryPack，现有内网 DTO 保持独立结构；确需嵌入外网（`Outer/`）类型时导出器会自动生成 `[MemoryPackAllowSerialize]` 与格式化器注册，须确保无循环引用、池化所有权清晰。
 8. 敏感信息、数据库连接字符串、运行时鉴权信息不得写入日志、报告或提交内容；`Fantasy.jsonc` 里的连接串写成 `${环境变量名}`。
 
 ## 验证入口

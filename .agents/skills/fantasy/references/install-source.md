@@ -78,11 +78,11 @@ Work/
 
 ## 3. Unity 项目
 
-DGame 已将 Unity 框架源码放在 `GameUnity/Assets/Scripts/HotFix/Fantasy-Next.Unity`。业务访问 `GameClient.Instance`，不再向 `manifest.json` 添加本地包。核对 `GameProto`、`GameLogic` 的 `csc.rsp` 和 `GameClient.FantasyAssemblyNames`，详见[DGame 启动链路](startup-unity.md)。
+DGame 已将 Unity 框架源码放在 `GameUnity/Assets/Scripts/HotFix/Fantasy-Next.Unity`，业务访问 `GameClient.Instance`，不向 `manifest.json` 添加本地包。核对 `GameProto`、`GameLogic` 的 `csc.rsp` 及热更程序集初始化，详见[DGame 启动链路](startup-unity.md)。
 
 ## 4. 升级
 
-升级本工程的源码副本时，逐项合并推送订阅、订阅优先分发与收发日志，再验证程序集初始化和收发。上面的 .NET 源码引用方式不用于重新安装已通过 NuGet 引入的 DGame 服务端。
+升级本工程的源码副本时，从上游 `Packages/Client/Unity` 直接覆盖同步即可（收发日志与推送监听均由 `GameClient` 基于原生 `Session` API 承接，框架目录无本地补丁），再验证程序集初始化、收发日志与推送重绑。上面的 .NET 源码引用方式不用于重新安装已通过 NuGet 引入的 DGame 服务端。
 
 ## 下一步
 

@@ -19,7 +19,7 @@ if (!await GameClient.Instance.ConnectAsync(address, port))
 ## 2. 收发与排查
 
 - 单向发送用 `GameClient.Instance.Send(message)`；RPC 用 `using var response = await GameClient.Instance.Call(request);`。完整的类型匹配、错误处理与数据拷贝见[业务示例](../../fantasy-unity/SKILL.md)。
-- 网络模块在首次连接前用 `RegisterMsgHandler<T>` 订阅一次，重连不重挂。已知推送若既无订阅也无原生处理器，连接会因协议错误断开。
+- 网络模块在首次连接前用 `RegisterMsgHandler<T>` 订阅一次，切服或重连自动重绑；已知推送既无订阅也无原生处理器时仅记警告并丢弃，不断开连接。
 - 连不上先检查 Authentication/Gate 地址和传输协议；能连上但收不到推送，再查协议是否已双端导出、热更程序集是否初始化、订阅是否早于收包。按任务选择回环或实际登录验证。
 
-[程序集与端口约定](../../../../GameUnity/AGENTS.md) · [协议导出](protocol-export.md) · [独立 .NET 客户端](startup-dotnet-client.md)
+[程序集与端口约定](../../../../GameUnity/AGENTS.md) · [客户端接收推送](client-message.md) · [协议导出](protocol-export.md) · [独立 .NET 客户端](startup-dotnet-client.md)

@@ -198,7 +198,7 @@ public override void OnInit()
 | `ErrRoamingVersionMismatch` | `100000010` | 路由版本已过期，或路由不在可迁移的状态 |
 | `ErrRoamingMigrateFailed` | `100000011` | 传送失败 |
 
-业务错误码直接给 `response.ErrorCode` 赋值，建议和框架错误码分开取值（比如都小于 `100000000`），客户端就能区分“业务拒绝”和“框架故障”。`ErrRpcFail` 只告诉对方出错了，要让客户端知道具体原因，就在 `Run` 里自己 `try/catch` 并设置业务错误码。
+业务错误码直接给 `response.ErrorCode` 赋值，建议和框架错误码分开取值（比如都小于 `100000000`），客户端就能区分“业务拒绝”和“框架故障”。DGame Unity 侧统一判断 `response.ErrorCode != 0` 后调用 `ShowTipsUI` 查文本表提示，见 [DGame Unity 客户端](../../fantasy-unity/SKILL.md)。`ErrRpcFail` 只告诉对方出错了，要让客户端知道具体原因，就在 `Run` 里自己 `try/catch` 并设置业务错误码。
 
 | 处理器 | `Run` 抛异常时 | 对方看到什么 |
 |--------|---------------|-------------|
@@ -209,7 +209,7 @@ public override void OnInit()
 
 处理器里发起内网调用时的失败（超时、连接断开等），见 [服务器间通信](inner-messaging.md)。这些异常在 RPC 处理器里没被捕获的话，最终也会变成给上游的 `ErrRpcFail`。
 
-> 服务端收到已知协议却没有原生处理器时，报 `Found Unhandled Message` 并断开该连接；内网连接也会受影响。DGame Unity 对已知推送优先查业务订阅，再查原生 Handler；两者皆无才断线。分别检查服务端的 Scene 归属/处理器初始化、Unity 网络模块是否在首次连接前注册。
+> 服务端收到已知协议却没有原生处理器时，报 `Found Unhandled Message` 并断开该连接；内网连接也会受影响。客户端收到已知推送但既无原生 `Message<T>` 处理器也无 `Session.On<T>` 监听时，仅记 `Found Unhandled Message` 警告并丢弃，不断开连接；详见 [客户端接收服务器推送](client-message.md)。分别检查服务端的 Scene 归属/处理器初始化、Unity 网络模块是否在首次连接前注册。
 
 ## 相关文档
 

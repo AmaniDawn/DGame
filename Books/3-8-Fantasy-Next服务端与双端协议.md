@@ -81,8 +81,8 @@ flowchart LR
 ```
 
 - [Outer](../GameServer/Tools/ProtocolExport/NetworkProtocol/Outer) 使用 ProtoBuf。文件头 `option (NetworkProtocol)` 声明目标 Scene；`// IRequest,响应名` 与 `// IResponse` 成对，`// IMessage` 是单向消息。已有字段保留编号，切勿复用删除字段的编号。
-- [Inner](../GameServer/Tools/ProtocolExport/NetworkProtocol/Inner) 使用 MemoryPack。例：`GateToGame.proto` 的范围是 `"Gate,Game"`，建房使用 `IPeerRequest / IPeerResponse`。Inner 不引用 Outer 的 DTO：在边界显式复制成员，避免穿透两种序列化布局。
-- Windows 桌面入口实际叫 [Fantasy-Next.ProtocolEditor.exe](../GameServer/Tools/ProtocolEditor/Fantasy-Next.ProtocolEditor.exe)。它与命令行导出共用协议工具逻辑。以 [launchSettings.json](../GameServer/Tools/ProtocolExport/ProtocolExport/Properties/launchSettings.json) 同一份源同时产生 `s:cs` 与 `c:cs` 输出；保留 `Outer.Cache`、`Inner.Cache` 维护稳定的协议号。
+- [Inner](../GameServer/Tools/ProtocolExport/NetworkProtocol/Inner) 使用 MemoryPack。例：`GateToGame.proto` 的范围是 `"Gate,Game"`，建房使用 `IPeerRequest / IPeerResponse`。导出工具支持 Inner 嵌入 Outer 消息并自动注册序列化格式化器；本仓库现有房间协议仍在边界显式复制成员，保持内外网结构解耦。
+- Windows 桌面入口是单文件程序 [Fantasy-Next.ProtocolEditor.exe](../GameServer/Tools/ProtocolEditor/Fantasy-Next.ProtocolEditor.exe)，与命令行导出共用协议工具逻辑，双击启动会自动打开本仓库协议工作区。以 [launchSettings.json](../GameServer/Tools/ProtocolExport/ProtocolExport/Properties/launchSettings.json) 同一份源同时产生 `s:cs` 与 `c:cs` 输出；保留 `Outer.Cache`、`Inner.Cache` 维护稳定的协议号。
 
 需要**实际更新两端生成物**时，在下列目录运行。仅阅读手册或检查连接无需导出：
 
@@ -134,46 +134,59 @@ public static class RoomPeerExample
 下面两个类型放在同一个**客户端独立示例**中。推送和建房回包进入同一个快照更新点。示例教学用；项目已有 [RoomNetMgr](../GameUnity/Assets/Scripts/HotFix/GameLogic/NetworkMgr/RoomNetMgr.cs)，实际接入应扩展已有订阅，避免重复通知。
 
 ```csharp
-using System.Collections.Generic;
-using Fantasy;
-using Fantasy.Tasks;
-
-namespace GameLogic
+// GameLogic/NetworkMgr/
+public sealed class RosterNetMgr : DataCenterModule<RosterNetMgr>
 {
-    public sealed class RosterNetMgr : DataCenterModule<RosterNetMgr>
+    public override void OnInit()
     {
-        public override void OnInit() =>
-            GameClient.Instance.RegisterMsgHandler<G2C_RoomPlayerInfoChangedNotify>(
-                n => RosterDataMgr.Instance.Copy(n.RoomInfo, n.PlayerInfos));
-
-        public async FTask<bool> CreateRoom(int capacity)
-        {
-            var request = C2G_CreateRoomRequest.Create();
-            request.PlayerCount = capacity;
-            using var response = await GameClient.Instance.Call(request);
-            if (response is not G2C_CreateRoomResponse room || room.ErrorCode != 0)
-                return false;
-            RosterDataMgr.Instance.Copy(room.RoomInfo, room.PlayerInfos);
-            return true;
-        }
+        GameClient.Instance.RegisterMsgHandler<G2C_RoomPlayerInfoChangedNotify>(OnRosterNotify);
     }
 
-    public sealed class RosterDataMgr : DataCenterModule<RosterDataMgr>
+    public async FTask CreateRoomRequest(int capacity)
     {
-        private readonly List<ulong> ids = new List<ulong>();
-        public IReadOnlyList<ulong> Members => ids;
-        public int RoomId { get; private set; }
+        var req = C2G_CreateRoomRequest.Create();
+        req.PlayerCount = capacity;
+        using var res = await GameClient.Instance.Call(req);
+        OnCreateRoomResponse(res);
+    }
 
-        public void Copy(CSRoomInfo room, List<CSRoomPlayerInfo> members)
+    private void OnCreateRoomResponse(IResponse msg)
+    {
+        if (msg is not G2C_CreateRoomResponse room)
         {
-            RoomId = room?.RoomId ?? 0;
-            ids.Clear();
-            if (room == null || members == null) return;
-            foreach (var member in members)
-                if (member != null) ids.Add(member.RoleId);
+            return;
         }
 
-        public override void OnRoleLogout() => Copy(null, null);
+        if (room.ErrorCode != 0)
+        {
+            GameModule.UIModule.ShowTipsUI(room.ErrorCode);
+            return;
+        }
+
+        RosterDataMgr.Instance.Copy(room.RoomInfo, room.PlayerInfos);
+        GameEvent.Get<IRoomLogicEvent>().OnRoomDataChange();
+    }
+
+    private void OnRosterNotify(G2C_RoomPlayerInfoChangedNotify notice)
+    {
+        RosterDataMgr.Instance.Copy(notice.RoomInfo, notice.PlayerInfos);
+        GameEvent.Get<IRoomLogicEvent>().OnRoomDataChange();
+    }
+}
+
+// GameLogic/DataMgr/：只拷贝需要保留的字段，OnRoleLogout 时清空
+public sealed class RosterDataMgr : DataCenterModule<RosterDataMgr>
+{
+    public int RoomId { get; private set; }
+
+    public void Copy(CSRoomInfo room, List<CSRoomPlayerInfo> members)
+    {
+        // 拷贝业务字段，不直接保存 room / members 引用
+    }
+
+    public override void OnRoleLogout()
+    {
+        Copy(null, null);
     }
 }
 ```
@@ -184,7 +197,7 @@ namespace GameLogic
 | --- | --- |
 | 复制旧启动入口，依赖扫描 DLL 注册类型 | 打开 Main/Program.cs，逐一初始化三个生成类，再启动 Host。 |
 | 用旧地址路由 API 或子场景描述房间 | 以 `Scene.PeerMessenger.Call` 路由到 Game 的 PeerId；从目标 Scene 取房间组件。 |
-| Unity 为每条推送写一个转发 Handler | 在已激活模块的 `OnInit` 注册一次；本项目的业务订阅优先，无订阅才走原生处理器。 |
+| Unity 为每条推送写一个转发 Handler | 在已激活模块的 `OnInit` 中调用 `RegisterMsgHandler<T>` 注册一次，切服/重连自动重绑，与原生 `Message<T>` 处理器可共存。 |
 | 连接成功就显示登录成功，或看到 Req 就用 Call | 等对应 RPC 类型与错误码；单向 `IMessage` 用 `Send`。 |
 | 修改生成代码、清空 Cache 再试 | 回到协议源和导出配置，看两端 opcode、Scene 名称与初始化器，再复现。 |
 

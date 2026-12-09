@@ -41,7 +41,7 @@ message G2C_RoomPlayerInfoChangedNotify // IMessage
 }
 ```
 
-`ErrorCode` 由导出器生成。文件头的 `option (NetworkProtocol)` 要包含实际处理协议的 Scene，如 `"Gate"`。推送沿用发送方前缀，如 `G2C_`、`S2C_`。Inner 不引用 Outer 数据类型；需要时定义对应的内部数据结构。
+`ErrorCode` 由导出器生成。文件头的 `option (NetworkProtocol)` 要包含实际处理协议的 Scene，如 `"Gate"`。推送沿用发送方前缀，如 `G2C_`、`S2C_`。Inner 可嵌入 Outer 类型，导出器会自动处理序列化，见 [网络协议定义](../fantasy/references/protocol.md)；现有独立内部结构保持现状即可。
 
 从仓库根目录执行（会更新两端生成物和协议缓存）：
 
@@ -52,26 +52,39 @@ dotnet run
 
 工具的 `Properties/launchSettings.json` 已配置服务端 `GameServer/Server/Entity/Generate/NetworkProtocol` 和 Unity `GameUnity/Assets/Scripts/HotFix/GameProto/Generate/NetworkProtocol`。核对双端生成差异及 `Outer.Cache` / `Inner.Cache`；不要手改生成的 C#。已有协议改变接口类型时先评估 OpCode 兼容性，不要直接重建整份缓存。
 
-## 2. Unity 客户端：发送 RPC
+## 2. Unity 客户端：发送 RPC 与处理响应
 
-这个示例把建房结果变成可长期保存的值：成功返回房间 ID，连接无效或业务失败返回 null。参数 `capacity` 是申请的容量，回包中的 `PlayerCount` 是当时房间内的实际人数。
+请求方法写成无返回值的 `async FTask XxxRequest`，响应交给 `void OnXxxResponse` 处理，写入 `XxxDataMgr` 后通过 `GameEvent` 分发，不通过异步返回值返回消息：
 
 ```csharp
-// XxxNetMgr 中的方法，位于 namespace GameLogic；使用 Fantasy 和 Fantasy.Tasks。
-public async FTask<int?> CreateRoomAsync(int capacity)
+// GameLogic/NetworkMgr/ 中的 XxxNetMgr
+public async FTask CreateRoomRequest(int capacity)
 {
-    var request = C2G_CreateRoomRequest.Create();
-    request.PlayerCount = capacity;
+    var req = C2G_CreateRoomRequest.Create();
+    req.PlayerCount = capacity;
+    using var res = await GameClient.Instance.Call(req);
+    OnCreateRoomResponse(res);
+}
 
-    using var response = await GameClient.Instance.Call(request);
-    if (response is not G2C_CreateRoomResponse room || room.ErrorCode != 0)
-        return null;
+private void OnCreateRoomResponse(IResponse msg)
+{
+    if (msg is not G2C_CreateRoomResponse res)
+    {
+        return;
+    }
 
-    return room.RoomInfo?.RoomId;
+    if (res.ErrorCode != 0)
+    {
+        GameModule.UIModule.ShowTipsUI(res.ErrorCode);
+        return;
+    }
+
+    RoomRosterDataMgr.Instance.SaveSnapshot(res.RoomInfo, res.PlayerInfos);
+    GameEvent.Get<IRoomRosterEvent>().OnRoomRosterUpdated();
 }
 ```
 
-单向消息同样用 `Create()` 填字段，但调用 `GameClient.Instance.Send(message)`。不要把请求、响应或推送对象本身留给稍后打开的界面。
+非零 `ErrorCode` 统一通过 `GameModule.UIModule.ShowTipsUI(res.ErrorCode); return;` 由 `TextConfigMgr` 自动查文本配置表提示，不要在客户端硬编码 `ErrorCode == 1001` 等逐条分支。单向消息同样用 `Create()` 填字段后调 `GameClient.Instance.Send(message)`。不要把请求、响应或推送对象留给界面。
 
 ## 3. 服务端：Gate 调用 Game
 
@@ -134,31 +147,22 @@ static void NotifyRoom(Session target, int roomId, IReadOnlyList<ulong> memberId
 }
 ```
 
-**Unity** 在网络模块 `XxxNetMgr.OnInit` 中注册一次，切服或重连无需重挂。回调只把人数写入数据模块 `XxxDataMgr`，回调返回后仍能读取这个值：
+**Unity** 在 `XxxNetMgr.OnInit`（`Assets/Scripts/HotFix/GameLogic/NetworkMgr/`）注册一次推送，切服/重连自动重绑，未处理推送仅记警告不断线；回调写入 `XxxDataMgr`（`Assets/Scripts/HotFix/GameLogic/DataMgr/`）并经 `GameEvent` 通知：
 
 ```csharp
-using Fantasy;
-
-namespace GameLogic
+public override void OnInit()
 {
-    public sealed class RoomCountNetMgr : DataCenterModule<RoomCountNetMgr>
-    {
-        public override void OnInit()
-        {
-            GameClient.Instance.RegisterMsgHandler<G2C_RoomPlayerInfoChangedNotify>(
-                notice => RoomCountDataMgr.Instance.SetPlayerCount(notice.PlayerCount));
-        }
-    }
+    GameClient.Instance.RegisterMsgHandler<G2C_RoomPlayerInfoChangedNotify>(OnRoomCountNotify);
+}
 
-    public sealed class RoomCountDataMgr : DataCenterModule<RoomCountDataMgr>
-    {
-        public int PlayerCount { get; private set; }
-        public void SetPlayerCount(int count) => PlayerCount = count;
-    }
+private void OnRoomCountNotify(G2C_RoomPlayerInfoChangedNotify notice)
+{
+    RoomCountDataMgr.Instance.SetPlayerCount(notice.PlayerCount);
+    GameEvent.Get<IRoomRosterEvent>().OnRoomRosterUpdated();
 }
 ```
 
-需要同时保存房间和玩家列表时，见 [Unity 技能内的完整快照示例](../fantasy-unity/SKILL.md)。
+完整范例见 [DGame Unity 客户端](../fantasy-unity/SKILL.md)。
 
 ## 5. 验证
 

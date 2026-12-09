@@ -68,7 +68,43 @@ namespace GameLogic
         /// </summary>
         private const int HeartBeatTimeOut = 3000;
 
+        private abstract class PushSlot
+        {
+            public abstract void Bind(Session session);
+            public abstract void Unbind(Session session);
+        }
+
+        private sealed class PushSlot<T> : PushSlot where T : IMessage, new()
+        {
+            private Action<T> m_handlers;
+            private readonly Action<Session, T> m_callback;
+
+            public PushSlot()
+            {
+                m_callback = OnMessage;
+            }
+
+            private void OnMessage(Session _, T message) => m_handlers?.Invoke(message);
+
+            public void Add(Action<T> handler)
+            {
+                m_handlers -= handler;
+                m_handlers += handler;
+            }
+
+            public bool Remove(Action<T> handler)
+            {
+                m_handlers -= handler;
+                return m_handlers == null;
+            }
+
+            public override void Bind(Session session) => session.On(m_callback);
+
+            public override void Unbind(Session session) => session.Off(m_callback);
+        }
+
         private ClientConnectWatcher m_clientConnectWatcher;
+        private readonly Dictionary<Type, PushSlot> m_pushSlots = new();
         private string m_lastAddress = string.Empty;
         private int m_lastPort;
         private float m_lastLogDisconnectErrTime;
@@ -98,8 +134,8 @@ namespace GameLogic
         protected override void OnInit()
         {
             m_clientConnectWatcher = new ClientConnectWatcher(this);
-            MessageLogger.OnSendMessage += OnSendMessage;
-            MessageLogger.OnReceiveMessage += OnReceiveMessage;
+            Session.MessageSending += OnSendMessage;
+            Session.MessageReceived += OnReceiveMessage;
         }
 
         private void OnSendMessage(Session session, IMessage message)
@@ -244,6 +280,7 @@ namespace GameLogic
                 // 连接失败或超时会抛出异常
                 var session = await Session.Connect($"{address}:{port}", ProtocolType, heartbeatInterval: HeartBeatInterval, heartbeatTimeout: HeartBeatInterval + HeartBeatTimeOut);
                 m_session = session;
+                BindPushHandlers(session);
                 session.Disconnected += OnConnectDisconnect;
                 OnConnectComplete();
                 return true;
@@ -258,14 +295,6 @@ namespace GameLogic
             {
                 m_connecting = false;
             }
-        }
-
-        /// <summary>
-        /// 开启心跳检测
-        /// <remarks>心跳在连接时已经由框架启动，这里只保留给原有调用方。</remarks>
-        /// </summary>
-        public void StartHeartbeat()
-        {
         }
 
         /// <summary>
@@ -453,19 +482,76 @@ namespace GameLogic
         protected override void OnDestroy()
         {
             Disconnect();
-            MessageLogger.OnSendMessage -= OnSendMessage;
-            MessageLogger.OnReceiveMessage -= OnReceiveMessage;
-            Client.ClearMsgHandlers();
+            Session.MessageSending -= OnSendMessage;
+            Session.MessageReceived -= OnReceiveMessage;
+            m_pushSlots.Clear();
+        }
+
+        private void BindPushHandlers(Session session)
+        {
+            foreach (var slot in m_pushSlots.Values)
+            {
+                slot.Bind(session);
+            }
         }
 
         /// <summary>
-        /// 注册服务器推送消息的处理回调
+        /// 注册服务器推送消息的处理回调（跨 Session 生效，切服或重连后自动重新绑定到新 Session；重复注册同一回调自动去重）。
         /// </summary>
         /// <typeparam name="T">推送消息的类型</typeparam>
         /// <param name="handler">消息处理回调。回调执行完后消息会被框架回收，不要保存传进来的消息对象。</param>
-        public void RegisterMsgHandler<T>(Action<T> handler) where T : IMessage
+        public void RegisterMsgHandler<T>(Action<T> handler) where T : IMessage, new()
         {
-            Client.RegisterMsgHandler(handler);
+            if (handler == null)
+            {
+                return;
+            }
+
+            var messageType = typeof(T);
+            if (!m_pushSlots.TryGetValue(messageType, out var baseSlot))
+            {
+                var newSlot = new PushSlot<T>();
+                newSlot.Add(handler);
+                m_pushSlots.Add(messageType, newSlot);
+
+                if (CheckSessionIsValid())
+                {
+                    newSlot.Bind(m_session);
+                }
+
+                return;
+            }
+
+            ((PushSlot<T>)baseSlot).Add(handler);
+        }
+
+        /// <summary>
+        /// 取消通过 <see cref="RegisterMsgHandler{T}"/> 注册的服务器推送回调。
+        /// </summary>
+        /// <typeparam name="T">推送消息的类型</typeparam>
+        /// <param name="handler">注册时传入的同一委托。</param>
+        public void UnregisterMsgHandler<T>(Action<T> handler) where T : IMessage, new()
+        {
+            if (handler == null)
+            {
+                return;
+            }
+
+            var messageType = typeof(T);
+            if (!m_pushSlots.TryGetValue(messageType, out var baseSlot))
+            {
+                return;
+            }
+
+            var slot = (PushSlot<T>)baseSlot;
+            if (slot.Remove(handler))
+            {
+                m_pushSlots.Remove(messageType);
+                if (CheckSessionIsValid())
+                {
+                    slot.Unbind(m_session);
+                }
+            }
         }
 
         /// <summary>

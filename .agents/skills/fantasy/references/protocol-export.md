@@ -49,19 +49,13 @@ dotnet run
 
 ## 5. ProtocolEditor
 
-`GameServer/Tools/ProtocolEditor` 是一个桌面编辑器，直接引用 ProtocolExport 工程，导出结果和命令行完全一致。比命令行多的是：
+`GameServer/Tools/ProtocolEditor/Fantasy-Next.ProtocolEditor.exe` 是预打包的桌面协议编辑器（单文件可执行程序，本仓库不放编辑器源码工程），与命令行 `ProtocolExport` 共用同一套解析、校验和导出逻辑。比命令行多的是：
 
 - `.proto` 语法高亮、接口补全、查找替换；
 - 实时检查，包括导出工具不查的问题：响应名是否存在、RoamingType 是否定义、Outer 和 Inner 是否重名；
 - 用表格编辑 `RoamingType.conf`，在界面里配置多个导出目标，设置保存在工作区的 `ProtocolEditor.json`。
 
-```bash
-dotnet run --project GameServer/Tools/ProtocolEditor/ProtocolEditor.csproj   # 需要 .NET 10 SDK
-```
-
-启动后打开协议根目录作为工作区，比如 `GameServer/Tools/ProtocolExport/NetworkProtocol`，缺少 `Outer`、`Inner`、`RoamingType.conf` 时可以一键创建。保存 `Ctrl+S`，导出 `F5`。
-
-要发给团队成员，可以执行 `GameServer/Tools/ProtocolEditor/build-app.sh [平台]` 打包。产物在 `GameServer/Tools/ProtocolEditor/bin/Release/app/`，macOS 生成 `.app`，目标机器要装 .NET 运行时。
+直接双击运行即可，启动时会自动打开本仓库协议工作区，无需手动选择目录。保存 `Ctrl+S`，导出 `F5`。升级重新打包时须保留该相对工作区逻辑。
 
 ## 相关文档
 

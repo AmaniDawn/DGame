@@ -11,8 +11,7 @@ using Fantasy.Tasks;
 
 namespace Fantasy.Network
 {
-
-    public sealed class MessageDispatcher : IAssemblyLifecycle
+    internal sealed class MessageDispatcher : IAssemblyLifecycle
     {
         private Session _session;
     
@@ -170,42 +169,28 @@ namespace Fantasy.Network
         }
 
         /// <summary>
-        /// 推送优先交给客户端订阅，没有订阅时交给原生处理器。
+        /// 把收到的消息交给处理器。处理器委托自己完成反序列化，所以有处理器时只查这一次表。
         /// </summary>
         internal void MessageHandler(Session session, NetworkPackStream packStream)
         {
             var protocolCode = packStream.ProtocolCode;
-            var known = _opCodeDictionary.TryGetValue(protocolCode, out var type);
 
-            // DGame 本地改动：两个分支互斥，各自负责一次反序列化、收包日志和消息回收。
-            if (known && Client.TryGetPushHandlers(type, out var subscribers))
-            {
-                var message = session.ProtoBufSerialize.Deserialize(type, packStream);
-                try
-                {
-                    MessageLogger.RaiseReceive(session, message);
-                    subscribers(message);
-                }
-                finally
-                {
-                    if (message.AutoReturn)
-                    {
-                        message.Dispose();
-                    }
-                }
-                return;
-            }
-
+            // 有处理器时，Message<T>.Handle 跑完后会用同一份消息通知 Session.On 的监听者，这里不用再管。
             if (_messageHandlerDictionary.TryGetValue(protocolCode, out var handler))
             {
                 handler(session, packStream.RpcId, packStream).Coroutine();
                 return;
             }
 
-            // 不认识的协议直接忽略，认识但没人处理的仍然抛异常。
-            if (known)
+            if (session.MessageListener.TryNotify(protocolCode, packStream))
             {
-                throw new InvalidOperationException($" Found Unhandled Message: {type.FullName}");
+                return;
+            }
+
+            // 没人处理时才查类型：不认识的协议直接忽略，认识的打警告。
+            if (_opCodeDictionary.TryGetValue(protocolCode, out var type))
+            {
+                Log.Warning($"Found Unhandled Message: {type.FullName}，既没有 Message<T> 处理器，也没有 Session.On 监听。");
             }
         }
     }

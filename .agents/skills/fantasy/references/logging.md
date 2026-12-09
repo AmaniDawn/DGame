@@ -106,7 +106,7 @@ Fantasy.Host.Run(args, log);
 // Host.Run 返回时服务器已经关闭，using 结束时 Dispose 刷新日志。
 ```
 
-接上之后，`ILog.Info` 收到的第一条日志就是启动摘要（`Fantasy Next 1.0.0 ...` 那几行），看到它就说明生效了。
+接上之后，`ILog.Info` 收到的第一条日志就是框架启动摘要，看到它就说明生效了。
 
 > **注意**：Serilog 命名空间里也有一个静态类 `Log`。同一个文件里同时 `using Fantasy;` 和 `using Serilog;` 时，`Log.Info(...)` 会有歧义，业务代码里写 `Fantasy.Log.Info(...)`，或者别同时引入这两个命名空间。
 
@@ -146,7 +146,7 @@ public sealed class WebHttpLifecycle : HttpLifecycle
 | 默认实现 | `ConsoleLog` | `ConsoleLog` | `UnityLog`，输出到 Unity Console |
 | 注册入口 | `Host.Run(args, log)` | `Client.Run(..., log)` / `Client.Start(log)` | `Client.Start(log)` |
 
-DGame 在 `GameClient.InitAsync` 内用 `Client.Start(new DGameFantasyLog())` 将框架日志转入 `DLogger`；业务消息收发日志另走本地 `MessageLogger`，它不是业务订阅接口。
+DGame 在 `GameClient.InitAsync` 内用 `Client.Start(new DGameFantasyLog())` 将框架日志转入 `DLogger`；业务消息收发日志通过上游静态事件 `Session.MessageSending` / `Session.MessageReceived` 在 `GameClient` 中统一输出，它不是业务订阅接口。
 
 客户端启动方式见 [启动 .NET 客户端](startup-dotnet-client.md)、[启动 Unity 客户端](startup-unity.md)。
 

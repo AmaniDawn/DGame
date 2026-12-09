@@ -13,7 +13,7 @@
       <PackageReference Include="Spectre.Console" Version="0.57.2" />
       <PackageReference Include="System.CommandLine" Version="3.0.0" />
       <!-- OpCodeType 的分段常量来自框架包，与服务端引用同一个版本。 -->
-      <PackageReference Include="Fantasy-Next.Server" Version="1.0.3" ExcludeAssets="analyzers;build;buildTransitive" />
+      <PackageReference Include="Fantasy-Next.Server" Version="1.0.5" ExcludeAssets="analyzers;build;buildTransitive" />
     </ItemGroup>
 
     <ItemGroup>

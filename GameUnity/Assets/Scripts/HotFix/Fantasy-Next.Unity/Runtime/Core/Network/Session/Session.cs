@@ -23,26 +23,31 @@ namespace Fantasy
         
         private static readonly byte[] PingPacket = CreatePingPacket();
         public readonly Dictionary<long, FTask<IResponse>> Callback = new();
-    
+        
         public long Id { get; private set; }
         
         // 以下供 Inspector 显示用。
         public string RemoteAddress { get; private set; }
+        
+        /// <summary>
+        /// 消息分发器
+        /// </summary>
+        internal MessageDispatcher MessageDispatcher;
+    
+        /// <summary>
+        /// On / Off 注册的推送监听表
+        /// </summary>
+        internal MessageListener MessageListener;
+
+        /// <summary>
+        /// 消息调度器
+        /// </summary>
+        private ClientMessageScheduler _messageScheduler;
     
         /// <summary>
         /// ProtoBuf序列化器
         /// </summary>
         public ProtoBufSerialize ProtoBufSerialize { get; private set; }
-    
-        /// <summary>
-        /// 消息分发器
-        /// </summary>
-        public MessageDispatcher MessageDispatcher { get; private set; }
-    
-        /// <summary>
-        /// 消息调度器
-        /// </summary>
-        private ClientMessageScheduler MessageScheduler { get; set; }
     
         public bool IsDisposed => Id == 0;
 
@@ -53,6 +58,37 @@ namespace Fantasy
         /// </summary>
         public event Action<Session, SessionDisconnectReason> Disconnected;
         
+        /// <summary>
+        /// 所有 Session 发出消息前触发（Send 和 Call），用于统一打印日志。回调返回后消息可能被回收，不要在回调之外持有它。
+        /// </summary>
+        public static event Action<Session, IMessage> MessageSending;
+
+        /// <summary>
+        /// 所有 Session 收到消息（推送和 RPC 回应）并反序列化后、交给处理器前触发。没人处理的推送不会反序列化，也不会触发。
+        /// </summary>
+        public static event Action<Session, IMessage> MessageReceived;
+        
+        private void RaiseMessageSending(IMessage message) => Raise(MessageSending, message);
+        internal void RaiseMessageReceived(IMessage message) => Raise(MessageReceived, message);
+
+        private void Raise(Action<Session, IMessage> handlers, IMessage message)
+        {
+            if (handlers == null)
+            {
+                return;
+            }
+
+            try
+            {
+                handlers(this, message);
+            }
+            catch (Exception e)
+            {
+                // 日志回调的异常不能影响消息收发。
+                Log.Error(e);
+            }
+        }
+
         /// <summary>
         /// 带原因的断开，只记录第一个非 Local 的原因。
         /// </summary>
@@ -67,6 +103,18 @@ namespace Fantasy
         }
 
         #region Heartbeat
+
+        private const int PingSampleCount = 4;
+        private readonly int[] _pingSamples = new int[PingSampleCount];
+        private int _pingSampleIndex;
+        private int _pingSampleSize;
+        private int _pingSampleTotal;
+        private uint _pingId;
+        private long _pingSentAt;
+        private bool _pingPending;
+
+        /// <summary>Estimated one-way latency in milliseconds, averaged over the last four heartbeats.</summary>
+        public int PingMilliseconds { get; private set; }
 
         private static byte[] CreatePingPacket()
         {
@@ -112,7 +160,27 @@ namespace Fantasy
             // 流发送完会被网络层归还到池里，不能缓存流本身，所以缓存的是包的内容。
             var packStream = NetworkBufferPool.Rent(NetworkStreamSource.Pack);
             packStream.Write(PingPacket, 0, PingPacket.Length);
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(
+                packStream.GetBuffer().AsSpan(Packet.RpcIdLocation), ++_pingId);
+            _pingSentAt = Helper.TimeHelper.TickCount64;
+            _pingPending = true;
             _network.Send(packStream);
+        }
+
+        internal void OnPingResponse(uint pingId)
+        {
+            if (!_pingPending || pingId != _pingId)
+            {
+                return;
+            }
+
+            _pingPending = false;
+            var sample = (int)((Helper.TimeHelper.TickCount64 - _pingSentAt) / 2);
+            _pingSampleTotal += sample - _pingSamples[_pingSampleIndex];
+            _pingSamples[_pingSampleIndex] = sample;
+            _pingSampleIndex = (_pingSampleIndex + 1) % PingSampleCount;
+            _pingSampleSize = Math.Min(_pingSampleSize + 1, PingSampleCount);
+            PingMilliseconds = _pingSampleTotal / _pingSampleSize;
         }
 
         #endregion
@@ -233,7 +301,7 @@ namespace Fantasy
 
             try
             {
-                MessageScheduler.Scheduler(receivePackStream);
+                _messageScheduler.Scheduler(receivePackStream);
             }
             catch (Exception e)
             {
@@ -242,6 +310,25 @@ namespace Fantasy
                 Log.Error(e);
                 Dispose(SessionDisconnectReason.ProtocolError);
             }
+        }
+
+        /// <summary>
+        /// 监听服务器在这个 Session 上推送的消息，不用写 Message&lt;T&gt; 子类；和 Message&lt;T&gt; 处理器可以同时存在。只能在主线程调用。
+        /// 消息在回调返回后会被回收，不要在回调之外持有它。Session 释放时监听自动清空，重连得到的新 Session 需要重新注册。
+        /// </summary>
+        public void On<T>(Action<Session, T> handler) where T : IMessage, new()
+        {
+            Client.CheckMainThread();
+            MessageListener?.Add(handler);
+        }
+
+        /// <summary>
+        /// 取消 <see cref="On{T}"/> 注册的监听。只能在主线程调用。
+        /// </summary>
+        public void Off<T>(Action<Session, T> handler) where T : IMessage, new()
+        {
+            Client.CheckMainThread();
+            MessageListener?.Remove(handler);
         }
 
         /// <summary>
@@ -263,9 +350,7 @@ namespace Fantasy
                 return;
             }
 
-            // DGame 本地改动：通知消息日志的监听者。
-            MessageLogger.RaiseSend(this, message);
-
+            RaiseMessageSending(message);
             _network.Send(rpcId, message);
         }
 
@@ -290,12 +375,10 @@ namespace Fantasy
 
             var rpcId = ++_rpcId;
             Callback.Add(rpcId, task);
+            RaiseMessageSending(request);
 
             try
             {
-                // DGame 本地改动：通知消息日志的监听者。
-                MessageLogger.RaiseSend(this, request);
-
                 _network.Send(rpcId, request);
             }
             catch (Exception error)

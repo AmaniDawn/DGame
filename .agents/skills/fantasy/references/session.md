@@ -118,7 +118,7 @@ var session = await Session.Connect(
 
 本节适用于机器人、压测和桌面工具。按[独立客户端入口](startup-dotnet-client.md)在本进程初始化，使用 `Session.Connect(endpoint, NetworkProtocolType.KCP)`。要测试房间业务，先完成 Authentication 认证和 Gate 登录，再通过 Gate 会话发送 Outer 请求。
 
-独立工具可使用生成的 Session 扩展或原生 `session.Call(request)`，响应由调用方释放。服务器推送用原生无参 `[Message]`、直接继承 `Message<T>`；处理器在 Session 线程执行，交给其他线程前拷贝字段。DGame Unity 的业务入口见下一节。
+独立工具可使用生成的 Session 扩展或原生 `session.Call(request)`，响应由调用方释放。服务器推送用原生无参 `[Message]`（`Message<T>`）或 `session.On<T>` 监听，回调在 Session 线程执行，交给其他线程前拷贝字段，见 [客户端接收服务器推送](client-message.md)。DGame Unity 的业务入口见下一节。
 
 ### 断线与关闭
 
@@ -131,7 +131,7 @@ session.Disconnected += (s, reason) =>
     if (reason != SessionDisconnectReason.Local)
     {
         // 不是自己断开的，可以重连：重新 Session.Connect 得到一个新的 Session。
-        // 旧 Session 上订阅的事件、等待中的 Call 不会转移过去，要重新订阅。
+        // 旧 Session 上订阅的事件、session.On 注册的监听、等待中的 Call 不会转移过去，要重新订阅。
     }
 };
 
@@ -151,14 +151,15 @@ await Session.CloseAll();    // 断开所有
 
 ## 5. DGame Unity 客户端
 
-- `GameClient` 在 Unity 主线程管理连接、心跳和重连。单向消息用 `GameClient.Instance.Send(message)`；RPC 用 `using var response = await GameClient.Instance.Call(request);`，检查返回类型与 `ErrorCode`。
-- 网络模块 `XxxNetMgr` 在 `OnInit` 调用 `GameClient.Instance.RegisterMsgHandler<T>(回调)`，回调把需要保留的数据写入 `XxxDataMgr`。订阅不随 Session 断开而清空；推送在回调返回后按 `AutoReturn` 回收，数据模块不能保留池化对象。
+- `GameClient` 在 Unity 主线程管理连接、心跳和重连。单向消息用 `GameClient.Instance.Send(message)`；RPC 在 `XxxNetMgr` 中写成无返回值的 `async FTask XxxRequest` + `void OnXxxResponse` 处理响应，检查返回类型与 `ErrorCode`、写入 `XxxDataMgr` 后经 `GameEvent` 分发，不通过 `FTask<T>` 直接返回消息。
+- 网络模块 `XxxNetMgr` 在 `OnInit` 调用 `GameClient.Instance.RegisterMsgHandler<T>(回调)`，回调把需要保留的数据写入 `XxxDataMgr`。切服/重连由 `GameClient` 自动重绑到新 Session；推送在回调返回后按 `AutoReturn` 回收，数据模块不能保留池化对象。
 - 例如房间推送与建房 RPC 都可能携带池化玩家列表。复制每个玩家的 `RoleId` 到自己拥有的列表，不要保存协议列表本身。
 
 ## 相关文档
 
 - [协议导出工具](protocol-export.md)：生成的扩展方法
-- [消息处理器](message-handler.md)
+- [消息处理器](message-handler.md)：服务器端的处理器
+- [客户端接收服务器推送](client-message.md)：`Message<T>`、`session.On/Off` 与 `Session.MessageSending/MessageReceived`
 - [Entity 实体与组件](entity.md)：Session 组件
 - [漫游与传送](roaming.md)
 - [HTTP 服务](http.md)

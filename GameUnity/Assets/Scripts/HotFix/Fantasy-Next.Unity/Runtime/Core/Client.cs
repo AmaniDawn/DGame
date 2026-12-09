@@ -1,7 +1,5 @@
 using System;
-using System.Collections.Generic;
 using System.Threading.Tasks;
-using Fantasy.Network;
 
 // ReSharper disable UnusedMember.Global
 // ReSharper disable InconsistentNaming
@@ -24,44 +22,6 @@ namespace Fantasy
         /// 在菜单 Fantasy → 程序集注册 里注册的程序集全部初始化完成的 Task。Client.Start 时开始，Session.Connect 会先等它。
         /// </summary>
         public static Task Initialized { get; private set; } = Task.CompletedTask;
-
-        // DGame 本地改动：推送订阅属于客户端，认证、Gate 和重连创建的 Session 共用。
-        private static readonly Dictionary<Type, Action<IMessage>> PushHandlers = new();
-
-        /// <summary>订阅指定类型的服务器推送。回调同步执行，返回后不要保留消息对象。</summary>
-        public static void RegisterMsgHandler<T>(Action<T> handler) where T : IMessage
-        {
-            CheckMainThread();
-            if (handler == null)
-            {
-                return;
-            }
-
-            PushHandlers.TryGetValue(typeof(T), out var handlers);
-            PushHandlers[typeof(T)] = handlers + Invoke;
-
-            void Invoke(IMessage message)
-            {
-                try
-                {
-                    handler((T)message);
-                }
-                catch (Exception e)
-                {
-                    Log.Error(e);
-                }
-            }
-        }
-
-        internal static bool TryGetPushHandlers(Type messageType, out Action<IMessage> handlers) =>
-            PushHandlers.TryGetValue(messageType, out handlers);
-
-        /// <summary>客户端销毁时释放业务回调。关闭或更换单条连接时不清理。</summary>
-        public static void ClearMsgHandlers()
-        {
-            CheckMainThread();
-            PushHandlers.Clear();
-        }
         
         public static void Start(ILog log = null, int maxMessageSize = ushort.MaxValue * 16)
         {
@@ -109,8 +69,6 @@ namespace Fantasy
             _runtime = null;
 
             Session.CloseAll();
-            // DGame 本地改动：完整关闭客户端时结束推送订阅的生命周期。
-            ClearMsgHandlers();
 
             if (System.Threading.SynchronizationContext.Current == Context)
             {
