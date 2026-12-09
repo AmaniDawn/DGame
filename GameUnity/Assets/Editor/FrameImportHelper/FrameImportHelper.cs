@@ -106,6 +106,13 @@ namespace DGame
         {
             var idxNum = dirPath.LastIndexOf('/');
             var animName = dirPath.Substring(idxNum + 1);
+            if (!Enum.TryParse<FrameAnimName>(animName, out var animNameEnum) ||
+                !FrameImportConfig.Instance.FrameAnimNames.Contains(animNameEnum))
+            {
+                Debug.LogError($"序列帧动作 {animName} 不存在该动作枚举配置，已跳过目录: {dirPath}");
+                return;
+            }
+
             var files = Directory.GetFiles(dirPath, FrameImportConfig.GetFrameSpriteExtensionName(), SearchOption.TopDirectoryOnly);
             foreach (var file in files)
             {
@@ -125,15 +132,7 @@ namespace DGame
                     Debug.LogWarning($"序列帧资源{sprite.name} 大小不匹配: 宽 x 高 = {sprite.texture.width} x {sprite.texture.height}");
                 }
 
-                Enum.TryParse<FrameAnimName>(animName, out var animNameEnum);
-                foreach (var name in FrameImportConfig.Instance.FrameAnimNames)
-                {
-                    if (name != animNameEnum)
-                    {
-                        continue;
-                    }
-                    pool.AddSprite(animNameEnum, sprite);
-                }
+                pool.AddSprite(animNameEnum, sprite);
 
                 if (pool.GetSprites(animNameEnum) != null && pool.GetSprites(animNameEnum).Count > FrameImportConfig.Instance.spriteMaxCapacity)
                 {
