@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using GameBattle.FixedPoint;
 
 namespace GameBattle
 {
@@ -69,14 +70,20 @@ namespace GameBattle
         }
 
         /// <summary>
-        /// 驱动全部 Scene 执行 FixedUpdate。
+        /// 以固定步长驱动全部 Scene 执行 FixedUpdate，步长由调用方决定。
         /// </summary>
-        public void FixedUpdate()
+        /// <param name="step">本次推进的固定逻辑步长（秒）。</param>
+        public void FixedUpdate(FixedPoint64 step)
         {
-            Run(static scene => scene.FixedUpdate());
+            Run(step, static (scene, fixedStep) => scene.FixedUpdate(fixedStep));
         }
 
         private static void Run(Action<Scene> update)
+        {
+            Run(update, static (scene, action) => action(scene));
+        }
+
+        private static void Run<TArg>(TArg arg, Action<Scene, TArg> update)
         {
             // 系统里可以创建、销毁 Scene：新建的排在后面，下一次才开始执行；销毁的位置被置空，这里跳过。
             var count = Scenes.Count;
@@ -90,7 +97,7 @@ namespace GameBattle
 
                     if (scene != null)
                     {
-                        update(scene);
+                        update(scene, arg);
                     }
                 }
             }

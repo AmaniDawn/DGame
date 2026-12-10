@@ -6,30 +6,72 @@ namespace GameBattle
 {
     /// <summary>
     /// 基于定点数与逻辑帧的确定性计时器组件，建议挂载在战斗 <see cref="Scene"/> 上。
-    /// 支持一次性延时、下一帧调度、周期重复、单计时器暂停/恢复、动态改间隔、取消、重置、剩余时间查询以及宿主 <see cref="IEntity"/> 自动失效保护。
+    /// 自身不累加时间与帧号：由 <see cref="Tick"/> 接收外部传入的逻辑时间与逻辑帧号（通常为 <see cref="Scene.LogicTime"/> 与 <see cref="Scene.LogicFrame"/>），只负责比较与触发。
+    /// 支持按时间（秒）的一次性延时与周期重复、按帧数的一次性延时与周期重复、下一帧调度、逐帧回调、单计时器暂停/恢复、动态改间隔、取消、重置、剩余量查询以及宿主 <see cref="IEntity"/> 自动失效保护。
+    /// 取消、暂停和重置都会立即从调度堆中摘除对应条目，不保留墓碑。
     /// </summary>
     public sealed class LogicTimerComponent : Entity
     {
-        private readonly struct HeapEntry
+        private enum TimerKind : byte
         {
-            /// <summary>计时器唯一 Id。</summary>
-            public readonly long Id;
+            Time,
+            Frame,
+            EveryFrame
+        }
 
-            /// <summary>入堆时的版本号，用于惰性过滤已重置、已暂停或已取消的旧条目。</summary>
+        private readonly struct TimeHeapEntry
+        {
+            /// <summary>对应的计时器节点。</summary>
+            public readonly TimerNode Node;
+
+            /// <summary>入堆时的版本号，用于过滤已暂停或已重置的旧条目。</summary>
             public readonly int Version;
 
             /// <summary>目标触发逻辑时间（秒）。</summary>
             public readonly FixedPoint64 TriggerTime;
 
-            /// <summary>初始化一条最小堆调度记录。</summary>
-            /// <param name="id">计时器 Id。</param>
-            /// <param name="version">当前版本号。</param>
-            /// <param name="triggerTime">目标触发时间。</param>
-            public HeapEntry(long id, int version, FixedPoint64 triggerTime)
+            /// <summary>初始化一条时间最小堆调度记录。</summary>
+            public TimeHeapEntry(TimerNode node, int version, FixedPoint64 triggerTime)
             {
-                Id = id;
+                Node = node;
                 Version = version;
                 TriggerTime = triggerTime;
+            }
+        }
+
+        private readonly struct FrameHeapEntry
+        {
+            /// <summary>对应的计时器节点。</summary>
+            public readonly TimerNode Node;
+
+            /// <summary>入堆时的版本号，用于过滤已暂停或已重置的旧条目。</summary>
+            public readonly int Version;
+
+            /// <summary>目标触发逻辑帧号。</summary>
+            public readonly long TriggerFrame;
+
+            /// <summary>初始化一条帧数最小堆调度记录。</summary>
+            public FrameHeapEntry(TimerNode node, int version, long triggerFrame)
+            {
+                Node = node;
+                Version = version;
+                TriggerFrame = triggerFrame;
+            }
+        }
+
+        private readonly struct EveryFrameEntry
+        {
+            /// <summary>逐帧计时器节点。</summary>
+            public readonly TimerNode Node;
+
+            /// <summary>快照时的版本号，用于过滤执行过程中被取消或复用的节点。</summary>
+            public readonly int Version;
+
+            /// <summary>初始化一条逐帧执行快照。</summary>
+            public EveryFrameEntry(TimerNode node, int version)
+            {
+                Node = node;
+                Version = version;
             }
         }
 
@@ -38,17 +80,29 @@ namespace GameBattle
             /// <summary>计时器唯一 Id。</summary>
             public long Id;
 
-            /// <summary>当前版本号。</summary>
+            /// <summary>当前版本号，每次重排或状态变化都会递增。</summary>
             public int Version;
 
-            /// <summary>下次触发逻辑时间（秒）。</summary>
+            /// <summary>计时器调度类型。</summary>
+            public TimerKind Kind;
+
+            /// <summary>下次触发逻辑时间（秒），仅 <see cref="TimerKind.Time"/> 使用。</summary>
             public FixedPoint64 TriggerTime;
 
-            /// <summary>周期触发间隔（秒）。</summary>
+            /// <summary>周期触发间隔（秒），仅 <see cref="TimerKind.Time"/> 使用。</summary>
             public FixedPoint64 Interval;
 
-            /// <summary>暂停时冻结的剩余时间（秒）。</summary>
+            /// <summary>暂停时冻结的剩余时间（秒），仅 <see cref="TimerKind.Time"/> 使用。</summary>
             public FixedPoint64 PausedRemaining;
+
+            /// <summary>下次触发逻辑帧号，仅 <see cref="TimerKind.Frame"/> 使用。</summary>
+            public long TriggerFrame;
+
+            /// <summary>周期触发间隔（帧），仅 <see cref="TimerKind.Frame"/> 使用。</summary>
+            public int IntervalFrames;
+
+            /// <summary>暂停时冻结的剩余帧数，仅 <see cref="TimerKind.Frame"/> 使用。</summary>
+            public long PausedRemainingFrames;
 
             /// <summary>剩余触发次数；小于 0 表示无限循环。</summary>
             public int RemainingCount;
@@ -58,6 +112,9 @@ namespace GameBattle
 
             /// <summary>当前计时器是否处于暂停状态。</summary>
             public bool IsPaused;
+
+            /// <summary>在所属调度堆中的下标；不在堆中时为 -1。</summary>
+            public int HeapIndex;
 
             /// <summary>是否绑定了宿主实体。</summary>
             public bool HasOwner;
@@ -71,8 +128,14 @@ namespace GameBattle
             /// <summary>可选调试来源标签，用于在异常日志中快速定位调用方。</summary>
             public string Tag;
 
-            /// <summary>到期回调。</summary>
+            /// <summary>无参到期回调。</summary>
             public Action Callback;
+
+            /// <summary>带宿主与数值参数的零闭包到期回调。</summary>
+            public Action<IEntity, long> OwnerCallback;
+
+            /// <summary>透传给 <see cref="OwnerCallback"/> 的自定义数值参数。</summary>
+            public long Param;
 
             bool IObjectPool.IsRented { get; set; }
 
@@ -84,46 +147,39 @@ namespace GameBattle
             {
                 Id = 0;
                 Version = 0;
+                Kind = TimerKind.Time;
                 TriggerTime = FixedPoint64.Zero;
                 Interval = FixedPoint64.Zero;
                 PausedRemaining = FixedPoint64.Zero;
+                TriggerFrame = 0;
+                IntervalFrames = 0;
+                PausedRemainingFrames = 0;
                 RemainingCount = 0;
                 IsRepeated = false;
                 IsPaused = false;
+                HeapIndex = -1;
                 HasOwner = false;
                 Owner = null;
                 OwnerRuntimeId = 0;
                 Tag = null;
                 Callback = null;
+                OwnerCallback = null;
+                Param = 0;
             }
         }
 
         private readonly Dictionary<long, TimerNode> _timersById = new Dictionary<long, TimerNode>();
-        private readonly List<HeapEntry> _heap = new List<HeapEntry>();
-        private readonly List<HeapEntry> _deferredEntries = new List<HeapEntry>();
+        private readonly List<TimerNode> _everyFrameTimers = new List<TimerNode>();
+        private readonly List<EveryFrameEntry> _everyFrameSnapshot = new List<EveryFrameEntry>();
+        private readonly List<TimeHeapEntry> _timeHeap = new List<TimeHeapEntry>();
+        private readonly List<FrameHeapEntry> _frameHeap = new List<FrameHeapEntry>();
+        private readonly List<TimeHeapEntry> _deferredTimeEntries = new List<TimeHeapEntry>();
+        private readonly List<FrameHeapEntry> _deferredFrameEntries = new List<FrameHeapEntry>();
         private long _idGenerator;
+        private int _versionGenerator;
         private bool _isTicking;
-
-        /// <summary>
-        /// 当前组件累计推进的逻辑时间（秒）。
-        /// </summary>
-        public FixedPoint64 CurrentTime { get; private set; }
-
-        /// <summary>
-        /// 当前组件累计推进的逻辑帧数（每次 <see cref="Tick"/> 递增 1）。
-        /// </summary>
-        public long CurrentFrame { get; private set; }
-
-        /// <summary>
-        /// 配合 <see cref="LogicTimerFixedUpdateSystem"/> 使用的固定逻辑步长。
-        /// 大于 0 时，每次 <see cref="Scene.FixedUpdate"/> 会自动调用 <see cref="Tick"/> 推进一个步长；为 0 时由外部手动调用 <see cref="Tick"/>。
-        /// </summary>
-        public FixedPoint64 FixedDeltaTime { get; set; }
-
-        /// <summary>
-        /// 是否暂停整个计时器组件的时间推进；为 true 时 <see cref="Tick"/> 与固定步长更新不推进时间。
-        /// </summary>
-        public bool IsPaused { get; set; }
+        private FixedPoint64 _now;
+        private long _frame;
 
         /// <summary>
         /// 当前仍处于活跃状态的计时器数量（含单独暂停中的计时器）。
@@ -131,7 +187,12 @@ namespace GameBattle
         public int ActiveCount => _timersById.Count;
 
         /// <summary>
-        /// 注册一个一次性延时计时器。在回调内注册 <paramref name="delay"/> 小于等于 0 的计时器时，会安全延后到下一逻辑帧触发以防同帧重入。
+        /// 时间调度堆与帧数调度堆中待触发的条目总数；取消、暂停和重置会立即摘除，可用于排查内存增长。
+        /// </summary>
+        public int ScheduledCount => _timeHeap.Count + _frameHeap.Count;
+
+        /// <summary>
+        /// 注册一个按逻辑时间触发的一次性延时计时器。在回调内注册 <paramref name="delay"/> 小于等于 0 的计时器时，会安全延后到下一次 <see cref="Tick"/> 触发以防同帧重入。
         /// </summary>
         /// <param name="delay">延迟时长（秒）；小于等于 0 时在下一次 <see cref="Tick"/> 触发。</param>
         /// <param name="callback">到期时执行的回调。</param>
@@ -140,24 +201,52 @@ namespace GameBattle
         /// <returns>计时器唯一 Id；参数无效或宿主已销毁时返回 0。</returns>
         public long Once(FixedPoint64 delay, Action callback, IEntity owner = null, string tag = null)
         {
-            if (callback == null || IsDisposed)
-            {
-                return 0;
-            }
-
-            if (owner != null && owner.IsDisposed)
-            {
-                return 0;
-            }
-
-            var actualDelay = delay < FixedPoint64.Zero ? FixedPoint64.Zero : delay;
-            var node = RentNode(actualDelay, FixedPoint64.Zero, 1, false, callback, owner, tag);
-            EnqueueEntry(new HeapEntry(node.Id, node.Version, node.TriggerTime));
-            return node.Id;
+            return RegisterTimeOnce(delay, callback, null, owner, 0, tag);
         }
 
         /// <summary>
-        /// 注册一个在下一逻辑帧触发一次的计时器。
+        /// 注册一个按逻辑时间触发的零闭包一次性延时计时器，推荐配合 <c>static (owner, param) =&gt; ...</c> 避免堆分配。
+        /// </summary>
+        /// <param name="delay">延迟时长（秒）；小于等于 0 时在下一次 <see cref="Tick"/> 触发。</param>
+        /// <param name="callback">到期时执行的带参回调，接收绑定宿主与自定义参数。</param>
+        /// <param name="owner">可选绑定宿主；宿主销毁后该计时器自动失效且不再触发回调。</param>
+        /// <param name="param">透传给回调的自定义数值参数（如技能 Id、目标 RuntimeId 等）。</param>
+        /// <param name="tag">可选调试来源标签，用于日志定位。</param>
+        /// <returns>计时器唯一 Id；参数无效或宿主已销毁时返回 0。</returns>
+        public long Once(FixedPoint64 delay, Action<IEntity, long> callback, IEntity owner = null, long param = 0, string tag = null)
+        {
+            return RegisterTimeOnce(delay, null, callback, owner, param, tag);
+        }
+
+        /// <summary>
+        /// 注册一个按逻辑帧数延迟触发的一次性计时器，精确按 <see cref="Scene.LogicFrame"/> 计数，不受定点数步长截断误差影响。
+        /// </summary>
+        /// <param name="delayFrames">延迟帧数；小于等于 0 时按 1 帧处理（下一逻辑帧触发）。</param>
+        /// <param name="callback">到达目标帧时执行的回调。</param>
+        /// <param name="owner">可选绑定宿主；宿主销毁后该计时器自动失效且不再触发回调。</param>
+        /// <param name="tag">可选调试来源标签，用于日志定位。</param>
+        /// <returns>计时器唯一 Id；参数无效或宿主已销毁时返回 0。</returns>
+        public long OnceFrames(int delayFrames, Action callback, IEntity owner = null, string tag = null)
+        {
+            return RegisterFrameOnce(delayFrames, callback, null, owner, 0, tag);
+        }
+
+        /// <summary>
+        /// 注册一个按逻辑帧数延迟触发的零闭包一次性计时器，推荐配合 <c>static (owner, param) =&gt; ...</c> 避免堆分配。
+        /// </summary>
+        /// <param name="delayFrames">延迟帧数；小于等于 0 时按 1 帧处理（下一逻辑帧触发）。</param>
+        /// <param name="callback">到达目标帧时执行的带参回调，接收绑定宿主与自定义参数。</param>
+        /// <param name="owner">可选绑定宿主；宿主销毁后该计时器自动失效且不再触发回调。</param>
+        /// <param name="param">透传给回调的自定义数值参数。</param>
+        /// <param name="tag">可选调试来源标签，用于日志定位。</param>
+        /// <returns>计时器唯一 Id；参数无效或宿主已销毁时返回 0。</returns>
+        public long OnceFrames(int delayFrames, Action<IEntity, long> callback, IEntity owner = null, long param = 0, string tag = null)
+        {
+            return RegisterFrameOnce(delayFrames, null, callback, owner, param, tag);
+        }
+
+        /// <summary>
+        /// 注册一个在下一逻辑帧触发一次的计时器，等价于 <see cref="OnceFrames(int, Action, IEntity, string)"/> 延迟 1 帧。
         /// </summary>
         /// <param name="callback">下一逻辑帧执行的回调。</param>
         /// <param name="owner">可选绑定宿主；宿主销毁后自动失效。</param>
@@ -165,11 +254,50 @@ namespace GameBattle
         /// <returns>计时器唯一 Id；参数无效或宿主已销毁时返回 0。</returns>
         public long OnceNextFrame(Action callback, IEntity owner = null, string tag = null)
         {
-            return Once(FixedPoint64.Zero, callback, owner, tag);
+            return OnceFrames(1, callback, owner, tag);
         }
 
         /// <summary>
-        /// 注册一个周期性重复计时器。
+        /// 注册一个在下一逻辑帧触发一次的零闭包计时器，等价于 <see cref="OnceFrames(int, Action{IEntity, long}, IEntity, long, string)"/> 延迟 1 帧。
+        /// </summary>
+        /// <param name="callback">下一逻辑帧执行的带参回调。</param>
+        /// <param name="owner">可选绑定宿主；宿主销毁后自动失效。</param>
+        /// <param name="param">透传给回调的自定义数值参数。</param>
+        /// <param name="tag">可选调试来源标签，用于日志定位。</param>
+        /// <returns>计时器唯一 Id；参数无效或宿主已销毁时返回 0。</returns>
+        public long OnceNextFrame(Action<IEntity, long> callback, IEntity owner = null, long param = 0, string tag = null)
+        {
+            return OnceFrames(1, callback, owner, param, tag);
+        }
+
+        /// <summary>
+        /// 注册一个每个新逻辑帧（<see cref="Tick"/> 传入更大帧号时）执行一次的计时器，不依赖逻辑时间是否推进。
+        /// 回调内新注册的逐帧计时器从下一帧开始执行；执行过程中可以安全取消自己或后续计时器。
+        /// </summary>
+        /// <param name="callback">每个逻辑帧执行的回调。</param>
+        /// <param name="owner">可选绑定宿主；宿主销毁后该计时器自动失效且不再触发回调。</param>
+        /// <param name="tag">可选调试来源标签，用于日志定位。</param>
+        /// <returns>计时器唯一 Id；参数无效或宿主已销毁时返回 0。</returns>
+        public long EveryFrame(Action callback, IEntity owner = null, string tag = null)
+        {
+            return RegisterEveryFrame(callback, null, owner, 0, tag);
+        }
+
+        /// <summary>
+        /// 注册一个每个新逻辑帧执行一次的零闭包计时器，推荐配合 <c>static (owner, param) =&gt; ...</c> 避免堆分配。
+        /// </summary>
+        /// <param name="callback">每个逻辑帧执行的带参回调。</param>
+        /// <param name="owner">可选绑定宿主；宿主销毁后该计时器自动失效且不再触发回调。</param>
+        /// <param name="param">透传给回调的自定义数值参数。</param>
+        /// <param name="tag">可选调试来源标签，用于日志定位。</param>
+        /// <returns>计时器唯一 Id；参数无效或宿主已销毁时返回 0。</returns>
+        public long EveryFrame(Action<IEntity, long> callback, IEntity owner = null, long param = 0, string tag = null)
+        {
+            return RegisterEveryFrame(null, callback, owner, param, tag);
+        }
+
+        /// <summary>
+        /// 注册一个按逻辑时间周期性重复触发的计时器。到期后按固定节奏重排：落后超过一整轮时从当前逻辑时间重新计时，不会在单次 <see cref="Tick"/> 内连发。
         /// </summary>
         /// <param name="interval">触发周期（秒），必须大于 0。</param>
         /// <param name="callback">每次到期时执行的回调。</param>
@@ -186,29 +314,79 @@ namespace GameBattle
             IEntity owner = null,
             string tag = null)
         {
-            if (interval <= FixedPoint64.Zero)
-            {
-                throw new ArgumentOutOfRangeException(nameof(interval), "周期计时器的间隔必须大于 0。");
-            }
-
-            if (callback == null || repeatCount == 0 || IsDisposed)
-            {
-                return 0;
-            }
-
-            if (owner != null && owner.IsDisposed)
-            {
-                return 0;
-            }
-
-            var firstDelay = initialDelay > FixedPoint64.Zero ? initialDelay : interval;
-            var node = RentNode(firstDelay, interval, repeatCount, true, callback, owner, tag);
-            EnqueueEntry(new HeapEntry(node.Id, node.Version, node.TriggerTime));
-            return node.Id;
+            return RegisterTimeRepeated(interval, callback, null, repeatCount, initialDelay, owner, 0, tag);
         }
 
         /// <summary>
-        /// 取消指定 Id 的计时器。
+        /// 注册一个按逻辑时间周期性重复触发的零闭包计时器，推荐配合 <c>static (owner, param) =&gt; ...</c> 避免堆分配。
+        /// </summary>
+        /// <param name="interval">触发周期（秒），必须大于 0。</param>
+        /// <param name="callback">每次到期时执行的带参回调。</param>
+        /// <param name="repeatCount">重复次数；小于 0 表示无限循环，等于 0 时不注册。</param>
+        /// <param name="initialDelay">首次触发延迟（秒）；小于等于 0 时与 <paramref name="interval"/> 相同。</param>
+        /// <param name="owner">可选绑定宿主；宿主销毁后该计时器自动失效且不再触发回调。</param>
+        /// <param name="param">透传给回调的自定义数值参数。</param>
+        /// <param name="tag">可选调试来源标签，用于日志定位。</param>
+        /// <returns>计时器唯一 Id；参数无效或宿主已销毁时返回 0。</returns>
+        public long Repeated(
+            FixedPoint64 interval,
+            Action<IEntity, long> callback,
+            int repeatCount = -1,
+            FixedPoint64 initialDelay = default,
+            IEntity owner = null,
+            long param = 0,
+            string tag = null)
+        {
+            return RegisterTimeRepeated(interval, null, callback, repeatCount, initialDelay, owner, param, tag);
+        }
+
+        /// <summary>
+        /// 注册一个按逻辑帧数周期性重复触发的计时器（适合精确帧判定与按 N 帧错峰降频）。
+        /// 到期后按固定帧节奏重排：跳帧落后超过一整轮时从当前逻辑帧重新计数，不会在单次 <see cref="Tick"/> 内连发。
+        /// </summary>
+        /// <param name="intervalFrames">触发周期（帧），必须大于 0。</param>
+        /// <param name="callback">每次到达目标帧时执行的回调。</param>
+        /// <param name="repeatCount">重复次数；小于 0 表示无限循环，等于 0 时不注册。</param>
+        /// <param name="initialDelayFrames">首次触发延迟帧数；小于等于 0 时与 <paramref name="intervalFrames"/> 相同。</param>
+        /// <param name="owner">可选绑定宿主；宿主销毁后该计时器自动失效且不再触发回调。</param>
+        /// <param name="tag">可选调试来源标签，用于日志定位。</param>
+        /// <returns>计时器唯一 Id；参数无效或宿主已销毁时返回 0。</returns>
+        public long RepeatedFrames(
+            int intervalFrames,
+            Action callback,
+            int repeatCount = -1,
+            int initialDelayFrames = 0,
+            IEntity owner = null,
+            string tag = null)
+        {
+            return RegisterFrameRepeated(intervalFrames, callback, null, repeatCount, initialDelayFrames, owner, 0, tag);
+        }
+
+        /// <summary>
+        /// 注册一个按逻辑帧数周期性重复触发的零闭包计时器，推荐配合 <c>static (owner, param) =&gt; ...</c> 避免堆分配。
+        /// </summary>
+        /// <param name="intervalFrames">触发周期（帧），必须大于 0。</param>
+        /// <param name="callback">每次到达目标帧时执行的带参回调。</param>
+        /// <param name="repeatCount">重复次数；小于 0 表示无限循环，等于 0 时不注册。</param>
+        /// <param name="initialDelayFrames">首次触发延迟帧数；小于等于 0 时与 <paramref name="intervalFrames"/> 相同。</param>
+        /// <param name="owner">可选绑定宿主；宿主销毁后该计时器自动失效且不再触发回调。</param>
+        /// <param name="param">透传给回调的自定义数值参数。</param>
+        /// <param name="tag">可选调试来源标签，用于日志定位。</param>
+        /// <returns>计时器唯一 Id；参数无效或宿主已销毁时返回 0。</returns>
+        public long RepeatedFrames(
+            int intervalFrames,
+            Action<IEntity, long> callback,
+            int repeatCount = -1,
+            int initialDelayFrames = 0,
+            IEntity owner = null,
+            long param = 0,
+            string tag = null)
+        {
+            return RegisterFrameRepeated(intervalFrames, null, callback, repeatCount, initialDelayFrames, owner, param, tag);
+        }
+
+        /// <summary>
+        /// 取消指定 Id 的计时器，并立即从调度堆或逐帧列表中摘除。
         /// </summary>
         /// <param name="timerId">要取消的计时器 Id。</param>
         /// <returns>成功取消返回 true，不存在或已结束返回 false。</returns>
@@ -219,12 +397,13 @@ namespace GameBattle
                 return false;
             }
 
+            DetachNode(node);
             ReturnNode(node);
             return true;
         }
 
         /// <summary>
-        /// 暂停单个计时器并冻结其当前剩余时间。
+        /// 暂停单个计时器并冻结其当前剩余时间或剩余帧数。
         /// </summary>
         /// <param name="timerId">要暂停的计时器 Id。</param>
         /// <returns>成功暂停返回 true，不存在、已暂停或宿主已销毁返回 false。</returns>
@@ -235,15 +414,26 @@ namespace GameBattle
                 return false;
             }
 
-            var remaining = node.TriggerTime - CurrentTime;
-            node.PausedRemaining = remaining > FixedPoint64.Zero ? remaining : FixedPoint64.Zero;
+            if (node.Kind == TimerKind.Time)
+            {
+                var remaining = node.TriggerTime - _now;
+                node.PausedRemaining = remaining > FixedPoint64.Zero ? remaining : FixedPoint64.Zero;
+                RemoveFromTimeHeap(node);
+            }
+            else if (node.Kind == TimerKind.Frame)
+            {
+                var remainingFrames = node.TriggerFrame - _frame;
+                node.PausedRemainingFrames = remainingFrames > 0 ? remainingFrames : 0;
+                RemoveFromFrameHeap(node);
+            }
+
             node.IsPaused = true;
             node.Version++;
             return true;
         }
 
         /// <summary>
-        /// 恢复单个已暂停的计时器，从暂停时冻结的剩余时间继续倒计时。
+        /// 恢复单个已暂停的计时器，从暂停时冻结的剩余时间或剩余帧数继续倒计时。
         /// </summary>
         /// <param name="timerId">要恢复的计时器 Id。</param>
         /// <returns>成功恢复返回 true，不存在、未暂停或宿主已销毁返回 false。</returns>
@@ -256,9 +446,20 @@ namespace GameBattle
 
             node.IsPaused = false;
             node.Version++;
-            node.TriggerTime = CurrentTime + node.PausedRemaining;
-            node.PausedRemaining = FixedPoint64.Zero;
-            EnqueueEntry(new HeapEntry(node.Id, node.Version, node.TriggerTime));
+
+            if (node.Kind == TimerKind.Time)
+            {
+                node.TriggerTime = _now + node.PausedRemaining;
+                node.PausedRemaining = FixedPoint64.Zero;
+                EnqueueTimeEntry(new TimeHeapEntry(node, node.Version, node.TriggerTime));
+            }
+            else if (node.Kind == TimerKind.Frame)
+            {
+                node.TriggerFrame = _frame + node.PausedRemainingFrames;
+                node.PausedRemainingFrames = 0;
+                EnqueueFrameEntry(new FrameHeapEntry(node, node.Version, node.TriggerFrame));
+            }
+
             return true;
         }
 
@@ -273,12 +474,12 @@ namespace GameBattle
         }
 
         /// <summary>
-        /// 动态修改周期计时器的触发间隔（例如受攻速或减速 Buff 影响）。
+        /// 动态修改按时间周期计时器的触发间隔（例如受攻速或减速 Buff 影响）。
         /// </summary>
-        /// <param name="timerId">周期计时器 Id。</param>
+        /// <param name="timerId">时间周期计时器 Id。</param>
         /// <param name="newInterval">新的触发间隔（秒），必须大于 0。</param>
         /// <param name="rescheduleCurrent">true 立即按新间隔重排本轮到期时间；false 保持本轮到期时间不变，从下一轮生效。</param>
-        /// <returns>修改成功返回 true，不存在、非周期计时器或宿主已销毁返回 false。</returns>
+        /// <returns>修改成功返回 true，不存在、非时间周期计时器或宿主已销毁返回 false。</returns>
         public bool ChangeInterval(long timerId, FixedPoint64 newInterval, bool rescheduleCurrent = false)
         {
             if (newInterval <= FixedPoint64.Zero)
@@ -286,40 +487,81 @@ namespace GameBattle
                 throw new ArgumentOutOfRangeException(nameof(newInterval), "周期计时器的间隔必须大于 0。");
             }
 
-            if (!TryGetValidNode(timerId, out var node) || !node.IsRepeated)
+            if (!TryGetValidNode(timerId, out var node) || node.Kind != TimerKind.Time || !node.IsRepeated)
             {
                 return false;
             }
 
             node.Interval = newInterval;
 
-            if (rescheduleCurrent)
+            if (!rescheduleCurrent)
             {
-                node.Version++;
-
-                if (node.IsPaused)
-                {
-                    node.PausedRemaining = newInterval;
-                }
-                else
-                {
-                    node.TriggerTime = CurrentTime + newInterval;
-                    EnqueueEntry(new HeapEntry(node.Id, node.Version, node.TriggerTime));
-                }
+                return true;
             }
 
+            node.Version++;
+
+            if (node.IsPaused)
+            {
+                node.PausedRemaining = newInterval;
+                return true;
+            }
+
+            RemoveFromTimeHeap(node);
+            node.TriggerTime = _now + newInterval;
+            EnqueueTimeEntry(new TimeHeapEntry(node, node.Version, node.TriggerTime));
             return true;
         }
 
         /// <summary>
-        /// 重置指定计时器的下次到期时间（例如 Buff 续期或技能倒计时刷新）。
+        /// 动态修改按帧周期计时器的触发间隔帧数。
         /// </summary>
-        /// <param name="timerId">目标计时器 Id。</param>
+        /// <param name="timerId">按帧周期计时器 Id。</param>
+        /// <param name="newIntervalFrames">新的触发间隔（帧），必须大于 0。</param>
+        /// <param name="rescheduleCurrent">true 立即按新间隔重排本轮到期帧；false 保持本轮到期帧不变，从下一轮生效。</param>
+        /// <returns>修改成功返回 true，不存在、非按帧周期计时器或宿主已销毁返回 false。</returns>
+        public bool ChangeIntervalFrames(long timerId, int newIntervalFrames, bool rescheduleCurrent = false)
+        {
+            if (newIntervalFrames <= 0)
+            {
+                throw new ArgumentOutOfRangeException(nameof(newIntervalFrames), "按帧周期计时器的间隔帧数必须大于 0。");
+            }
+
+            if (!TryGetValidNode(timerId, out var node) || node.Kind != TimerKind.Frame || !node.IsRepeated)
+            {
+                return false;
+            }
+
+            node.IntervalFrames = newIntervalFrames;
+
+            if (!rescheduleCurrent)
+            {
+                return true;
+            }
+
+            node.Version++;
+
+            if (node.IsPaused)
+            {
+                node.PausedRemainingFrames = newIntervalFrames;
+                return true;
+            }
+
+            RemoveFromFrameHeap(node);
+            node.TriggerFrame = _frame + newIntervalFrames;
+            EnqueueFrameEntry(new FrameHeapEntry(node, node.Version, node.TriggerFrame));
+            return true;
+        }
+
+        /// <summary>
+        /// 重置按时间计时器的下次到期时间（例如 Buff 续期或技能倒计时刷新）。
+        /// </summary>
+        /// <param name="timerId">目标时间计时器 Id。</param>
         /// <param name="newDelay">新的延迟时长（秒）；小于等于 0 时使用该周期计时器原本的间隔。</param>
-        /// <returns>重置成功返回 true，计时器不存在或宿主已销毁返回 false。</returns>
+        /// <returns>重置成功返回 true；计时器不存在、宿主已销毁或非按时间计时器时返回 false。</returns>
         public bool Reset(long timerId, FixedPoint64 newDelay = default)
         {
-            if (!TryGetValidNode(timerId, out var node))
+            if (!TryGetValidNode(timerId, out var node) || node.Kind != TimerKind.Time)
             {
                 return false;
             }
@@ -336,8 +578,40 @@ namespace GameBattle
                 return true;
             }
 
-            node.TriggerTime = CurrentTime + delay;
-            EnqueueEntry(new HeapEntry(node.Id, node.Version, node.TriggerTime));
+            RemoveFromTimeHeap(node);
+            node.TriggerTime = _now + delay;
+            EnqueueTimeEntry(new TimeHeapEntry(node, node.Version, node.TriggerTime));
+            return true;
+        }
+
+        /// <summary>
+        /// 重置按帧计时器的下次到期帧号。
+        /// </summary>
+        /// <param name="timerId">目标按帧计时器 Id。</param>
+        /// <param name="newDelayFrames">新的延迟帧数；小于等于 0 时，周期计时器使用原间隔帧数，一次性计时器按 1 帧处理。</param>
+        /// <returns>重置成功返回 true；计时器不存在、宿主已销毁或非按帧计时器时返回 false。</returns>
+        public bool ResetFrames(long timerId, int newDelayFrames = 0)
+        {
+            if (!TryGetValidNode(timerId, out var node) || node.Kind != TimerKind.Frame)
+            {
+                return false;
+            }
+
+            var delayFrames = newDelayFrames > 0
+                ? newDelayFrames
+                : (node.IsRepeated ? node.IntervalFrames : 1);
+
+            node.Version++;
+
+            if (node.IsPaused)
+            {
+                node.PausedRemainingFrames = delayFrames;
+                return true;
+            }
+
+            RemoveFromFrameHeap(node);
+            node.TriggerFrame = _frame + delayFrames;
+            EnqueueFrameEntry(new FrameHeapEntry(node, node.Version, node.TriggerFrame));
             return true;
         }
 
@@ -352,13 +626,13 @@ namespace GameBattle
         }
 
         /// <summary>
-        /// 获取指定计时器距离下次触发的剩余时间（秒）；暂停中的计时器返回冻结时的剩余时间，不存在或已到期时返回 0。
+        /// 获取指定按时间计时器距离下次触发的剩余时间（秒）；暂停中的计时器返回冻结时的剩余时间，非按时间计时器、不存在或已到期时返回 0。
         /// </summary>
         /// <param name="timerId">计时器 Id。</param>
         /// <returns>剩余逻辑时间（秒）。</returns>
         public FixedPoint64 GetRemaining(long timerId)
         {
-            if (!TryGetValidNode(timerId, out var node))
+            if (!TryGetValidNode(timerId, out var node) || node.Kind != TimerKind.Time)
             {
                 return FixedPoint64.Zero;
             }
@@ -368,101 +642,74 @@ namespace GameBattle
                 return node.PausedRemaining;
             }
 
-            var remaining = node.TriggerTime - CurrentTime;
+            var remaining = node.TriggerTime - _now;
             return remaining > FixedPoint64.Zero ? remaining : FixedPoint64.Zero;
         }
 
         /// <summary>
-        /// 推进逻辑时间，并按（到期时间、计时器 Id）的确定性顺序触发所有到期计时器。
+        /// 获取指定按帧计时器距离下次触发的剩余帧数；暂停中的计时器返回冻结时的剩余帧数，非按帧计时器、不存在或已到期时返回 0。
         /// </summary>
-        /// <param name="deltaTime">本次推进的逻辑步长（秒），小于 0 时不处理。</param>
-        public void Tick(FixedPoint64 deltaTime)
+        /// <param name="timerId">计时器 Id。</param>
+        /// <returns>剩余逻辑帧数。</returns>
+        public long GetRemainingFrames(long timerId)
         {
-            if (IsDisposed || IsPaused || deltaTime < FixedPoint64.Zero)
+            if (!TryGetValidNode(timerId, out var node) || node.Kind != TimerKind.Frame)
+            {
+                return 0;
+            }
+
+            if (node.IsPaused)
+            {
+                return node.PausedRemainingFrames;
+            }
+
+            var remainingFrames = node.TriggerFrame - _frame;
+            return remainingFrames > 0 ? remainingFrames : 0;
+        }
+
+        /// <summary>
+        /// 传入当前逻辑时间与逻辑帧号，按确定性顺序依次触发到期的时间计时器（按到期时间、Id）、到期的按帧计时器（按到期帧号、Id）以及逐帧计时器。
+        /// 组件不累加时间与帧号：<paramref name="now"/> 与 <paramref name="frame"/> 由外部提供（标准驱动为 <see cref="Scene.LogicTime"/> 与 <see cref="Scene.LogicFrame"/>），必须单调不减。
+        /// 同帧重复调用（<paramref name="frame"/> 等于上次帧号）不会重复触发按帧计时器与逐帧计时器。
+        /// </summary>
+        /// <param name="now">当前逻辑时间（秒）；早于上次推进时间时记录错误并忽略本次推进。</param>
+        /// <param name="frame">当前逻辑帧号（通常从 1 开始递增）；小于上次推进帧号时记录错误并忽略本次推进。</param>
+        public void Tick(FixedPoint64 now, long frame)
+        {
+            if (IsDisposed)
             {
                 return;
             }
 
-            CurrentTime += deltaTime;
-            CurrentFrame++;
+            if (now < _now || frame < _frame)
+            {
+                BLogger.Error($"LogicTimerComponent 收到倒退的逻辑时钟：当前 ({_now}, frame={_frame})，传入 ({now}, frame={frame})，本次推进已忽略。");
+                return;
+            }
+
+            var frameAdvanced = frame > _frame;
+            _now = now;
+            _frame = frame;
             _isTicking = true;
 
             try
             {
-                while (_heap.Count > 0 && !IsDisposed)
+                TickTimed();
+
+                if (frameAdvanced && !IsDisposed)
                 {
-                    var top = _heap[0];
+                    TickFrameScheduled();
+                }
 
-                    if (top.TriggerTime > CurrentTime)
-                    {
-                        break;
-                    }
-
-                    PopHeap();
-
-                    if (!_timersById.TryGetValue(top.Id, out var node) || node.Version != top.Version || node.IsPaused)
-                    {
-                        continue;
-                    }
-
-                    if (!node.IsOwnerValid)
-                    {
-                        _timersById.Remove(top.Id);
-                        ReturnNode(node);
-                        continue;
-                    }
-
-                    var callback = node.Callback;
-                    var tag = node.Tag;
-
-                    if (node.IsRepeated)
-                    {
-                        if (node.RemainingCount > 0)
-                        {
-                            node.RemainingCount--;
-                        }
-
-                        if (node.RemainingCount == 0)
-                        {
-                            _timersById.Remove(top.Id);
-                            ReturnNode(node);
-                        }
-                        else
-                        {
-                            node.TriggerTime += node.Interval;
-                            PushHeap(new HeapEntry(node.Id, node.Version, node.TriggerTime));
-                        }
-                    }
-                    else
-                    {
-                        _timersById.Remove(top.Id);
-                        ReturnNode(node);
-                    }
-
-                    try
-                    {
-                        callback();
-                    }
-                    catch (Exception e)
-                    {
-                        var label = string.IsNullOrEmpty(tag) ? $"#{top.Id}" : $"#{top.Id}({tag})";
-                        BLogger.Error($"LogicTimerComponent Timer {label} Error {e}");
-                    }
+                if (frameAdvanced && !IsDisposed)
+                {
+                    TickEveryFrame();
                 }
             }
             finally
             {
                 _isTicking = false;
-
-                if (!IsDisposed && _deferredEntries.Count > 0)
-                {
-                    for (var i = 0; i < _deferredEntries.Count; i++)
-                    {
-                        PushHeap(_deferredEntries[i]);
-                    }
-
-                    _deferredEntries.Clear();
-                }
+                FlushDeferredEntries();
             }
         }
 
@@ -481,8 +728,12 @@ namespace GameBattle
                 _timersById.Clear();
             }
 
-            _heap.Clear();
-            _deferredEntries.Clear();
+            _everyFrameTimers.Clear();
+            _everyFrameSnapshot.Clear();
+            _timeHeap.Clear();
+            _frameHeap.Clear();
+            _deferredTimeEntries.Clear();
+            _deferredFrameEntries.Clear();
         }
 
         /// <summary>
@@ -496,18 +747,421 @@ namespace GameBattle
             }
 
             Clear();
-            CurrentTime = FixedPoint64.Zero;
-            CurrentFrame = 0;
-            FixedDeltaTime = FixedPoint64.Zero;
-            IsPaused = false;
+            _now = FixedPoint64.Zero;
+            _frame = 0;
             _idGenerator = 0;
+            _versionGenerator = 0;
             _isTicking = false;
             base.Dispose();
         }
 
+        private void TickTimed()
+        {
+            while (_timeHeap.Count > 0 && !IsDisposed)
+            {
+                var top = _timeHeap[0];
+
+                if (top.TriggerTime > _now)
+                {
+                    break;
+                }
+
+                var node = top.Node;
+                PopTimeHeap();
+
+                if (node.Version != top.Version || node.IsPaused)
+                {
+                    continue;
+                }
+
+                if (!node.IsOwnerValid)
+                {
+                    _timersById.Remove(node.Id);
+                    ReturnNode(node);
+                    continue;
+                }
+
+                var id = node.Id;
+                var callback = node.Callback;
+                var ownerCallback = node.OwnerCallback;
+                var owner = node.Owner;
+                var param = node.Param;
+                var tag = node.Tag;
+
+                if (node.IsRepeated)
+                {
+                    if (node.RemainingCount > 0)
+                    {
+                        node.RemainingCount--;
+                    }
+
+                    if (node.RemainingCount == 0)
+                    {
+                        _timersById.Remove(id);
+                        ReturnNode(node);
+                    }
+                    else
+                    {
+                        // 保持固定节奏；落后超过一整轮时从当前逻辑时间重新计时，避免单帧连发。
+                        var next = node.TriggerTime + node.Interval;
+
+                        if (next <= _now)
+                        {
+                            next = _now + node.Interval;
+                        }
+
+                        node.TriggerTime = next;
+                        PushTimeHeap(new TimeHeapEntry(node, node.Version, next));
+                    }
+                }
+                else
+                {
+                    _timersById.Remove(id);
+                    ReturnNode(node);
+                }
+
+                InvokeCallback(id, callback, ownerCallback, owner, param, tag, "Timer");
+            }
+        }
+
+        private void TickFrameScheduled()
+        {
+            while (_frameHeap.Count > 0 && !IsDisposed)
+            {
+                var top = _frameHeap[0];
+
+                if (top.TriggerFrame > _frame)
+                {
+                    break;
+                }
+
+                var node = top.Node;
+                PopFrameHeap();
+
+                if (node.Version != top.Version || node.IsPaused)
+                {
+                    continue;
+                }
+
+                if (!node.IsOwnerValid)
+                {
+                    _timersById.Remove(node.Id);
+                    ReturnNode(node);
+                    continue;
+                }
+
+                var id = node.Id;
+                var callback = node.Callback;
+                var ownerCallback = node.OwnerCallback;
+                var owner = node.Owner;
+                var param = node.Param;
+                var tag = node.Tag;
+
+                if (node.IsRepeated)
+                {
+                    if (node.RemainingCount > 0)
+                    {
+                        node.RemainingCount--;
+                    }
+
+                    if (node.RemainingCount == 0)
+                    {
+                        _timersById.Remove(id);
+                        ReturnNode(node);
+                    }
+                    else
+                    {
+                        // 保持固定帧节奏；跳帧落后超过一整轮时从当前帧重新计数，避免单次 Tick 连发。
+                        var next = node.TriggerFrame + node.IntervalFrames;
+
+                        if (next <= _frame)
+                        {
+                            next = _frame + node.IntervalFrames;
+                        }
+
+                        node.TriggerFrame = next;
+                        PushFrameHeap(new FrameHeapEntry(node, node.Version, next));
+                    }
+                }
+                else
+                {
+                    _timersById.Remove(id);
+                    ReturnNode(node);
+                }
+
+                InvokeCallback(id, callback, ownerCallback, owner, param, tag, "FrameScheduledTimer");
+            }
+        }
+
+        private void TickEveryFrame()
+        {
+            var count = _everyFrameTimers.Count;
+
+            if (count == 0)
+            {
+                return;
+            }
+
+            // 先快照本帧要执行的节点：回调里取消或新注册都不会影响本轮顺序。
+            _everyFrameSnapshot.Clear();
+
+            for (var index = 0; index < count; index++)
+            {
+                var node = _everyFrameTimers[index];
+                _everyFrameSnapshot.Add(new EveryFrameEntry(node, node.Version));
+            }
+
+            for (var index = 0; index < _everyFrameSnapshot.Count && !IsDisposed; index++)
+            {
+                var entry = _everyFrameSnapshot[index];
+                var node = entry.Node;
+
+                if (node.Version != entry.Version ||
+                    node.IsPaused ||
+                    !_timersById.TryGetValue(node.Id, out var current) ||
+                    current != node)
+                {
+                    continue;
+                }
+
+                if (!node.IsOwnerValid)
+                {
+                    _timersById.Remove(node.Id);
+                    _everyFrameTimers.Remove(node);
+                    ReturnNode(node);
+                    continue;
+                }
+
+                InvokeCallback(node.Id, node.Callback, node.OwnerCallback, node.Owner, node.Param, node.Tag, "EveryFrameTimer");
+            }
+        }
+
+        private static void InvokeCallback(
+            long id,
+            Action callback,
+            Action<IEntity, long> ownerCallback,
+            IEntity owner,
+            long param,
+            string tag,
+            string kindLabel)
+        {
+            try
+            {
+                if (ownerCallback != null)
+                {
+                    ownerCallback(owner, param);
+                }
+                else
+                {
+                    callback();
+                }
+            }
+            catch (Exception e)
+            {
+                var label = string.IsNullOrEmpty(tag) ? $"#{id}" : $"#{id}({tag})";
+                BLogger.Error($"LogicTimerComponent {kindLabel} {label} Error {e}");
+            }
+        }
+
+        private long RegisterTimeOnce(
+            FixedPoint64 delay,
+            Action callback,
+            Action<IEntity, long> ownerCallback,
+            IEntity owner,
+            long param,
+            string tag)
+        {
+            if (!TryCreateNode(TimerKind.Time, 1, false, callback, ownerCallback, owner, param, tag, out var node))
+            {
+                return 0;
+            }
+
+            node.TriggerTime = _now + delay;
+            _timersById.Add(node.Id, node);
+            EnqueueTimeEntry(new TimeHeapEntry(node, node.Version, node.TriggerTime));
+            return node.Id;
+        }
+
+        private long RegisterFrameOnce(
+            int delayFrames,
+            Action callback,
+            Action<IEntity, long> ownerCallback,
+            IEntity owner,
+            long param,
+            string tag)
+        {
+            if (!TryCreateNode(TimerKind.Frame, 1, false, callback, ownerCallback, owner, param, tag, out var node))
+            {
+                return 0;
+            }
+
+            var frames = delayFrames > 0 ? delayFrames : 1;
+            node.TriggerFrame = _frame + frames;
+            _timersById.Add(node.Id, node);
+            EnqueueFrameEntry(new FrameHeapEntry(node, node.Version, node.TriggerFrame));
+            return node.Id;
+        }
+
+        private long RegisterEveryFrame(
+            Action callback,
+            Action<IEntity, long> ownerCallback,
+            IEntity owner,
+            long param,
+            string tag)
+        {
+            if (!TryCreateNode(TimerKind.EveryFrame, -1, false, callback, ownerCallback, owner, param, tag, out var node))
+            {
+                return 0;
+            }
+
+            _timersById.Add(node.Id, node);
+            _everyFrameTimers.Add(node);
+            return node.Id;
+        }
+
+        private long RegisterTimeRepeated(
+            FixedPoint64 interval,
+            Action callback,
+            Action<IEntity, long> ownerCallback,
+            int repeatCount,
+            FixedPoint64 initialDelay,
+            IEntity owner,
+            long param,
+            string tag)
+        {
+            if (interval <= FixedPoint64.Zero)
+            {
+                throw new ArgumentOutOfRangeException(nameof(interval), "周期计时器的间隔必须大于 0。");
+            }
+
+            if (repeatCount == 0)
+            {
+                return 0;
+            }
+
+            var firstDelay = initialDelay > FixedPoint64.Zero ? initialDelay : interval;
+
+            if (!TryCreateNode(TimerKind.Time, repeatCount, true, callback, ownerCallback, owner, param, tag, out var node))
+            {
+                return 0;
+            }
+
+            node.Interval = interval;
+            node.TriggerTime = _now + firstDelay;
+            _timersById.Add(node.Id, node);
+            EnqueueTimeEntry(new TimeHeapEntry(node, node.Version, node.TriggerTime));
+            return node.Id;
+        }
+
+        private long RegisterFrameRepeated(
+            int intervalFrames,
+            Action callback,
+            Action<IEntity, long> ownerCallback,
+            int repeatCount,
+            int initialDelayFrames,
+            IEntity owner,
+            long param,
+            string tag)
+        {
+            if (intervalFrames <= 0)
+            {
+                throw new ArgumentOutOfRangeException(nameof(intervalFrames), "按帧周期计时器的间隔帧数必须大于 0。");
+            }
+
+            if (repeatCount == 0)
+            {
+                return 0;
+            }
+
+            var firstDelayFrames = initialDelayFrames > 0 ? initialDelayFrames : intervalFrames;
+
+            if (!TryCreateNode(TimerKind.Frame, repeatCount, true, callback, ownerCallback, owner, param, tag, out var node))
+            {
+                return 0;
+            }
+
+            node.IntervalFrames = intervalFrames;
+            node.TriggerFrame = _frame + firstDelayFrames;
+            _timersById.Add(node.Id, node);
+            EnqueueFrameEntry(new FrameHeapEntry(node, node.Version, node.TriggerFrame));
+            return node.Id;
+        }
+
+        private void FlushDeferredEntries()
+        {
+            if (IsDisposed)
+            {
+                _deferredTimeEntries.Clear();
+                _deferredFrameEntries.Clear();
+                return;
+            }
+
+            if (_deferredTimeEntries.Count > 0)
+            {
+                for (var index = 0; index < _deferredTimeEntries.Count; index++)
+                {
+                    var entry = _deferredTimeEntries[index];
+
+                    if (!_timersById.TryGetValue(entry.Node.Id, out var node) ||
+                        node != entry.Node ||
+                        node.Version != entry.Version ||
+                        node.IsPaused)
+                    {
+                        continue;
+                    }
+
+                    PushTimeHeap(entry);
+                }
+
+                _deferredTimeEntries.Clear();
+            }
+
+            if (_deferredFrameEntries.Count > 0)
+            {
+                for (var index = 0; index < _deferredFrameEntries.Count; index++)
+                {
+                    var entry = _deferredFrameEntries[index];
+
+                    if (!_timersById.TryGetValue(entry.Node.Id, out var node) ||
+                        node != entry.Node ||
+                        node.Version != entry.Version ||
+                        node.IsPaused)
+                    {
+                        continue;
+                    }
+
+                    PushFrameHeap(entry);
+                }
+
+                _deferredFrameEntries.Clear();
+            }
+        }
+
+        private void DetachNode(TimerNode node)
+        {
+            if (node.Kind == TimerKind.Time)
+            {
+                RemoveFromTimeHeap(node);
+            }
+            else if (node.Kind == TimerKind.Frame)
+            {
+                RemoveFromFrameHeap(node);
+            }
+            else
+            {
+                _everyFrameTimers.Remove(node);
+            }
+        }
+
         private bool TryGetValidNode(long timerId, out TimerNode node)
         {
-            if (timerId <= 0 || !_timersById.TryGetValue(timerId, out node))
+            if (timerId <= 0)
+            {
+                node = null;
+                return false;
+            }
+
+            if (!_timersById.TryGetValue(timerId, out node))
             {
                 node = null;
                 return false;
@@ -523,31 +1177,51 @@ namespace GameBattle
             return true;
         }
 
-        private TimerNode RentNode(
-            FixedPoint64 delay,
-            FixedPoint64 interval,
+        private bool TryCreateNode(
+            TimerKind kind,
             int repeatCount,
             bool isRepeated,
             Action callback,
+            Action<IEntity, long> ownerCallback,
             IEntity owner,
-            string tag)
+            long param,
+            string tag,
+            out TimerNode node)
         {
-            var node = ObjectPool<TimerNode>.Rent();
+            node = null;
+
+            if ((callback == null && ownerCallback == null) || IsDisposed)
+            {
+                return false;
+            }
+
+            if (owner != null && owner.IsDisposed)
+            {
+                return false;
+            }
+
+            node = ObjectPool<TimerNode>.Rent();
             node.Id = ++_idGenerator;
-            node.Version = 1;
-            node.TriggerTime = CurrentTime + delay;
-            node.Interval = interval;
+            node.Version = ++_versionGenerator;
+            node.Kind = kind;
+            node.TriggerTime = FixedPoint64.Zero;
+            node.Interval = FixedPoint64.Zero;
             node.PausedRemaining = FixedPoint64.Zero;
+            node.TriggerFrame = 0;
+            node.IntervalFrames = 0;
+            node.PausedRemainingFrames = 0;
             node.RemainingCount = repeatCount;
             node.IsRepeated = isRepeated;
             node.IsPaused = false;
+            node.HeapIndex = -1;
             node.HasOwner = owner != null;
             node.Owner = owner;
             node.OwnerRuntimeId = owner != null ? owner.RuntimeId : 0;
             node.Tag = tag;
             node.Callback = callback;
-            _timersById.Add(node.Id, node);
-            return node;
+            node.OwnerCallback = ownerCallback;
+            node.Param = param;
+            return true;
         }
 
         private static void ReturnNode(TimerNode node)
@@ -556,54 +1230,115 @@ namespace GameBattle
             ObjectPool<TimerNode>.Return(node);
         }
 
-        private void EnqueueEntry(HeapEntry entry)
+        private void EnqueueTimeEntry(TimeHeapEntry entry)
         {
             // 在 Tick 回调内新建或恢复的零延迟条目延后到本帧结束后入堆，避免同帧重入死循环。
-            if (_isTicking && entry.TriggerTime <= CurrentTime)
+            if (_isTicking && entry.TriggerTime <= _now)
             {
-                _deferredEntries.Add(entry);
+                _deferredTimeEntries.Add(entry);
                 return;
             }
 
-            PushHeap(entry);
+            PushTimeHeap(entry);
         }
 
-        private void PushHeap(HeapEntry entry)
+        private void EnqueueFrameEntry(FrameHeapEntry entry)
         {
-            var index = _heap.Count;
-            _heap.Add(entry);
+            // 在 Tick 回调内恢复的零剩余帧条目延后到本帧结束后入堆，避免同帧重入。
+            if (_isTicking && entry.TriggerFrame <= _frame)
+            {
+                _deferredFrameEntries.Add(entry);
+                return;
+            }
 
+            PushFrameHeap(entry);
+        }
+
+        private void PushTimeHeap(TimeHeapEntry entry)
+        {
+            var index = _timeHeap.Count;
+            entry.Node.HeapIndex = index;
+            _timeHeap.Add(entry);
+            SiftUpTime(index);
+        }
+
+        private void PopTimeHeap()
+        {
+            var lastIndex = _timeHeap.Count - 1;
+
+            if (lastIndex <= 0)
+            {
+                if (lastIndex == 0)
+                {
+                    _timeHeap[0].Node.HeapIndex = -1;
+                }
+
+                _timeHeap.Clear();
+                return;
+            }
+
+            _timeHeap[0].Node.HeapIndex = -1;
+            _timeHeap[0] = _timeHeap[lastIndex];
+            _timeHeap.RemoveAt(lastIndex);
+            _timeHeap[0].Node.HeapIndex = 0;
+            SiftDownTime(0);
+        }
+
+        private void RemoveFromTimeHeap(TimerNode node)
+        {
+            var index = node.HeapIndex;
+
+            if (index < 0)
+            {
+                return;
+            }
+
+            var lastIndex = _timeHeap.Count - 1;
+            node.HeapIndex = -1;
+
+            if (index == lastIndex)
+            {
+                _timeHeap.RemoveAt(lastIndex);
+                return;
+            }
+
+            _timeHeap[index] = _timeHeap[lastIndex];
+            _timeHeap.RemoveAt(lastIndex);
+            _timeHeap[index].Node.HeapIndex = index;
+
+            if (index > 0 && IsBeforeTime(_timeHeap[index], _timeHeap[(index - 1) >> 1]))
+            {
+                SiftUpTime(index);
+            }
+            else
+            {
+                SiftDownTime(index);
+            }
+        }
+
+        private void SiftUpTime(int index)
+        {
             while (index > 0)
             {
                 var parent = (index - 1) >> 1;
 
-                if (!IsBefore(_heap[index], _heap[parent]))
+                if (!IsBeforeTime(_timeHeap[index], _timeHeap[parent]))
                 {
                     break;
                 }
 
-                var temp = _heap[parent];
-                _heap[parent] = _heap[index];
-                _heap[index] = temp;
+                var temp = _timeHeap[parent];
+                _timeHeap[parent] = _timeHeap[index];
+                _timeHeap[index] = temp;
+                _timeHeap[parent].Node.HeapIndex = parent;
+                _timeHeap[index].Node.HeapIndex = index;
                 index = parent;
             }
         }
 
-        private void PopHeap()
+        private void SiftDownTime(int index)
         {
-            var lastIndex = _heap.Count - 1;
-
-            if (lastIndex <= 0)
-            {
-                _heap.Clear();
-                return;
-            }
-
-            _heap[0] = _heap[lastIndex];
-            _heap.RemoveAt(lastIndex);
-
-            var index = 0;
-            var count = _heap.Count;
+            var count = _timeHeap.Count;
 
             while (true)
             {
@@ -617,47 +1352,173 @@ namespace GameBattle
                 var smallest = left;
                 var right = left + 1;
 
-                if (right < count && IsBefore(_heap[right], _heap[left]))
+                if (right < count && IsBeforeTime(_timeHeap[right], _timeHeap[left]))
                 {
                     smallest = right;
                 }
 
-                if (!IsBefore(_heap[smallest], _heap[index]))
+                if (!IsBeforeTime(_timeHeap[smallest], _timeHeap[index]))
                 {
                     break;
                 }
 
-                var temp = _heap[index];
-                _heap[index] = _heap[smallest];
-                _heap[smallest] = temp;
+                var temp = _timeHeap[index];
+                _timeHeap[index] = _timeHeap[smallest];
+                _timeHeap[smallest] = temp;
+                _timeHeap[smallest].Node.HeapIndex = smallest;
+                _timeHeap[index].Node.HeapIndex = index;
                 index = smallest;
             }
         }
 
-        private static bool IsBefore(HeapEntry a, HeapEntry b)
+        private static bool IsBeforeTime(TimeHeapEntry a, TimeHeapEntry b)
         {
             if (a.TriggerTime != b.TriggerTime)
             {
                 return a.TriggerTime < b.TriggerTime;
             }
 
-            return a.Id < b.Id;
+            return a.Node.Id < b.Node.Id;
+        }
+
+        private void PushFrameHeap(FrameHeapEntry entry)
+        {
+            var index = _frameHeap.Count;
+            entry.Node.HeapIndex = index;
+            _frameHeap.Add(entry);
+            SiftUpFrame(index);
+        }
+
+        private void PopFrameHeap()
+        {
+            var lastIndex = _frameHeap.Count - 1;
+
+            if (lastIndex <= 0)
+            {
+                if (lastIndex == 0)
+                {
+                    _frameHeap[0].Node.HeapIndex = -1;
+                }
+
+                _frameHeap.Clear();
+                return;
+            }
+
+            _frameHeap[0].Node.HeapIndex = -1;
+            _frameHeap[0] = _frameHeap[lastIndex];
+            _frameHeap.RemoveAt(lastIndex);
+            _frameHeap[0].Node.HeapIndex = 0;
+            SiftDownFrame(0);
+        }
+
+        private void RemoveFromFrameHeap(TimerNode node)
+        {
+            var index = node.HeapIndex;
+
+            if (index < 0)
+            {
+                return;
+            }
+
+            var lastIndex = _frameHeap.Count - 1;
+            node.HeapIndex = -1;
+
+            if (index == lastIndex)
+            {
+                _frameHeap.RemoveAt(lastIndex);
+                return;
+            }
+
+            _frameHeap[index] = _frameHeap[lastIndex];
+            _frameHeap.RemoveAt(lastIndex);
+            _frameHeap[index].Node.HeapIndex = index;
+
+            if (index > 0 && IsBeforeFrame(_frameHeap[index], _frameHeap[(index - 1) >> 1]))
+            {
+                SiftUpFrame(index);
+            }
+            else
+            {
+                SiftDownFrame(index);
+            }
+        }
+
+        private void SiftUpFrame(int index)
+        {
+            while (index > 0)
+            {
+                var parent = (index - 1) >> 1;
+
+                if (!IsBeforeFrame(_frameHeap[index], _frameHeap[parent]))
+                {
+                    break;
+                }
+
+                var temp = _frameHeap[parent];
+                _frameHeap[parent] = _frameHeap[index];
+                _frameHeap[index] = temp;
+                _frameHeap[parent].Node.HeapIndex = parent;
+                _frameHeap[index].Node.HeapIndex = index;
+                index = parent;
+            }
+        }
+
+        private void SiftDownFrame(int index)
+        {
+            var count = _frameHeap.Count;
+
+            while (true)
+            {
+                var left = (index << 1) + 1;
+
+                if (left >= count)
+                {
+                    break;
+                }
+
+                var smallest = left;
+                var right = left + 1;
+
+                if (right < count && IsBeforeFrame(_frameHeap[right], _frameHeap[left]))
+                {
+                    smallest = right;
+                }
+
+                if (!IsBeforeFrame(_frameHeap[smallest], _frameHeap[index]))
+                {
+                    break;
+                }
+
+                var temp = _frameHeap[index];
+                _frameHeap[index] = _frameHeap[smallest];
+                _frameHeap[smallest] = temp;
+                _frameHeap[smallest].Node.HeapIndex = smallest;
+                _frameHeap[index].Node.HeapIndex = index;
+                index = smallest;
+            }
+        }
+
+        private static bool IsBeforeFrame(FrameHeapEntry a, FrameHeapEntry b)
+        {
+            if (a.TriggerFrame != b.TriggerFrame)
+            {
+                return a.TriggerFrame < b.TriggerFrame;
+            }
+
+            return a.Node.Id < b.Node.Id;
         }
     }
 
     /// <summary>
     /// 驱动 <see cref="LogicTimerComponent"/> 随 <see cref="Scene.FixedUpdate"/> 自动推进的固定帧系统。
-    /// 仅当 <see cref="LogicTimerComponent.FixedDeltaTime"/> 大于 0 且未暂停时执行推进。
+    /// 只把 <see cref="Scene.LogicTime"/> 与 <see cref="Scene.LogicFrame"/> 传给计时器，本身不持有时间和帧号。
     /// </summary>
     [Entity]
     public sealed class LogicTimerFixedUpdateSystem : FixedUpdateSystem<LogicTimerComponent>
     {
         protected override void FixedUpdate(LogicTimerComponent self)
         {
-            if (self.FixedDeltaTime > FixedPoint64.Zero && !self.IsPaused)
-            {
-                self.Tick(self.FixedDeltaTime);
-            }
+            self.Tick(self.Scene.LogicTime, self.Scene.LogicFrame);
         }
     }
 }

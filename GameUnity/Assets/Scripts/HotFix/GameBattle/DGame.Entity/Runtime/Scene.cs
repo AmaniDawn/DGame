@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using GameBattle.FixedPoint;
 
 namespace GameBattle
 {
@@ -29,6 +30,16 @@ namespace GameBattle
         /// 实体系统调度器
         /// </summary>
         public EntitySystemScheduler EntitySystemScheduler { get; private set; }
+
+        /// <summary>
+        /// 这个 Scene 累计推进的逻辑时间（秒），是该 Scene 下唯一的逻辑时间来源。
+        /// </summary>
+        public FixedPoint64 LogicTime { get; private set; }
+
+        /// <summary>
+        /// 这个 Scene 累计推进的逻辑帧数（每次 <see cref="FixedUpdate"/> 递增 1）。
+        /// </summary>
+        public long LogicFrame { get; private set; }
 
         private Scene() { }
 
@@ -76,14 +87,26 @@ namespace GameBattle
         }
 
         /// <summary>
-        /// 执行这个 Scene 下全部实体的 FixedUpdate 系统。
+        /// 按固定步长推进这个 Scene 的逻辑时间，并执行全部实体的 FixedUpdate 系统。
+        /// 步长由驱动方（如 <see cref="EntityRuntime"/> 或战斗入口）决定，Scene 只负责累加与保存。
         /// </summary>
-        public void FixedUpdate()
+        /// <param name="step">本次推进的固定逻辑步长（秒），必须大于 0。</param>
+        public void FixedUpdate(FixedPoint64 step)
         {
-            if (!IsDisposed)
+            if (IsDisposed)
             {
-                EntitySystemScheduler.FixedUpdate();
+                return;
             }
+
+            if (step <= FixedPoint64.Zero)
+            {
+                BLogger.Error($"Scene.FixedUpdate 的固定步长必须大于 0，实际为 {step}。");
+                return;
+            }
+
+            LogicTime += step;
+            LogicFrame++;
+            EntitySystemScheduler.FixedUpdate();
         }
 
         /// <summary>
