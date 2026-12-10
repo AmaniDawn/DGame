@@ -1,79 +1,72 @@
 using System;
 
-#pragma warning disable UAC1001
-
 namespace DGame
 {
     public delegate void TimerHandler(object[] args);
 
+    /// <summary>
+    /// 轻量级计时器值类型句柄（4 字节），避免堆分配与过期引用误删（ABA）问题。
+    /// 句柄仅标识计时器 Id；查询计时器当前是否仍存活于模块中请使用 <see cref="IGameTimerModule.IsValid"/>。
+    /// </summary>
     [Serializable]
-    public class GameTimer
+    public readonly struct GameTimer : IEquatable<GameTimer>
     {
-        public int TimerID = 0;
-        public float IntervalTime = 0;
-        public float TriggerTime = 0;
-        public int LoopCount = 0;
-        public bool IsLoop = false;
-        public bool IsNeedRemove = false;
-        public bool IsDestroyed = false;
-        public bool IsRunning = false;
-        public bool IsUnscaled = false;
-        public bool HasLoopCount = false;
-        public object[] Args = null;
-        public TimerHandler Handler = null;
+        /// <summary>
+        /// 空句柄。
+        /// </summary>
+        public static readonly GameTimer None = default;
 
-        public GameTimer(int timerID, float intervalTime, bool isUnscaled, bool isLoop, TimerHandler handler,
-            object[] args = null)
+        /// <summary>
+        /// 计时器唯一 Id（大于 0 为非空句柄）。
+        /// </summary>
+        public readonly int TimerID;
+
+        internal GameTimer(int timerID)
         {
             TimerID = timerID;
-            IntervalTime = intervalTime;
-            Handler = handler;
-            IsLoop = isLoop;
-            Args = args;
-            IsNeedRemove = false;
-            IsRunning = true;
-            LoopCount = 0;
-            IsUnscaled = isUnscaled;
-            HasLoopCount = false;
-            TriggerTime = IntervalTime;
         }
 
-        public GameTimer(int timerID, float intervalTime, bool isUnscaled, int loopCount, TimerHandler handler,
-            object[] args = null)
-        {
-            TimerID = timerID;
-            IntervalTime = intervalTime;
-            Handler = handler;
-            IsLoop = true;
-            LoopCount = loopCount;
-            HasLoopCount = true;
-            Args = args;
-            IsNeedRemove = false;
-            IsRunning = true;
-            IsUnscaled = isUnscaled;
-            TriggerTime = IntervalTime;
-        }
+        /// <summary>
+        /// 是否为非空句柄（不代表计时器尚未到期，查存活请调用 <see cref="IGameTimerModule.IsValid"/>）。
+        /// </summary>
+        public bool IsValid => TimerID > 0;
 
-
+        /// <summary>
+        /// 判断句柄是否为空。
+        /// </summary>
         public static bool IsNull(GameTimer timer)
         {
-            return timer == null || timer.IsDestroyed;
+            return timer.TimerID <= 0;
         }
 
-        internal void Destroy()
+        public bool Equals(GameTimer other)
         {
-            TimerID = 0;
-            IntervalTime = 0;
-            TriggerTime = 0;
-            LoopCount = 0;
-            IsLoop = false;
-            IsNeedRemove = false;
-            IsRunning = false;
-            IsUnscaled = false;
-            Args = null;
-            Handler = null;
-            HasLoopCount = false;
-            IsDestroyed = true;
+            return TimerID == other.TimerID;
+        }
+
+        public override bool Equals(object obj)
+        {
+            return obj is GameTimer other && Equals(other);
+        }
+
+        public override int GetHashCode()
+        {
+            return TimerID;
+        }
+
+        public static bool operator ==(GameTimer left, GameTimer right)
+        {
+            return left.TimerID == right.TimerID;
+        }
+
+        public static bool operator !=(GameTimer left, GameTimer right)
+        {
+            return left.TimerID != right.TimerID;
+        }
+
+        public override string ToString()
+        {
+            return TimerID > 0 ? $"GameTimer#{TimerID}" : "GameTimer.None";
         }
     }
 }

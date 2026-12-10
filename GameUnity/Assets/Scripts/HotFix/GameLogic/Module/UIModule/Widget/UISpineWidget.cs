@@ -265,7 +265,7 @@ namespace GameLogic
         private void CancelTimer()
         {
             GameModule.GameTimerModule.DestroyGameTimer(m_gameTimer);
-            m_gameTimer = null;
+            m_gameTimer = GameTimer.None;
         }
 
         private void EnsureAnimationState()

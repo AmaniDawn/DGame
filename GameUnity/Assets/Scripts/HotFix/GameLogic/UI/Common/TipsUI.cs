@@ -78,7 +78,7 @@ namespace GameLogic
 		private void CancelGameTimer()
 		{
 			GameModule.GameTimerModule.DestroyGameTimer(m_timer);
-			m_timer = null;
+			m_timer = GameTimer.None;
 		}
 
 		#endregion
