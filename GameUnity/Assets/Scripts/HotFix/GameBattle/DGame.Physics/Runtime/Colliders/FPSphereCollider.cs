@@ -5,7 +5,7 @@ namespace GameBattle.FixedPoint
     /// </summary>
     public class FPSphereCollider : FPCollider
     {
-        private FixedPoint64 _radius;
+        private FixedPoint64 m_radius;
 
         /// <summary>根据外部提供的本地包围盒尺寸初始化形状。</summary>
         public void InitColliderSize(FixedPointVector3 boundsSize)
@@ -18,11 +18,11 @@ namespace GameBattle.FixedPoint
         /// </summary>
         public FixedPoint64 radius
         {
-            get => _radius;
+            get => m_radius;
             set
             {
-                _radius = ValidateNonNegative(value, nameof(value));
-                invRadius = _radius > FixedPoint64.Zero ? 1 / _radius : FixedPoint64.Zero;
+                m_radius = ValidateNonNegative(value, nameof(value));
+                invRadius = m_radius > FixedPoint64.Zero ? 1 / m_radius : FixedPoint64.Zero;
                 UpdateCollider();
             }
         }
@@ -35,7 +35,7 @@ namespace GameBattle.FixedPoint
         /// <summary>
         /// 获取应用三个坐标轴中最大绝对缩放后的世界半径。
         /// </summary>
-        public FixedPoint64 scaledRadius => _radius * FixedPointMath.Max(
+        public FixedPoint64 scaledRadius => m_radius * FixedPointMath.Max(
             FixedPointMath.Max(absoluteScale.x, absoluteScale.z), absoluteScale.y);
 
         /// <summary>获取球形碰撞器类型。</summary>
@@ -46,8 +46,8 @@ namespace GameBattle.FixedPoint
         {
             var width = scaledRadius;
             var halfSize = new FixedPointVector3(width, width, width);
-            _min = position - halfSize;
-            _max = position + halfSize;
+            m_min = position - halfSize;
+            m_max = position + halfSize;
         }
 
         /// <summary>

@@ -22,15 +22,15 @@ namespace GameBattle
             public static readonly Action<Entity> ReturnToPool = static entity => ObjectPool<T>.Return((T)entity);
         }
 
-        private EntityFactory _factory;
-        private Dictionary<Type, Entity> _components;
-        private Dictionary<long, Entity> _multiComponents;
-        private Action<Entity> _returnToPool;
+        private EntityFactory m_factory;
+        private Dictionary<Type, Entity> m_components;
+        private Dictionary<long, Entity> m_multiComponents;
+        private Action<Entity> m_returnToPool;
 
         /// <summary>
         /// 当前实体对应的类型工厂元数据。
         /// </summary>
-        internal EntityFactory Factory => _factory;
+        internal EntityFactory Factory => m_factory;
 
         /// <summary>
         /// 当前实体所归属的 Scene。
@@ -132,14 +132,14 @@ namespace GameBattle
             if (isPool)
             {
                 entity = ObjectPool<T>.Rent();
-                entity._returnToPool = Meta<T>.ReturnToPool;
+                entity.m_returnToPool = Meta<T>.ReturnToPool;
             }
             else
             {
                 entity = new T();
             }
 
-            entity._factory = EntityFactory.For<T>();
+            entity.m_factory = EntityFactory.For<T>();
             entity.Scene = scene;
             entity.Id = id;
             entity.RuntimeId = Scene.NextId();
@@ -166,10 +166,10 @@ namespace GameBattle
         {
             // 先检查再创建：失败时不产生实体，也就不会出现没有 Awake 却执行了 Destroy 的情况。
             if (EntityFactory.For<T>().IsMulti
-                    ? _multiComponents != null && _multiComponents.ContainsKey(id)
-                    : _components != null && _components.ContainsKey(typeof(T)))
+                    ? m_multiComponents != null && m_multiComponents.ContainsKey(id)
+                    : m_components != null && m_components.ContainsKey(typeof(T)))
             {
-                BLogger.Error($"{EntityFactory.For<T>().TypeName}: already exists on {_factory.TypeName}");
+                BLogger.Error($"{EntityFactory.For<T>().TypeName}: already exists on {m_factory.TypeName}");
                 return null;
             }
 
@@ -190,9 +190,9 @@ namespace GameBattle
             var isMulti = factory.IsMulti;
 
             // 多实例组件每次都拿新 Id，不会重复，只有普通组件需要查重。
-            if (!isMulti && _components != null && _components.ContainsKey(type))
+            if (!isMulti && m_components != null && m_components.ContainsKey(type))
             {
-                BLogger.Error($"{factory.TypeName}: already exists on {_factory.TypeName}");
+                BLogger.Error($"{factory.TypeName}: already exists on {m_factory.TypeName}");
                 return null;
             }
 
@@ -212,7 +212,7 @@ namespace GameBattle
         {
             if (component == null || component.IsDisposed)
             {
-                BLogger.Error($"{_factory.TypeName}: cannot add a null or disposed component");
+                BLogger.Error($"{m_factory.TypeName}: cannot add a null or disposed component");
                 return false;
             }
 
@@ -223,7 +223,7 @@ namespace GameBattle
 
             if (component.Scene != Scene)
             {
-                BLogger.Error($"{component._factory.TypeName}: cannot add a component that belongs to another Scene");
+                BLogger.Error($"{component.m_factory.TypeName}: cannot add a component that belongs to another Scene");
                 return false;
             }
 
@@ -232,7 +232,7 @@ namespace GameBattle
             {
                 if (ancestor == component)
                 {
-                    BLogger.Error($"{component._factory.TypeName}: cannot add an entity to itself or to one of its descendants");
+                    BLogger.Error($"{component.m_factory.TypeName}: cannot add an entity to itself or to one of its descendants");
                     return false;
                 }
             }
@@ -245,21 +245,21 @@ namespace GameBattle
             // 先放进当前实体，成功后才从旧父实体移走：失败时组件不会变成没有父实体的孤儿。
             if (component is IMultiComponent)
             {
-                _multiComponents ??= new Dictionary<long, Entity>();
+                m_multiComponents ??= new Dictionary<long, Entity>();
 
-                if (!_multiComponents.TryAdd(component.Id, component))
+                if (!m_multiComponents.TryAdd(component.Id, component))
                 {
-                    BLogger.Error($"{component._factory.TypeName}: a component with the same Id already exists");
+                    BLogger.Error($"{component.m_factory.TypeName}: a component with the same Id already exists");
                     return false;
                 }
             }
             else
             {
-                _components ??= new Dictionary<Type, Entity>();
+                m_components ??= new Dictionary<Type, Entity>();
 
-                if (!_components.TryAdd(component._factory.Type, component))
+                if (!m_components.TryAdd(component.m_factory.Type, component))
                 {
-                    BLogger.Error($"{component._factory.TypeName}: already exists, implement IMultiComponent to add several components of the same type");
+                    BLogger.Error($"{component.m_factory.TypeName}: already exists, implement IMultiComponent to add several components of the same type");
                     return false;
                 }
             }
@@ -273,11 +273,11 @@ namespace GameBattle
         {
             if (component is IMultiComponent)
             {
-                _multiComponents.Remove(component.Id);
+                m_multiComponents.Remove(component.Id);
             }
             else
             {
-                _components.Remove(component._factory.Type);
+                m_components.Remove(component.m_factory.Type);
             }
 
             component.Parent = null;
@@ -294,7 +294,7 @@ namespace GameBattle
         /// <returns>存在返回 true，否则返回 false</returns>
         public bool HasComponent<T>() where T : Entity
         {
-            return _components != null && _components.ContainsKey(typeof(T));
+            return m_components != null && m_components.ContainsKey(typeof(T));
         }
 
         /// <summary>
@@ -302,7 +302,7 @@ namespace GameBattle
         /// </summary>
         public T GetComponent<T>() where T : Entity
         {
-            return _components != null && _components.TryGetValue(typeof(T), out var component) ? (T)component : null;
+            return m_components != null && m_components.TryGetValue(typeof(T), out var component) ? (T)component : null;
         }
 
         /// <summary>
@@ -310,7 +310,7 @@ namespace GameBattle
         /// </summary>
         public T GetComponent<T>(long id) where T : Entity, IMultiComponent
         {
-            return _multiComponents != null && _multiComponents.TryGetValue(id, out var component) ? component as T : null;
+            return m_multiComponents != null && m_multiComponents.TryGetValue(id, out var component) ? component as T : null;
         }
 
         /// <summary>
@@ -320,7 +320,7 @@ namespace GameBattle
         /// <returns>存在返回 true，否则返回 false</returns>
         public bool HasComponent(Type type)
         {
-            return _components != null && _components.ContainsKey(type);
+            return m_components != null && m_components.ContainsKey(type);
         }
 
         /// <summary>
@@ -328,7 +328,7 @@ namespace GameBattle
         /// </summary>
         public Entity GetComponent(Type type)
         {
-            return _components != null && _components.TryGetValue(type, out var component) ? component : null;
+            return m_components != null && m_components.TryGetValue(type, out var component) ? component : null;
         }
 
         /// <summary>
@@ -345,12 +345,12 @@ namespace GameBattle
         /// <summary>
         /// 当前实体下的普通组件。遍历期间不要增删组件。
         /// </summary>
-        public IReadOnlyCollection<Entity> Components => _components?.Values ?? (IReadOnlyCollection<Entity>)Array.Empty<Entity>();
+        public IReadOnlyCollection<Entity> Components => m_components?.Values ?? (IReadOnlyCollection<Entity>)Array.Empty<Entity>();
 
         /// <summary>
         /// 当前实体下的 <see cref="IMultiComponent"/> 组件。遍历期间不要增删组件。
         /// </summary>
-        public IReadOnlyCollection<Entity> MultiComponents => _multiComponents?.Values ?? (IReadOnlyCollection<Entity>)Array.Empty<Entity>();
+        public IReadOnlyCollection<Entity> MultiComponents => m_multiComponents?.Values ?? (IReadOnlyCollection<Entity>)Array.Empty<Entity>();
 
         #endregion
 
@@ -362,7 +362,7 @@ namespace GameBattle
         /// <param name="isDispose">true 销毁该组件；false 只是从当前实体上取下来，组件仍然可用</param>
         public void RemoveComponent<T>(bool isDispose = true) where T : Entity
         {
-            if (_components != null && _components.TryGetValue(typeof(T), out var component))
+            if (m_components != null && m_components.TryGetValue(typeof(T), out var component))
             {
                 Release(component, isDispose);
             }
@@ -373,7 +373,7 @@ namespace GameBattle
         /// </summary>
         public void RemoveComponent<T>(long id, bool isDispose = true) where T : Entity, IMultiComponent
         {
-            if (_multiComponents != null && _multiComponents.TryGetValue(id, out var component) && component is T)
+            if (m_multiComponents != null && m_multiComponents.TryGetValue(id, out var component) && component is T)
             {
                 Release(component, isDispose);
             }
@@ -423,8 +423,8 @@ namespace GameBattle
             // 先标记为已销毁：下面销毁子组件时，它们据此不再回头修改当前实体的表。
             RuntimeId = 0;
 
-            DisposeChildren(_components);
-            DisposeChildren(_multiComponents);
+            DisposeChildren(m_components);
+            DisposeChildren(m_multiComponents);
             scene.EntitySystemScheduler.Destroy(this);
 
             var parent = Parent;
@@ -445,11 +445,11 @@ namespace GameBattle
             Scene = null;
             Id = 0;
 
-            var returnToPool = _returnToPool;
+            var returnToPool = m_returnToPool;
 
             if (returnToPool != null)
             {
-                _returnToPool = null;
+                m_returnToPool = null;
                 returnToPool(this);
             }
         }

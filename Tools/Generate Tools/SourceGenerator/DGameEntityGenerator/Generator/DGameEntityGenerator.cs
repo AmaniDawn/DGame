@@ -175,7 +175,7 @@ public sealed class DGameEntityGenerator : IIncrementalGenerator
         code.AppendLine("    {");
         code.AppendLine($"        public long AssemblyId {{ get; }} = {assemblyId}L;");
         code.AppendLine();
-        code.AppendLine("        private readonly global::System.RuntimeTypeHandle[] _entityTypeHandles = new global::System.RuntimeTypeHandle[]");
+        code.AppendLine("        private readonly global::System.RuntimeTypeHandle[] m_entityTypeHandles = new global::System.RuntimeTypeHandle[]");
         code.AppendLine("        {");
 
         foreach (var system in systems)
@@ -185,7 +185,7 @@ public sealed class DGameEntityGenerator : IIncrementalGenerator
 
         code.AppendLine("        };");
         code.AppendLine();
-        code.AppendLine($"        private readonly global::{Definition.TargetNamespace}.IEntitySystem[] _systems = new global::{Definition.TargetNamespace}.IEntitySystem[]");
+        code.AppendLine($"        private readonly global::{Definition.TargetNamespace}.IEntitySystem[] m_systems = new global::{Definition.TargetNamespace}.IEntitySystem[]");
         code.AppendLine("        {");
 
         foreach (var system in systems)
@@ -195,7 +195,7 @@ public sealed class DGameEntityGenerator : IIncrementalGenerator
 
         code.AppendLine("        };");
         code.AppendLine();
-        code.AppendLine($"        private readonly global::{Definition.TargetNamespace}.EntityFactory[] _factories = new global::{Definition.TargetNamespace}.EntityFactory[]");
+        code.AppendLine($"        private readonly global::{Definition.TargetNamespace}.EntityFactory[] m_factories = new global::{Definition.TargetNamespace}.EntityFactory[]");
         code.AppendLine("        {");
 
         foreach (var entity in entities)
@@ -205,9 +205,9 @@ public sealed class DGameEntityGenerator : IIncrementalGenerator
 
         code.AppendLine("        };");
         code.AppendLine();
-        code.AppendLine("        public global::System.RuntimeTypeHandle[] EntityTypeHandles() => _entityTypeHandles;");
-        code.AppendLine($"        public global::{Definition.TargetNamespace}.IEntitySystem[] Systems() => _systems;");
-        code.AppendLine($"        public global::{Definition.TargetNamespace}.EntityFactory[] Factories() => _factories;");
+        code.AppendLine("        public global::System.RuntimeTypeHandle[] EntityTypeHandles() => m_entityTypeHandles;");
+        code.AppendLine($"        public global::{Definition.TargetNamespace}.IEntitySystem[] Systems() => m_systems;");
+        code.AppendLine($"        public global::{Definition.TargetNamespace}.EntityFactory[] Factories() => m_factories;");
         code.AppendLine();
         code.AppendLine("        /// <summary>Registers this assembly's entity systems. For no-engine or hotfix assemblies (e.g. GameBattle / HybridCLR), call Register() during initialization.</summary>");
 

@@ -145,22 +145,22 @@ namespace GameBattle
             }
         }
 
-        private RuntimeTypeHandleFrozenDictionary<IEntitySystem> _awakeSystems;
-        private RuntimeTypeHandleFrozenDictionary<IEntitySystem> _updateSystems;
-        private RuntimeTypeHandleFrozenDictionary<IEntitySystem> _lateUpdateSystems;
-        private RuntimeTypeHandleFrozenDictionary<IEntitySystem> _fixedUpdateSystems;
-        private RuntimeTypeHandleFrozenDictionary<IEntitySystem> _destroySystems;
+        private RuntimeTypeHandleFrozenDictionary<IEntitySystem> m_awakeSystems;
+        private RuntimeTypeHandleFrozenDictionary<IEntitySystem> m_updateSystems;
+        private RuntimeTypeHandleFrozenDictionary<IEntitySystem> m_lateUpdateSystems;
+        private RuntimeTypeHandleFrozenDictionary<IEntitySystem> m_fixedUpdateSystems;
+        private RuntimeTypeHandleFrozenDictionary<IEntitySystem> m_destroySystems;
 
-        private readonly TypeHandleMergerFrozenDictionary<IEntitySystem> _awakeMerger = new TypeHandleMergerFrozenDictionary<IEntitySystem>();
-        private readonly TypeHandleMergerFrozenDictionary<IEntitySystem> _updateMerger = new TypeHandleMergerFrozenDictionary<IEntitySystem>();
-        private readonly TypeHandleMergerFrozenDictionary<IEntitySystem> _lateUpdateMerger = new TypeHandleMergerFrozenDictionary<IEntitySystem>();
-        private readonly TypeHandleMergerFrozenDictionary<IEntitySystem> _fixedUpdateMerger = new TypeHandleMergerFrozenDictionary<IEntitySystem>();
-        private readonly TypeHandleMergerFrozenDictionary<IEntitySystem> _destroyMerger = new TypeHandleMergerFrozenDictionary<IEntitySystem>();
+        private readonly TypeHandleMergerFrozenDictionary<IEntitySystem> m_awakeMerger = new TypeHandleMergerFrozenDictionary<IEntitySystem>();
+        private readonly TypeHandleMergerFrozenDictionary<IEntitySystem> m_updateMerger = new TypeHandleMergerFrozenDictionary<IEntitySystem>();
+        private readonly TypeHandleMergerFrozenDictionary<IEntitySystem> m_lateUpdateMerger = new TypeHandleMergerFrozenDictionary<IEntitySystem>();
+        private readonly TypeHandleMergerFrozenDictionary<IEntitySystem> m_fixedUpdateMerger = new TypeHandleMergerFrozenDictionary<IEntitySystem>();
+        private readonly TypeHandleMergerFrozenDictionary<IEntitySystem> m_destroyMerger = new TypeHandleMergerFrozenDictionary<IEntitySystem>();
 
         // 直接存实体引用和系统，Update 时不用再按 Id 回 Scene 查实体。
-        private readonly List<UpdateEntry> _updates = new List<UpdateEntry>();
-        private readonly List<UpdateEntry> _lateUpdates = new List<UpdateEntry>();
-        private readonly List<UpdateEntry> _fixedUpdates = new List<UpdateEntry>();
+        private readonly List<UpdateEntry> m_updates = new List<UpdateEntry>();
+        private readonly List<UpdateEntry> m_lateUpdates = new List<UpdateEntry>();
+        private readonly List<UpdateEntry> m_fixedUpdates = new List<UpdateEntry>();
 
         /// <summary>
         /// 初始化调度器并订阅全局 <see cref="EntitySystemRegistry"/>。
@@ -182,11 +182,11 @@ namespace GameBattle
             var typeHandles = registrar.EntityTypeHandles();
             var systems = registrar.Systems();
 
-            Merge<IAwakeSystem>(_awakeMerger, assemblyId, typeHandles, systems);
-            Merge<IUpdateSystem>(_updateMerger, assemblyId, typeHandles, systems);
-            Merge<ILateUpdateSystem>(_lateUpdateMerger, assemblyId, typeHandles, systems);
-            Merge<IFixedUpdateSystem>(_fixedUpdateMerger, assemblyId, typeHandles, systems);
-            Merge<IDestroySystem>(_destroyMerger, assemblyId, typeHandles, systems);
+            Merge<IAwakeSystem>(m_awakeMerger, assemblyId, typeHandles, systems);
+            Merge<IUpdateSystem>(m_updateMerger, assemblyId, typeHandles, systems);
+            Merge<ILateUpdateSystem>(m_lateUpdateMerger, assemblyId, typeHandles, systems);
+            Merge<IFixedUpdateSystem>(m_fixedUpdateMerger, assemblyId, typeHandles, systems);
+            Merge<IDestroySystem>(m_destroyMerger, assemblyId, typeHandles, systems);
             Refresh();
         }
 
@@ -196,11 +196,11 @@ namespace GameBattle
         /// <param name="assemblyId">程序集标识</param>
         internal void Unload(long assemblyId)
         {
-            _awakeMerger.Remove(assemblyId);
-            _updateMerger.Remove(assemblyId);
-            _lateUpdateMerger.Remove(assemblyId);
-            _fixedUpdateMerger.Remove(assemblyId);
-            _destroyMerger.Remove(assemblyId);
+            m_awakeMerger.Remove(assemblyId);
+            m_updateMerger.Remove(assemblyId);
+            m_lateUpdateMerger.Remove(assemblyId);
+            m_fixedUpdateMerger.Remove(assemblyId);
+            m_destroyMerger.Remove(assemblyId);
             Refresh();
         }
 
@@ -230,15 +230,15 @@ namespace GameBattle
 
         private void Refresh()
         {
-            _awakeSystems = _awakeMerger.GetFrozenDictionary();
-            _updateSystems = _updateMerger.GetFrozenDictionary();
-            _lateUpdateSystems = _lateUpdateMerger.GetFrozenDictionary();
-            _fixedUpdateSystems = _fixedUpdateMerger.GetFrozenDictionary();
-            _destroySystems = _destroyMerger.GetFrozenDictionary();
+            m_awakeSystems = m_awakeMerger.GetFrozenDictionary();
+            m_updateSystems = m_updateMerger.GetFrozenDictionary();
+            m_lateUpdateSystems = m_lateUpdateMerger.GetFrozenDictionary();
+            m_fixedUpdateSystems = m_fixedUpdateMerger.GetFrozenDictionary();
+            m_destroySystems = m_destroyMerger.GetFrozenDictionary();
 
-            Rebind(_updates, _updateSystems);
-            Rebind(_lateUpdates, _lateUpdateSystems);
-            Rebind(_fixedUpdates, _fixedUpdateSystems);
+            Rebind(m_updates, m_updateSystems);
+            Rebind(m_lateUpdates, m_lateUpdateSystems);
+            Rebind(m_fixedUpdates, m_fixedUpdateSystems);
         }
 
         // 已登记的实体换成新程序集里的系统（热重载），系统被卸载的直接去掉。
@@ -266,9 +266,9 @@ namespace GameBattle
         internal void Close()
         {
             EntitySystemRegistry.Remove(this);
-            _updates.Clear();
-            _lateUpdates.Clear();
-            _fixedUpdates.Clear();
+            m_updates.Clear();
+            m_lateUpdates.Clear();
+            m_fixedUpdates.Clear();
         }
 
         /// <summary>
@@ -278,7 +278,7 @@ namespace GameBattle
         {
             var typeHandle = entity.Factory.TypeHandle;
 
-            if (_awakeSystems.TryGetValue(typeHandle, out var system))
+            if (m_awakeSystems.TryGetValue(typeHandle, out var system))
             {
                 try
                 {
@@ -296,19 +296,19 @@ namespace GameBattle
                 }
             }
 
-            if (_updateSystems.TryGetValue(typeHandle, out var updateSystem))
+            if (m_updateSystems.TryGetValue(typeHandle, out var updateSystem))
             {
-                _updates.Add(new UpdateEntry(entity, updateSystem));
+                m_updates.Add(new UpdateEntry(entity, updateSystem));
             }
 
-            if (_lateUpdateSystems.TryGetValue(typeHandle, out var lateUpdateSystem))
+            if (m_lateUpdateSystems.TryGetValue(typeHandle, out var lateUpdateSystem))
             {
-                _lateUpdates.Add(new UpdateEntry(entity, lateUpdateSystem));
+                m_lateUpdates.Add(new UpdateEntry(entity, lateUpdateSystem));
             }
 
-            if (_fixedUpdateSystems.TryGetValue(typeHandle, out var fixedUpdateSystem))
+            if (m_fixedUpdateSystems.TryGetValue(typeHandle, out var fixedUpdateSystem))
             {
-                _fixedUpdates.Add(new UpdateEntry(entity, fixedUpdateSystem));
+                m_fixedUpdates.Add(new UpdateEntry(entity, fixedUpdateSystem));
             }
         }
 
@@ -318,7 +318,7 @@ namespace GameBattle
         /// <param name="entity">正在销毁的实体</param>
         internal void Destroy(Entity entity)
         {
-            if (!_destroySystems.TryGetValue(entity.Factory.TypeHandle, out var destroySystem))
+            if (!m_destroySystems.TryGetValue(entity.Factory.TypeHandle, out var destroySystem))
             {
                 return;
             }
@@ -336,17 +336,17 @@ namespace GameBattle
         /// <summary>
         /// 执行本调度器中全部实体的 Update 系统。
         /// </summary>
-        internal void Update() => Run(_updates, "Update");
+        internal void Update() => Run(m_updates, "Update");
 
         /// <summary>
         /// 执行本调度器中全部实体的 LateUpdate 系统。
         /// </summary>
-        internal void LateUpdate() => Run(_lateUpdates, "LateUpdate");
+        internal void LateUpdate() => Run(m_lateUpdates, "LateUpdate");
 
         /// <summary>
         /// 执行本调度器中全部实体的 FixedUpdate 系统。
         /// </summary>
-        internal void FixedUpdate() => Run(_fixedUpdates, "FixedUpdate");
+        internal void FixedUpdate() => Run(m_fixedUpdates, "FixedUpdate");
 
         private static void Run(List<UpdateEntry> updates, string name)
         {

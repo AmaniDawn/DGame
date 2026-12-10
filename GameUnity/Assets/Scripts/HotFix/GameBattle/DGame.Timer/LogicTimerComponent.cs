@@ -168,28 +168,28 @@ namespace GameBattle
             }
         }
 
-        private readonly Dictionary<long, TimerNode> _timersById = new Dictionary<long, TimerNode>();
-        private readonly List<TimerNode> _everyFrameTimers = new List<TimerNode>();
-        private readonly List<EveryFrameEntry> _everyFrameSnapshot = new List<EveryFrameEntry>();
-        private readonly List<TimeHeapEntry> _timeHeap = new List<TimeHeapEntry>();
-        private readonly List<FrameHeapEntry> _frameHeap = new List<FrameHeapEntry>();
-        private readonly List<TimeHeapEntry> _deferredTimeEntries = new List<TimeHeapEntry>();
-        private readonly List<FrameHeapEntry> _deferredFrameEntries = new List<FrameHeapEntry>();
-        private long _idGenerator;
-        private int _versionGenerator;
-        private bool _isTicking;
-        private FixedPoint64 _now;
-        private long _frame;
+        private readonly Dictionary<long, TimerNode> m_timersById = new Dictionary<long, TimerNode>();
+        private readonly List<TimerNode> m_everyFrameTimers = new List<TimerNode>();
+        private readonly List<EveryFrameEntry> m_everyFrameSnapshot = new List<EveryFrameEntry>();
+        private readonly List<TimeHeapEntry> m_timeHeap = new List<TimeHeapEntry>();
+        private readonly List<FrameHeapEntry> m_frameHeap = new List<FrameHeapEntry>();
+        private readonly List<TimeHeapEntry> m_deferredTimeEntries = new List<TimeHeapEntry>();
+        private readonly List<FrameHeapEntry> m_deferredFrameEntries = new List<FrameHeapEntry>();
+        private long m_idGenerator;
+        private int m_versionGenerator;
+        private bool m_isTicking;
+        private FixedPoint64 m_now;
+        private long m_frame;
 
         /// <summary>
         /// 当前仍处于活跃状态的计时器数量（含单独暂停中的计时器）。
         /// </summary>
-        public int ActiveCount => _timersById.Count;
+        public int ActiveCount => m_timersById.Count;
 
         /// <summary>
         /// 时间调度堆与帧数调度堆中待触发的条目总数；取消、暂停和重置会立即摘除，可用于排查内存增长。
         /// </summary>
-        public int ScheduledCount => _timeHeap.Count + _frameHeap.Count;
+        public int ScheduledCount => m_timeHeap.Count + m_frameHeap.Count;
 
         /// <summary>
         /// 注册一个按逻辑时间触发的一次性延时计时器。在回调内注册 <paramref name="delay"/> 小于等于 0 的计时器时，会安全延后到下一次 <see cref="Tick"/> 触发以防同帧重入。
@@ -392,7 +392,7 @@ namespace GameBattle
         /// <returns>成功取消返回 true，不存在或已结束返回 false。</returns>
         public bool Cancel(long timerId)
         {
-            if (timerId <= 0 || !_timersById.Remove(timerId, out var node))
+            if (timerId <= 0 || !m_timersById.Remove(timerId, out var node))
             {
                 return false;
             }
@@ -416,13 +416,13 @@ namespace GameBattle
 
             if (node.Kind == TimerKind.Time)
             {
-                var remaining = node.TriggerTime - _now;
+                var remaining = node.TriggerTime - m_now;
                 node.PausedRemaining = remaining > FixedPoint64.Zero ? remaining : FixedPoint64.Zero;
                 RemoveFromTimeHeap(node);
             }
             else if (node.Kind == TimerKind.Frame)
             {
-                var remainingFrames = node.TriggerFrame - _frame;
+                var remainingFrames = node.TriggerFrame - m_frame;
                 node.PausedRemainingFrames = remainingFrames > 0 ? remainingFrames : 0;
                 RemoveFromFrameHeap(node);
             }
@@ -449,13 +449,13 @@ namespace GameBattle
 
             if (node.Kind == TimerKind.Time)
             {
-                node.TriggerTime = _now + node.PausedRemaining;
+                node.TriggerTime = m_now + node.PausedRemaining;
                 node.PausedRemaining = FixedPoint64.Zero;
                 EnqueueTimeEntry(new TimeHeapEntry(node, node.Version, node.TriggerTime));
             }
             else if (node.Kind == TimerKind.Frame)
             {
-                node.TriggerFrame = _frame + node.PausedRemainingFrames;
+                node.TriggerFrame = m_frame + node.PausedRemainingFrames;
                 node.PausedRemainingFrames = 0;
                 EnqueueFrameEntry(new FrameHeapEntry(node, node.Version, node.TriggerFrame));
             }
@@ -508,7 +508,7 @@ namespace GameBattle
             }
 
             RemoveFromTimeHeap(node);
-            node.TriggerTime = _now + newInterval;
+            node.TriggerTime = m_now + newInterval;
             EnqueueTimeEntry(new TimeHeapEntry(node, node.Version, node.TriggerTime));
             return true;
         }
@@ -548,7 +548,7 @@ namespace GameBattle
             }
 
             RemoveFromFrameHeap(node);
-            node.TriggerFrame = _frame + newIntervalFrames;
+            node.TriggerFrame = m_frame + newIntervalFrames;
             EnqueueFrameEntry(new FrameHeapEntry(node, node.Version, node.TriggerFrame));
             return true;
         }
@@ -579,7 +579,7 @@ namespace GameBattle
             }
 
             RemoveFromTimeHeap(node);
-            node.TriggerTime = _now + delay;
+            node.TriggerTime = m_now + delay;
             EnqueueTimeEntry(new TimeHeapEntry(node, node.Version, node.TriggerTime));
             return true;
         }
@@ -610,7 +610,7 @@ namespace GameBattle
             }
 
             RemoveFromFrameHeap(node);
-            node.TriggerFrame = _frame + delayFrames;
+            node.TriggerFrame = m_frame + delayFrames;
             EnqueueFrameEntry(new FrameHeapEntry(node, node.Version, node.TriggerFrame));
             return true;
         }
@@ -642,7 +642,7 @@ namespace GameBattle
                 return node.PausedRemaining;
             }
 
-            var remaining = node.TriggerTime - _now;
+            var remaining = node.TriggerTime - m_now;
             return remaining > FixedPoint64.Zero ? remaining : FixedPoint64.Zero;
         }
 
@@ -663,7 +663,7 @@ namespace GameBattle
                 return node.PausedRemainingFrames;
             }
 
-            var remainingFrames = node.TriggerFrame - _frame;
+            var remainingFrames = node.TriggerFrame - m_frame;
             return remainingFrames > 0 ? remainingFrames : 0;
         }
 
@@ -681,16 +681,16 @@ namespace GameBattle
                 return;
             }
 
-            if (now < _now || frame < _frame)
+            if (now < m_now || frame < m_frame)
             {
-                BLogger.Error($"LogicTimerComponent 收到倒退的逻辑时钟：当前 ({_now}, frame={_frame})，传入 ({now}, frame={frame})，本次推进已忽略。");
+                BLogger.Error($"LogicTimerComponent 收到倒退的逻辑时钟：当前 ({m_now}, frame={m_frame})，传入 ({now}, frame={frame})，本次推进已忽略。");
                 return;
             }
 
-            var frameAdvanced = frame > _frame;
-            _now = now;
-            _frame = frame;
-            _isTicking = true;
+            var frameAdvanced = frame > m_frame;
+            m_now = now;
+            m_frame = frame;
+            m_isTicking = true;
 
             try
             {
@@ -708,7 +708,7 @@ namespace GameBattle
             }
             finally
             {
-                _isTicking = false;
+                m_isTicking = false;
                 FlushDeferredEntries();
             }
         }
@@ -718,22 +718,22 @@ namespace GameBattle
         /// </summary>
         public void Clear()
         {
-            if (_timersById.Count > 0)
+            if (m_timersById.Count > 0)
             {
-                foreach (var node in _timersById.Values)
+                foreach (var node in m_timersById.Values)
                 {
                     ReturnNode(node);
                 }
 
-                _timersById.Clear();
+                m_timersById.Clear();
             }
 
-            _everyFrameTimers.Clear();
-            _everyFrameSnapshot.Clear();
-            _timeHeap.Clear();
-            _frameHeap.Clear();
-            _deferredTimeEntries.Clear();
-            _deferredFrameEntries.Clear();
+            m_everyFrameTimers.Clear();
+            m_everyFrameSnapshot.Clear();
+            m_timeHeap.Clear();
+            m_frameHeap.Clear();
+            m_deferredTimeEntries.Clear();
+            m_deferredFrameEntries.Clear();
         }
 
         /// <summary>
@@ -747,21 +747,21 @@ namespace GameBattle
             }
 
             Clear();
-            _now = FixedPoint64.Zero;
-            _frame = 0;
-            _idGenerator = 0;
-            _versionGenerator = 0;
-            _isTicking = false;
+            m_now = FixedPoint64.Zero;
+            m_frame = 0;
+            m_idGenerator = 0;
+            m_versionGenerator = 0;
+            m_isTicking = false;
             base.Dispose();
         }
 
         private void TickTimed()
         {
-            while (_timeHeap.Count > 0 && !IsDisposed)
+            while (m_timeHeap.Count > 0 && !IsDisposed)
             {
-                var top = _timeHeap[0];
+                var top = m_timeHeap[0];
 
-                if (top.TriggerTime > _now)
+                if (top.TriggerTime > m_now)
                 {
                     break;
                 }
@@ -776,7 +776,7 @@ namespace GameBattle
 
                 if (!node.IsOwnerValid)
                 {
-                    _timersById.Remove(node.Id);
+                    m_timersById.Remove(node.Id);
                     ReturnNode(node);
                     continue;
                 }
@@ -797,7 +797,7 @@ namespace GameBattle
 
                     if (node.RemainingCount == 0)
                     {
-                        _timersById.Remove(id);
+                        m_timersById.Remove(id);
                         ReturnNode(node);
                     }
                     else
@@ -805,9 +805,9 @@ namespace GameBattle
                         // 保持固定节奏；落后超过一整轮时从当前逻辑时间重新计时，避免单帧连发。
                         var next = node.TriggerTime + node.Interval;
 
-                        if (next <= _now)
+                        if (next <= m_now)
                         {
-                            next = _now + node.Interval;
+                            next = m_now + node.Interval;
                         }
 
                         node.TriggerTime = next;
@@ -816,7 +816,7 @@ namespace GameBattle
                 }
                 else
                 {
-                    _timersById.Remove(id);
+                    m_timersById.Remove(id);
                     ReturnNode(node);
                 }
 
@@ -826,11 +826,11 @@ namespace GameBattle
 
         private void TickFrameScheduled()
         {
-            while (_frameHeap.Count > 0 && !IsDisposed)
+            while (m_frameHeap.Count > 0 && !IsDisposed)
             {
-                var top = _frameHeap[0];
+                var top = m_frameHeap[0];
 
-                if (top.TriggerFrame > _frame)
+                if (top.TriggerFrame > m_frame)
                 {
                     break;
                 }
@@ -845,7 +845,7 @@ namespace GameBattle
 
                 if (!node.IsOwnerValid)
                 {
-                    _timersById.Remove(node.Id);
+                    m_timersById.Remove(node.Id);
                     ReturnNode(node);
                     continue;
                 }
@@ -866,7 +866,7 @@ namespace GameBattle
 
                     if (node.RemainingCount == 0)
                     {
-                        _timersById.Remove(id);
+                        m_timersById.Remove(id);
                         ReturnNode(node);
                     }
                     else
@@ -874,9 +874,9 @@ namespace GameBattle
                         // 保持固定帧节奏；跳帧落后超过一整轮时从当前帧重新计数，避免单次 Tick 连发。
                         var next = node.TriggerFrame + node.IntervalFrames;
 
-                        if (next <= _frame)
+                        if (next <= m_frame)
                         {
-                            next = _frame + node.IntervalFrames;
+                            next = m_frame + node.IntervalFrames;
                         }
 
                         node.TriggerFrame = next;
@@ -885,7 +885,7 @@ namespace GameBattle
                 }
                 else
                 {
-                    _timersById.Remove(id);
+                    m_timersById.Remove(id);
                     ReturnNode(node);
                 }
 
@@ -895,7 +895,7 @@ namespace GameBattle
 
         private void TickEveryFrame()
         {
-            var count = _everyFrameTimers.Count;
+            var count = m_everyFrameTimers.Count;
 
             if (count == 0)
             {
@@ -903,22 +903,22 @@ namespace GameBattle
             }
 
             // 先快照本帧要执行的节点：回调里取消或新注册都不会影响本轮顺序。
-            _everyFrameSnapshot.Clear();
+            m_everyFrameSnapshot.Clear();
 
             for (var index = 0; index < count; index++)
             {
-                var node = _everyFrameTimers[index];
-                _everyFrameSnapshot.Add(new EveryFrameEntry(node, node.Version));
+                var node = m_everyFrameTimers[index];
+                m_everyFrameSnapshot.Add(new EveryFrameEntry(node, node.Version));
             }
 
-            for (var index = 0; index < _everyFrameSnapshot.Count && !IsDisposed; index++)
+            for (var index = 0; index < m_everyFrameSnapshot.Count && !IsDisposed; index++)
             {
-                var entry = _everyFrameSnapshot[index];
+                var entry = m_everyFrameSnapshot[index];
                 var node = entry.Node;
 
                 if (node.Version != entry.Version ||
                     node.IsPaused ||
-                    !_timersById.TryGetValue(node.Id, out var current) ||
+                    !m_timersById.TryGetValue(node.Id, out var current) ||
                     current != node)
                 {
                     continue;
@@ -926,8 +926,8 @@ namespace GameBattle
 
                 if (!node.IsOwnerValid)
                 {
-                    _timersById.Remove(node.Id);
-                    _everyFrameTimers.Remove(node);
+                    m_timersById.Remove(node.Id);
+                    m_everyFrameTimers.Remove(node);
                     ReturnNode(node);
                     continue;
                 }
@@ -976,8 +976,8 @@ namespace GameBattle
                 return 0;
             }
 
-            node.TriggerTime = _now + delay;
-            _timersById.Add(node.Id, node);
+            node.TriggerTime = m_now + delay;
+            m_timersById.Add(node.Id, node);
             EnqueueTimeEntry(new TimeHeapEntry(node, node.Version, node.TriggerTime));
             return node.Id;
         }
@@ -996,8 +996,8 @@ namespace GameBattle
             }
 
             var frames = delayFrames > 0 ? delayFrames : 1;
-            node.TriggerFrame = _frame + frames;
-            _timersById.Add(node.Id, node);
+            node.TriggerFrame = m_frame + frames;
+            m_timersById.Add(node.Id, node);
             EnqueueFrameEntry(new FrameHeapEntry(node, node.Version, node.TriggerFrame));
             return node.Id;
         }
@@ -1014,8 +1014,8 @@ namespace GameBattle
                 return 0;
             }
 
-            _timersById.Add(node.Id, node);
-            _everyFrameTimers.Add(node);
+            m_timersById.Add(node.Id, node);
+            m_everyFrameTimers.Add(node);
             return node.Id;
         }
 
@@ -1047,8 +1047,8 @@ namespace GameBattle
             }
 
             node.Interval = interval;
-            node.TriggerTime = _now + firstDelay;
-            _timersById.Add(node.Id, node);
+            node.TriggerTime = m_now + firstDelay;
+            m_timersById.Add(node.Id, node);
             EnqueueTimeEntry(new TimeHeapEntry(node, node.Version, node.TriggerTime));
             return node.Id;
         }
@@ -1081,8 +1081,8 @@ namespace GameBattle
             }
 
             node.IntervalFrames = intervalFrames;
-            node.TriggerFrame = _frame + firstDelayFrames;
-            _timersById.Add(node.Id, node);
+            node.TriggerFrame = m_frame + firstDelayFrames;
+            m_timersById.Add(node.Id, node);
             EnqueueFrameEntry(new FrameHeapEntry(node, node.Version, node.TriggerFrame));
             return node.Id;
         }
@@ -1091,18 +1091,18 @@ namespace GameBattle
         {
             if (IsDisposed)
             {
-                _deferredTimeEntries.Clear();
-                _deferredFrameEntries.Clear();
+                m_deferredTimeEntries.Clear();
+                m_deferredFrameEntries.Clear();
                 return;
             }
 
-            if (_deferredTimeEntries.Count > 0)
+            if (m_deferredTimeEntries.Count > 0)
             {
-                for (var index = 0; index < _deferredTimeEntries.Count; index++)
+                for (var index = 0; index < m_deferredTimeEntries.Count; index++)
                 {
-                    var entry = _deferredTimeEntries[index];
+                    var entry = m_deferredTimeEntries[index];
 
-                    if (!_timersById.TryGetValue(entry.Node.Id, out var node) ||
+                    if (!m_timersById.TryGetValue(entry.Node.Id, out var node) ||
                         node != entry.Node ||
                         node.Version != entry.Version ||
                         node.IsPaused)
@@ -1113,16 +1113,16 @@ namespace GameBattle
                     PushTimeHeap(entry);
                 }
 
-                _deferredTimeEntries.Clear();
+                m_deferredTimeEntries.Clear();
             }
 
-            if (_deferredFrameEntries.Count > 0)
+            if (m_deferredFrameEntries.Count > 0)
             {
-                for (var index = 0; index < _deferredFrameEntries.Count; index++)
+                for (var index = 0; index < m_deferredFrameEntries.Count; index++)
                 {
-                    var entry = _deferredFrameEntries[index];
+                    var entry = m_deferredFrameEntries[index];
 
-                    if (!_timersById.TryGetValue(entry.Node.Id, out var node) ||
+                    if (!m_timersById.TryGetValue(entry.Node.Id, out var node) ||
                         node != entry.Node ||
                         node.Version != entry.Version ||
                         node.IsPaused)
@@ -1133,7 +1133,7 @@ namespace GameBattle
                     PushFrameHeap(entry);
                 }
 
-                _deferredFrameEntries.Clear();
+                m_deferredFrameEntries.Clear();
             }
         }
 
@@ -1149,7 +1149,7 @@ namespace GameBattle
             }
             else
             {
-                _everyFrameTimers.Remove(node);
+                m_everyFrameTimers.Remove(node);
             }
         }
 
@@ -1161,7 +1161,7 @@ namespace GameBattle
                 return false;
             }
 
-            if (!_timersById.TryGetValue(timerId, out node))
+            if (!m_timersById.TryGetValue(timerId, out node))
             {
                 node = null;
                 return false;
@@ -1201,8 +1201,8 @@ namespace GameBattle
             }
 
             node = ObjectPool<TimerNode>.Rent();
-            node.Id = ++_idGenerator;
-            node.Version = ++_versionGenerator;
+            node.Id = ++m_idGenerator;
+            node.Version = ++m_versionGenerator;
             node.Kind = kind;
             node.TriggerTime = FixedPoint64.Zero;
             node.Interval = FixedPoint64.Zero;
@@ -1233,9 +1233,9 @@ namespace GameBattle
         private void EnqueueTimeEntry(TimeHeapEntry entry)
         {
             // 在 Tick 回调内新建或恢复的零延迟条目延后到本帧结束后入堆，避免同帧重入死循环。
-            if (_isTicking && entry.TriggerTime <= _now)
+            if (m_isTicking && entry.TriggerTime <= m_now)
             {
-                _deferredTimeEntries.Add(entry);
+                m_deferredTimeEntries.Add(entry);
                 return;
             }
 
@@ -1245,9 +1245,9 @@ namespace GameBattle
         private void EnqueueFrameEntry(FrameHeapEntry entry)
         {
             // 在 Tick 回调内恢复的零剩余帧条目延后到本帧结束后入堆，避免同帧重入。
-            if (_isTicking && entry.TriggerFrame <= _frame)
+            if (m_isTicking && entry.TriggerFrame <= m_frame)
             {
-                _deferredFrameEntries.Add(entry);
+                m_deferredFrameEntries.Add(entry);
                 return;
             }
 
@@ -1256,31 +1256,31 @@ namespace GameBattle
 
         private void PushTimeHeap(TimeHeapEntry entry)
         {
-            var index = _timeHeap.Count;
+            var index = m_timeHeap.Count;
             entry.Node.HeapIndex = index;
-            _timeHeap.Add(entry);
+            m_timeHeap.Add(entry);
             SiftUpTime(index);
         }
 
         private void PopTimeHeap()
         {
-            var lastIndex = _timeHeap.Count - 1;
+            var lastIndex = m_timeHeap.Count - 1;
 
             if (lastIndex <= 0)
             {
                 if (lastIndex == 0)
                 {
-                    _timeHeap[0].Node.HeapIndex = -1;
+                    m_timeHeap[0].Node.HeapIndex = -1;
                 }
 
-                _timeHeap.Clear();
+                m_timeHeap.Clear();
                 return;
             }
 
-            _timeHeap[0].Node.HeapIndex = -1;
-            _timeHeap[0] = _timeHeap[lastIndex];
-            _timeHeap.RemoveAt(lastIndex);
-            _timeHeap[0].Node.HeapIndex = 0;
+            m_timeHeap[0].Node.HeapIndex = -1;
+            m_timeHeap[0] = m_timeHeap[lastIndex];
+            m_timeHeap.RemoveAt(lastIndex);
+            m_timeHeap[0].Node.HeapIndex = 0;
             SiftDownTime(0);
         }
 
@@ -1293,20 +1293,20 @@ namespace GameBattle
                 return;
             }
 
-            var lastIndex = _timeHeap.Count - 1;
+            var lastIndex = m_timeHeap.Count - 1;
             node.HeapIndex = -1;
 
             if (index == lastIndex)
             {
-                _timeHeap.RemoveAt(lastIndex);
+                m_timeHeap.RemoveAt(lastIndex);
                 return;
             }
 
-            _timeHeap[index] = _timeHeap[lastIndex];
-            _timeHeap.RemoveAt(lastIndex);
-            _timeHeap[index].Node.HeapIndex = index;
+            m_timeHeap[index] = m_timeHeap[lastIndex];
+            m_timeHeap.RemoveAt(lastIndex);
+            m_timeHeap[index].Node.HeapIndex = index;
 
-            if (index > 0 && IsBeforeTime(_timeHeap[index], _timeHeap[(index - 1) >> 1]))
+            if (index > 0 && IsBeforeTime(m_timeHeap[index], m_timeHeap[(index - 1) >> 1]))
             {
                 SiftUpTime(index);
             }
@@ -1322,23 +1322,23 @@ namespace GameBattle
             {
                 var parent = (index - 1) >> 1;
 
-                if (!IsBeforeTime(_timeHeap[index], _timeHeap[parent]))
+                if (!IsBeforeTime(m_timeHeap[index], m_timeHeap[parent]))
                 {
                     break;
                 }
 
-                var temp = _timeHeap[parent];
-                _timeHeap[parent] = _timeHeap[index];
-                _timeHeap[index] = temp;
-                _timeHeap[parent].Node.HeapIndex = parent;
-                _timeHeap[index].Node.HeapIndex = index;
+                var temp = m_timeHeap[parent];
+                m_timeHeap[parent] = m_timeHeap[index];
+                m_timeHeap[index] = temp;
+                m_timeHeap[parent].Node.HeapIndex = parent;
+                m_timeHeap[index].Node.HeapIndex = index;
                 index = parent;
             }
         }
 
         private void SiftDownTime(int index)
         {
-            var count = _timeHeap.Count;
+            var count = m_timeHeap.Count;
 
             while (true)
             {
@@ -1352,21 +1352,21 @@ namespace GameBattle
                 var smallest = left;
                 var right = left + 1;
 
-                if (right < count && IsBeforeTime(_timeHeap[right], _timeHeap[left]))
+                if (right < count && IsBeforeTime(m_timeHeap[right], m_timeHeap[left]))
                 {
                     smallest = right;
                 }
 
-                if (!IsBeforeTime(_timeHeap[smallest], _timeHeap[index]))
+                if (!IsBeforeTime(m_timeHeap[smallest], m_timeHeap[index]))
                 {
                     break;
                 }
 
-                var temp = _timeHeap[index];
-                _timeHeap[index] = _timeHeap[smallest];
-                _timeHeap[smallest] = temp;
-                _timeHeap[smallest].Node.HeapIndex = smallest;
-                _timeHeap[index].Node.HeapIndex = index;
+                var temp = m_timeHeap[index];
+                m_timeHeap[index] = m_timeHeap[smallest];
+                m_timeHeap[smallest] = temp;
+                m_timeHeap[smallest].Node.HeapIndex = smallest;
+                m_timeHeap[index].Node.HeapIndex = index;
                 index = smallest;
             }
         }
@@ -1383,31 +1383,31 @@ namespace GameBattle
 
         private void PushFrameHeap(FrameHeapEntry entry)
         {
-            var index = _frameHeap.Count;
+            var index = m_frameHeap.Count;
             entry.Node.HeapIndex = index;
-            _frameHeap.Add(entry);
+            m_frameHeap.Add(entry);
             SiftUpFrame(index);
         }
 
         private void PopFrameHeap()
         {
-            var lastIndex = _frameHeap.Count - 1;
+            var lastIndex = m_frameHeap.Count - 1;
 
             if (lastIndex <= 0)
             {
                 if (lastIndex == 0)
                 {
-                    _frameHeap[0].Node.HeapIndex = -1;
+                    m_frameHeap[0].Node.HeapIndex = -1;
                 }
 
-                _frameHeap.Clear();
+                m_frameHeap.Clear();
                 return;
             }
 
-            _frameHeap[0].Node.HeapIndex = -1;
-            _frameHeap[0] = _frameHeap[lastIndex];
-            _frameHeap.RemoveAt(lastIndex);
-            _frameHeap[0].Node.HeapIndex = 0;
+            m_frameHeap[0].Node.HeapIndex = -1;
+            m_frameHeap[0] = m_frameHeap[lastIndex];
+            m_frameHeap.RemoveAt(lastIndex);
+            m_frameHeap[0].Node.HeapIndex = 0;
             SiftDownFrame(0);
         }
 
@@ -1420,20 +1420,20 @@ namespace GameBattle
                 return;
             }
 
-            var lastIndex = _frameHeap.Count - 1;
+            var lastIndex = m_frameHeap.Count - 1;
             node.HeapIndex = -1;
 
             if (index == lastIndex)
             {
-                _frameHeap.RemoveAt(lastIndex);
+                m_frameHeap.RemoveAt(lastIndex);
                 return;
             }
 
-            _frameHeap[index] = _frameHeap[lastIndex];
-            _frameHeap.RemoveAt(lastIndex);
-            _frameHeap[index].Node.HeapIndex = index;
+            m_frameHeap[index] = m_frameHeap[lastIndex];
+            m_frameHeap.RemoveAt(lastIndex);
+            m_frameHeap[index].Node.HeapIndex = index;
 
-            if (index > 0 && IsBeforeFrame(_frameHeap[index], _frameHeap[(index - 1) >> 1]))
+            if (index > 0 && IsBeforeFrame(m_frameHeap[index], m_frameHeap[(index - 1) >> 1]))
             {
                 SiftUpFrame(index);
             }
@@ -1449,23 +1449,23 @@ namespace GameBattle
             {
                 var parent = (index - 1) >> 1;
 
-                if (!IsBeforeFrame(_frameHeap[index], _frameHeap[parent]))
+                if (!IsBeforeFrame(m_frameHeap[index], m_frameHeap[parent]))
                 {
                     break;
                 }
 
-                var temp = _frameHeap[parent];
-                _frameHeap[parent] = _frameHeap[index];
-                _frameHeap[index] = temp;
-                _frameHeap[parent].Node.HeapIndex = parent;
-                _frameHeap[index].Node.HeapIndex = index;
+                var temp = m_frameHeap[parent];
+                m_frameHeap[parent] = m_frameHeap[index];
+                m_frameHeap[index] = temp;
+                m_frameHeap[parent].Node.HeapIndex = parent;
+                m_frameHeap[index].Node.HeapIndex = index;
                 index = parent;
             }
         }
 
         private void SiftDownFrame(int index)
         {
-            var count = _frameHeap.Count;
+            var count = m_frameHeap.Count;
 
             while (true)
             {
@@ -1479,21 +1479,21 @@ namespace GameBattle
                 var smallest = left;
                 var right = left + 1;
 
-                if (right < count && IsBeforeFrame(_frameHeap[right], _frameHeap[left]))
+                if (right < count && IsBeforeFrame(m_frameHeap[right], m_frameHeap[left]))
                 {
                     smallest = right;
                 }
 
-                if (!IsBeforeFrame(_frameHeap[smallest], _frameHeap[index]))
+                if (!IsBeforeFrame(m_frameHeap[smallest], m_frameHeap[index]))
                 {
                     break;
                 }
 
-                var temp = _frameHeap[index];
-                _frameHeap[index] = _frameHeap[smallest];
-                _frameHeap[smallest] = temp;
-                _frameHeap[smallest].Node.HeapIndex = smallest;
-                _frameHeap[index].Node.HeapIndex = index;
+                var temp = m_frameHeap[index];
+                m_frameHeap[index] = m_frameHeap[smallest];
+                m_frameHeap[smallest] = temp;
+                m_frameHeap[smallest].Node.HeapIndex = smallest;
+                m_frameHeap[index].Node.HeapIndex = index;
                 index = smallest;
             }
         }

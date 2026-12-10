@@ -9,25 +9,25 @@ namespace GameBattle.FixedPoint
         public void InitColliderSize(FixedPointVector3 boundsSize)
         {
             var size = ValidateNonNegative(boundsSize, nameof(boundsSize));
-            _radius = FixedPointMath.Max(size.x, size.z) * FixedPoint64.Half;
-            _height = FixedPointMath.Max(2 * _radius, size.y);
+            m_radius = FixedPointMath.Max(size.x, size.z) * FixedPoint64.Half;
+            m_height = FixedPointMath.Max(2 * m_radius, size.y);
             UpdateCollider();
         }
 
         /// <summary>未应用变换缩放的本地半径。</summary>
-        protected FixedPoint64 _radius;
+        protected FixedPoint64 m_radius;
         /// <summary>未应用变换缩放的本地总高度。</summary>
-        protected FixedPoint64 _height;
+        protected FixedPoint64 m_height;
 
         /// <summary>
         /// 获取或设置胶囊的本地半径。
         /// </summary>
         public FixedPoint64 radius
         {
-            get => _radius;
+            get => m_radius;
             set
             {
-                _radius = ValidateNonNegative(value, nameof(value));
+                m_radius = ValidateNonNegative(value, nameof(value));
                 UpdateCollider();
             }
         }
@@ -37,10 +37,10 @@ namespace GameBattle.FixedPoint
         /// </summary>
         public FixedPoint64 height
         {
-            get => _height;
+            get => m_height;
             set
             {
-                _height = ValidateNonNegative(value, nameof(value));
+                m_height = ValidateNonNegative(value, nameof(value));
                 UpdateCollider();
             }
         }
@@ -53,7 +53,7 @@ namespace GameBattle.FixedPoint
         /// <summary>
         /// 获取应用横向最大绝对缩放后的世界半径。
         /// </summary>
-        public FixedPoint64 scaledRadius => _radius * FixedPointMath.Max(absoluteScale.x, absoluteScale.z);
+        public FixedPoint64 scaledRadius => m_radius * FixedPointMath.Max(absoluteScale.x, absoluteScale.z);
 
         /// <summary>
         /// 获取胶囊中心轴的起点。
@@ -79,8 +79,8 @@ namespace GameBattle.FixedPoint
         {
             var width = scaledRadius;
             var halfSize = new FixedPointVector3(width, FixedPointMath.Max(scaledHalfHeight, width), width);
-            _min = position - halfSize;
-            _max = position + halfSize;
+            m_min = position - halfSize;
+            m_max = position + halfSize;
         }
 
         /// <summary>

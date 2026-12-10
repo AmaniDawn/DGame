@@ -47,8 +47,8 @@ namespace GameBattle.FixedPoint
         public override void UpdateAABB()
         {
             var radiusVector = new FixedPointVector3(scaledRadius, scaledRadius, scaledRadius);
-            _min = FixedPointVector3.Min(startPos, endPos) - radiusVector;
-            _max = FixedPointVector3.Max(startPos, endPos) + radiusVector;
+            m_min = FixedPointVector3.Min(startPos, endPos) - radiusVector;
+            m_max = FixedPointVector3.Max(startPos, endPos) + radiusVector;
         }
     }
 }

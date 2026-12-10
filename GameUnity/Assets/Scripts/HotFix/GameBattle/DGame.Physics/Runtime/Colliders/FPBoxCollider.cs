@@ -49,14 +49,14 @@ namespace GameBattle.FixedPoint
             points[6] = pos + orientation * new FixedPointVector3(-halfSize.x, -halfSize.y, -halfSize.z);
             points[7] = pos + orientation * new FixedPointVector3(-halfSize.x, -halfSize.y, halfSize.z);
             // 使用第一个角点初始化轴对齐边界。
-            _min = points[0];
-            _max = points[0];
+            m_min = points[0];
+            m_max = points[0];
 
             // 合并其余角点得到包围有向盒的轴对齐边界。
             for (var i = 1; i < 8; i++)
             {
-                _min = FixedPointVector3.Min(_min, points[i]);
-                _max = FixedPointVector3.Max(_max, points[i]);
+                m_min = FixedPointVector3.Min(m_min, points[i]);
+                m_max = FixedPointVector3.Max(m_max, points[i]);
             }
         }
     }

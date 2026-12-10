@@ -11,9 +11,9 @@ namespace GameBattle
     /// <typeparam name="TValue">字典中值的类型。</typeparam>
     public sealed class RuntimeTypeHandleFrozenDictionary<TValue>
     {
-        private readonly FrozenHashTable _hashTable;
-        private readonly TValue[] _values;
-        private readonly RuntimeTypeHandle[] _keys;
+        private readonly FrozenHashTable m_hashTable;
+        private readonly TValue[] m_values;
+        private readonly RuntimeTypeHandle[] m_keys;
 
         /// <summary>
         /// 使用键数组和值数组构建只读冻结字典。
@@ -50,16 +50,16 @@ namespace GameBattle
                 hashCodes[i] = keys[i].GetHashCode();
             }
 
-            _hashTable = FrozenHashTable.Create(hashCodes, hashCodesAreUnique: false);
+            m_hashTable = FrozenHashTable.Create(hashCodes, hashCodesAreUnique: false);
 
-            _keys = new RuntimeTypeHandle[keys.Length];
-            _values = new TValue[keys.Length];
+            m_keys = new RuntimeTypeHandle[keys.Length];
+            m_values = new TValue[keys.Length];
 
             for (int srcIndex = 0; srcIndex < hashCodes.Length; srcIndex++)
             {
                 int destIndex = hashCodes[srcIndex];
-                _keys[destIndex] = keys[srcIndex];
-                _values[destIndex] = values[srcIndex];
+                m_keys[destIndex] = keys[srcIndex];
+                m_values[destIndex] = values[srcIndex];
             }
 
             ArrayPool<int>.Shared.Return(arrayPoolHashCodes);
@@ -89,8 +89,8 @@ namespace GameBattle
             KeyValuePair<RuntimeTypeHandle, TValue>[] entries = new KeyValuePair<RuntimeTypeHandle, TValue>[source.Count];
             ((ICollection<KeyValuePair<RuntimeTypeHandle, TValue>>)source).CopyTo(entries, 0);
 
-            _keys = new RuntimeTypeHandle[entries.Length];
-            _values = new TValue[entries.Length];
+            m_keys = new RuntimeTypeHandle[entries.Length];
+            m_values = new TValue[entries.Length];
 
             int[] arrayPoolHashCodes = ArrayPool<int>.Shared.Rent(entries.Length);
             Span<int> hashCodes = arrayPoolHashCodes.AsSpan(0, entries.Length);
@@ -100,13 +100,13 @@ namespace GameBattle
                 hashCodes[i] = entries[i].Key.GetHashCode();
             }
 
-            _hashTable = FrozenHashTable.Create(hashCodes, hashCodesAreUnique: false);
+            m_hashTable = FrozenHashTable.Create(hashCodes, hashCodesAreUnique: false);
 
             for (int srcIndex = 0; srcIndex < hashCodes.Length; srcIndex++)
             {
                 int destIndex = hashCodes[srcIndex];
-                _keys[destIndex] = entries[srcIndex].Key;
-                _values[destIndex] = entries[srcIndex].Value;
+                m_keys[destIndex] = entries[srcIndex].Key;
+                m_values[destIndex] = entries[srcIndex].Value;
             }
 
             ArrayPool<int>.Shared.Return(arrayPoolHashCodes);
@@ -115,7 +115,7 @@ namespace GameBattle
         /// <summary>
         /// 获取字典中包含的键值对总数。
         /// </summary>
-        public int Count => _hashTable.Count;
+        public int Count => m_hashTable.Count;
 
         /// <summary>
         /// 获取与指定 <see cref="RuntimeTypeHandle"/> 关联的值；键不存在时抛出 <see cref="KeyNotFoundException"/>。
@@ -134,7 +134,7 @@ namespace GameBattle
                     throw new KeyNotFoundException("RuntimeTypeHandle not found in dictionary");
                 }
 
-                return _values[index];
+                return m_values[index];
             }
         }
 
@@ -162,7 +162,7 @@ namespace GameBattle
 
             if (index >= 0)
             {
-                value = _values[index];
+                value = m_values[index];
                 return true;
             }
 
@@ -176,8 +176,8 @@ namespace GameBattle
         /// <returns>键值对枚举器</returns>
         public IEnumerator<KeyValuePair<RuntimeTypeHandle, TValue>> GetEnumerator()
         {
-            RuntimeTypeHandle[] keys = _keys;
-            TValue[] values = _values;
+            RuntimeTypeHandle[] keys = m_keys;
+            TValue[] values = m_values;
 
             for (int i = 0; i < keys.Length; i++)
             {
@@ -189,9 +189,9 @@ namespace GameBattle
         private int FindEntryIndex(RuntimeTypeHandle key)
         {
             int hashCode = key.GetHashCode();
-            _hashTable.FindMatchingEntries(hashCode, out int index, out int endIndex);
+            m_hashTable.FindMatchingEntries(hashCode, out int index, out int endIndex);
 
-            RuntimeTypeHandle[] keys = _keys;
+            RuntimeTypeHandle[] keys = m_keys;
 
             while (index <= endIndex)
             {

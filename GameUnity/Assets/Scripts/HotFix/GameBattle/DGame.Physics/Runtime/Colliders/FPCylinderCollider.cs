@@ -9,26 +9,26 @@ namespace GameBattle.FixedPoint
         public void InitColliderSize(FixedPointVector3 boundsSize)
         {
             var size = ValidateNonNegative(boundsSize, nameof(boundsSize));
-            _radius = FixedPointMath.Max(size.x, size.z) * FixedPoint64.Half;
-            _height = size.y;
+            m_radius = FixedPointMath.Max(size.x, size.z) * FixedPoint64.Half;
+            m_height = size.y;
             UpdateCollider();
         }
 
         /// <summary>未应用变换缩放的本地半径。</summary>
-        protected FixedPoint64 _radius;
+        protected FixedPoint64 m_radius;
 
         /// <summary>未应用变换缩放的本地总高度。</summary>
-        protected FixedPoint64 _height;
+        protected FixedPoint64 m_height;
 
         /// <summary>
         /// 获取或设置圆柱的本地半径。
         /// </summary>
         public FixedPoint64 radius
         {
-            get => _radius;
+            get => m_radius;
             set
             {
-                _radius = ValidateNonNegative(value, nameof(value));
+                m_radius = ValidateNonNegative(value, nameof(value));
                 UpdateCollider();
             }
         }
@@ -38,10 +38,10 @@ namespace GameBattle.FixedPoint
         /// </summary>
         public FixedPoint64 height
         {
-            get => _height;
+            get => m_height;
             set
             {
-                _height = ValidateNonNegative(value, nameof(value));
+                m_height = ValidateNonNegative(value, nameof(value));
                 UpdateCollider();
             }
         }
@@ -54,7 +54,7 @@ namespace GameBattle.FixedPoint
         /// <summary>
         /// 获取应用横向最大绝对缩放后的世界半径。
         /// </summary>
-        public FixedPoint64 scaledRadius => _radius * FixedPointMath.Max(absoluteScale.x, absoluteScale.z);
+        public FixedPoint64 scaledRadius => m_radius * FixedPointMath.Max(absoluteScale.x, absoluteScale.z);
 
         /// <summary>
         /// 获取圆柱底面中心的世界坐标。
@@ -92,14 +92,14 @@ namespace GameBattle.FixedPoint
             points[6] = pos + orientation * new FixedPointVector3(-halfSize.x, -halfSize.y, -halfSize.z);
             points[7] = pos + orientation * new FixedPointVector3(-halfSize.x, -halfSize.y, halfSize.z);
             // 使用第一个角点初始化轴对齐边界。
-            _min = points[0];
-            _max = points[0];
+            m_min = points[0];
+            m_max = points[0];
 
             // 合并其余角点得到轴对齐边界。
             for (var i = 1; i < 8; i++)
             {
-                _min = FixedPointVector3.Min(_min, points[i]);
-                _max = FixedPointVector3.Max(_max, points[i]);
+                m_min = FixedPointVector3.Min(m_min, points[i]);
+                m_max = FixedPointVector3.Max(m_max, points[i]);
             }
         }
 

@@ -5,40 +5,40 @@ namespace GameBattle
     /// </summary>
     public struct EntityReference<T> where T : IEntity
     {
-        private T _entity;
-        private long _runtimeId;
+        private T m_entity;
+        private long m_runtimeId;
 
         private EntityReference(T t)
         {
-            // 已销毁的实体 RuntimeId 是 0，不拦住的话会和 _runtimeId 的 0 相等，被当成有效引用。
+            // 已销毁的实体 RuntimeId 是 0，不拦住的话会和 m_runtimeId 的 0 相等，被当成有效引用。
             if (t == null || t.IsDisposed)
             {
-                _entity = default(T);
-                _runtimeId = 0;
+                m_entity = default(T);
+                m_runtimeId = 0;
                 return;
             }
 
-            _entity = t;
-            _runtimeId = t.RuntimeId;
+            m_entity = t;
+            m_runtimeId = t.RuntimeId;
         }
 
         /// <summary>
         /// 获取实体引用
         /// </summary>
-        public T Value => IsValid ? _entity : default(T);
+        public T Value => IsValid ? m_entity : default(T);
 
         /// <summary>
         /// 检查引用是否有效
         /// </summary>
-        public bool IsValid => _entity != null && _entity.RuntimeId == _runtimeId;
+        public bool IsValid => m_entity != null && m_entity.RuntimeId == m_runtimeId;
 
         /// <summary>
         /// 清空实体引用，用于对象池回收时重置
         /// </summary>
         public void Clear()
         {
-            _entity = default(T);
-            _runtimeId = 0;
+            m_entity = default(T);
+            m_runtimeId = 0;
         }
 
         /// <summary>

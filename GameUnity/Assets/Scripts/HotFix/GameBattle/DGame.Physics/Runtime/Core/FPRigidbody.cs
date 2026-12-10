@@ -26,7 +26,7 @@ namespace GameBattle.FixedPoint
         /// <summary>
         /// 当前质量。
         /// </summary>
-        private FixedPoint64 _mass = 1;
+        private FixedPoint64 m_mass = 1;
 
         /// <summary>
         /// 获取质量倒数。质量为零时该值为零。
@@ -39,7 +39,7 @@ namespace GameBattle.FixedPoint
         /// <remarks>质量为零时按无限质量处理。</remarks>
         /// <exception cref="ArgumentOutOfRangeException">质量小于零。</exception>
         public FixedPoint64 mass {
-            get => _mass;
+            get => m_mass;
             set
             {
                 if (value < 0)
@@ -47,14 +47,14 @@ namespace GameBattle.FixedPoint
                     throw new ArgumentOutOfRangeException(nameof(value), "刚体质量不能小于零。");
                 }
 
-                _mass = value;
-                if (_mass == 0)
+                m_mass = value;
+                if (m_mass == 0)
                 {
                     invMass = 0;
                 }
                 else
                 {
-                    invMass = 1 / _mass;
+                    invMass = 1 / m_mass;
                 }
             }
         }
@@ -80,11 +80,11 @@ namespace GameBattle.FixedPoint
         /// </summary>
         public FixedPoint64 cor
         {
-            get => _cor;
-            set => _cor = FixedPointMath.Clamp(value, FixedPoint64.Zero, FixedPoint64.One);
+            get => m_cor;
+            set => m_cor = FixedPointMath.Clamp(value, FixedPoint64.Zero, FixedPoint64.One);
         }
 
-        private FixedPoint64 _cor = 0.5;
+        private FixedPoint64 m_cor = 0.5;
 
         /// <summary>
         /// 获取或设置是否禁止根据位移自动计算球体滚动旋转。

@@ -9,14 +9,14 @@ namespace GameBattle
     /// <typeparam name="TValue">映射的值类型。</typeparam>
     public sealed class TypeHandleMergerFrozenDictionary<TValue>
     {
-        private int _count;
+        private int m_count;
 
-        private RuntimeTypeHandleFrozenDictionary<TValue> _mergedDictionary =
+        private RuntimeTypeHandleFrozenDictionary<TValue> m_mergedDictionary =
             new RuntimeTypeHandleFrozenDictionary<TValue>(
                 new RuntimeTypeHandle[1] { typeof(FrozenHashTable).TypeHandle },
                 new TValue[1] { default(TValue) });
 
-        private readonly Dictionary<long, MergeSegment<RuntimeTypeHandle, TValue>> _segments =
+        private readonly Dictionary<long, MergeSegment<RuntimeTypeHandle, TValue>> m_segments =
             new Dictionary<long, MergeSegment<RuntimeTypeHandle, TValue>>();
 
         /// <summary>
@@ -39,17 +39,17 @@ namespace GameBattle
                 return;
             }
 
-            if (_segments.TryGetValue(segmentKey, out var oldSegment))
+            if (m_segments.TryGetValue(segmentKey, out var oldSegment))
             {
-                _count -= oldSegment.Count;
-                _segments[segmentKey] = new MergeSegment<RuntimeTypeHandle, TValue>(length, runtimeTypeHandles, tValueArray);
+                m_count -= oldSegment.Count;
+                m_segments[segmentKey] = new MergeSegment<RuntimeTypeHandle, TValue>(length, runtimeTypeHandles, tValueArray);
             }
             else
             {
-                _segments.Add(segmentKey, new MergeSegment<RuntimeTypeHandle, TValue>(length, runtimeTypeHandles, tValueArray));
+                m_segments.Add(segmentKey, new MergeSegment<RuntimeTypeHandle, TValue>(length, runtimeTypeHandles, tValueArray));
             }
 
-            _count += length;
+            m_count += length;
             RebuildDictionary();
         }
 
@@ -75,17 +75,17 @@ namespace GameBattle
                     continue;
                 }
 
-                if (_segments.TryGetValue(segmentKey, out var oldSegment))
+                if (m_segments.TryGetValue(segmentKey, out var oldSegment))
                 {
-                    _count -= oldSegment.Count;
-                    _segments[segmentKey] = new MergeSegment<RuntimeTypeHandle, TValue>(length, runtimeTypeHandles, tValueArray);
+                    m_count -= oldSegment.Count;
+                    m_segments[segmentKey] = new MergeSegment<RuntimeTypeHandle, TValue>(length, runtimeTypeHandles, tValueArray);
                 }
                 else
                 {
-                    _segments.Add(segmentKey, new MergeSegment<RuntimeTypeHandle, TValue>(length, runtimeTypeHandles, tValueArray));
+                    m_segments.Add(segmentKey, new MergeSegment<RuntimeTypeHandle, TValue>(length, runtimeTypeHandles, tValueArray));
                 }
 
-                _count += length;
+                m_count += length;
                 hasChanges = true;
             }
 
@@ -102,34 +102,34 @@ namespace GameBattle
         /// <returns>成功移除返回 true，不存在返回 false</returns>
         public bool Remove(long segmentKey)
         {
-            if (!_segments.Remove(segmentKey, out var segment))
+            if (!m_segments.Remove(segmentKey, out var segment))
             {
                 return false;
             }
 
-            _count -= segment.Count;
+            m_count -= segment.Count;
             RebuildDictionary();
             return true;
         }
 
         private void RebuildDictionary()
         {
-            if (_count == 0)
+            if (m_count == 0)
             {
-                _mergedDictionary = new RuntimeTypeHandleFrozenDictionary<TValue>(
+                m_mergedDictionary = new RuntimeTypeHandleFrozenDictionary<TValue>(
                     new RuntimeTypeHandle[1] { typeof(FrozenHashTable).TypeHandle },
                     new TValue[1] { default(TValue) });
                 return;
             }
 
             var index = 0;
-            var runtimeTypeHandles = new RuntimeTypeHandle[_count];
-            var tValueArray = new TValue[_count];
+            var runtimeTypeHandles = new RuntimeTypeHandle[m_count];
+            var tValueArray = new TValue[m_count];
 
             var keySpan = runtimeTypeHandles.AsSpan();
             var valueSpan = tValueArray.AsSpan();
 
-            foreach (var segment in _segments.Values)
+            foreach (var segment in m_segments.Values)
             {
                 var count = segment.Count;
                 segment.TArray.AsSpan(0, count).CopyTo(keySpan.Slice(index, count));
@@ -137,13 +137,13 @@ namespace GameBattle
                 index += count;
             }
 
-            _mergedDictionary = new RuntimeTypeHandleFrozenDictionary<TValue>(runtimeTypeHandles, tValueArray);
+            m_mergedDictionary = new RuntimeTypeHandleFrozenDictionary<TValue>(runtimeTypeHandles, tValueArray);
         }
 
         /// <summary>
         /// 获取当前合并后的只读冻结字典快照。
         /// </summary>
         /// <returns>冻结字典实例</returns>
-        public RuntimeTypeHandleFrozenDictionary<TValue> GetFrozenDictionary() => _mergedDictionary;
+        public RuntimeTypeHandleFrozenDictionary<TValue> GetFrozenDictionary() => m_mergedDictionary;
     }
 }

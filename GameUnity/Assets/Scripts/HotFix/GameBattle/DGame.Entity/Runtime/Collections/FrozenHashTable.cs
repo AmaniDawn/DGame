@@ -11,8 +11,8 @@ namespace GameBattle
     /// </summary>
     internal readonly struct FrozenHashTable
     {
-        private readonly Bucket[] _buckets;
-        private readonly ulong _fastModMultiplier;
+        private readonly Bucket[] m_buckets;
+        private readonly ulong m_fastModMultiplier;
 
         private FrozenHashTable(int[] hashCodes, Bucket[] buckets, ulong fastModMultiplier)
         {
@@ -20,8 +20,8 @@ namespace GameBattle
             Debug.Assert(buckets.Length != 0);
 
             HashCodes = hashCodes;
-            _buckets = buckets;
-            _fastModMultiplier = fastModMultiplier;
+            m_buckets = buckets;
+            m_fastModMultiplier = fastModMultiplier;
         }
 
         /// <summary>
@@ -97,8 +97,8 @@ namespace GameBattle
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void FindMatchingEntries(int hashCode, out int startIndex, out int endIndex)
         {
-            Bucket[] buckets = _buckets;
-            ref Bucket b = ref buckets[HashHelpers.FastMod((uint)hashCode, (uint)buckets.Length, _fastModMultiplier)];
+            Bucket[] buckets = m_buckets;
+            ref Bucket b = ref buckets[HashHelpers.FastMod((uint)hashCode, (uint)buckets.Length, m_fastModMultiplier)];
             startIndex = b.StartIndex;
             endIndex = b.EndIndex;
         }

@@ -21,7 +21,7 @@ namespace GameBattle.FixedPoint
 
         bool isMatrixDirty;
         bool isQuaternionDirty;
-        FixedPointMatrix _orientation;
+        FixedPointMatrix m_orientation;
 
         /// <summary>
         /// 获取或设置包围盒的旋转矩阵。
@@ -33,21 +33,21 @@ namespace GameBattle.FixedPoint
             {
                 if (isMatrixDirty)
                 {
-                    _orientation = FixedPointMatrix.CreateFromQuaternion(_quaternion);
+                    m_orientation = FixedPointMatrix.CreateFromQuaternion(m_quaternion);
                     isMatrixDirty = false;
                 }
 
-                return _orientation;
+                return m_orientation;
             }
             set
             {
-                _orientation = value;
+                m_orientation = value;
                 isMatrixDirty = false;
                 isQuaternionDirty = true;
             }
         }
 
-        FixedPointQuaternion _quaternion;
+        FixedPointQuaternion m_quaternion;
 
         /// <summary>
         /// 获取或设置包围盒的旋转四元数。
@@ -59,15 +59,15 @@ namespace GameBattle.FixedPoint
             {
                 if (isQuaternionDirty)
                 {
-                    _quaternion = FixedPointQuaternion.CreateFromMatrix(_orientation);
+                    m_quaternion = FixedPointQuaternion.CreateFromMatrix(m_orientation);
                     isQuaternionDirty = false;
                 }
 
-                return _quaternion;
+                return m_quaternion;
             }
             set
             {
-                _quaternion = value;
+                m_quaternion = value;
                 isQuaternionDirty = false;
                 isMatrixDirty = true;
             }
@@ -83,8 +83,8 @@ namespace GameBattle.FixedPoint
         /// </summary>
         public FixedPointOBB()
         {
-            _orientation = FixedPointMatrix.Identity;
-            _quaternion = FixedPointQuaternion.identity;
+            m_orientation = FixedPointMatrix.Identity;
+            m_quaternion = FixedPointQuaternion.identity;
             shape = ShapeType.OBB;
         }
 
@@ -100,8 +100,8 @@ namespace GameBattle.FixedPoint
             ValidateSize(size);
             this.position = position;
             this.size = size;
-            _orientation = orientation;
-            _quaternion = FixedPointQuaternion.CreateFromMatrix(orientation);
+            m_orientation = orientation;
+            m_quaternion = FixedPointQuaternion.CreateFromMatrix(orientation);
             shape = ShapeType.OBB;
         }
 
@@ -117,8 +117,8 @@ namespace GameBattle.FixedPoint
             ValidateSize(size);
             this.position = position;
             this.size = size;
-            _quaternion = orientation;
-            _orientation = FixedPointMatrix.CreateFromQuaternion(orientation);
+            m_quaternion = orientation;
+            m_orientation = FixedPointMatrix.CreateFromQuaternion(orientation);
             shape = ShapeType.OBB;
         }
 
@@ -134,8 +134,8 @@ namespace GameBattle.FixedPoint
             ValidateSize(size);
             this.position = position;
             this.size = size;
-            _quaternion = FixedPointQuaternion.Euler(orientation);
-            _orientation = FixedPointMatrix.CreateFromQuaternion(_quaternion);
+            m_quaternion = FixedPointQuaternion.Euler(orientation);
+            m_orientation = FixedPointMatrix.CreateFromQuaternion(m_quaternion);
             shape = ShapeType.OBB;
         }
 

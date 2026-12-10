@@ -12,17 +12,17 @@ namespace GameBattle.FixedPoint
         }
 
         /// <summary>未应用变换缩放的本地尺寸。</summary>
-        protected FixedPointVector3 _size;
+        protected FixedPointVector3 m_size;
 
         /// <summary>
         /// 获取应用变换缩放后的世界尺寸，或设置未缩放的本地尺寸。
         /// </summary>
         public FixedPointVector3 size
         {
-            get => FixedPointVector3.Scale(_size, absoluteScale);
+            get => FixedPointVector3.Scale(m_size, absoluteScale);
             set
             {
-                _size = ValidateNonNegative(value, nameof(value));
+                m_size = ValidateNonNegative(value, nameof(value));
                 UpdateCollider();
             }
         }
@@ -35,7 +35,7 @@ namespace GameBattle.FixedPoint
             get => size * 0.5;
             set
             {
-                _size = ValidateNonNegative(value, nameof(value)) * 2;
+                m_size = ValidateNonNegative(value, nameof(value)) * 2;
                 UpdateCollider();
             }
         }
@@ -51,8 +51,8 @@ namespace GameBattle.FixedPoint
         public override void UpdateAABB()
         {
             var pos = position;
-            _min = pos - halfSize;
-            _max = pos + halfSize;
+            m_min = pos - halfSize;
+            m_max = pos + halfSize;
         }
 
         /// <summary>

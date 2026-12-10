@@ -15,8 +15,8 @@ namespace GameBattle
         /// </summary>
         internal static readonly List<Scene> Scenes = new List<Scene>();
 
-        private static bool _running;
-        private static bool _hasRemoved;
+        private static bool m_running;
+        private static bool m_hasRemoved;
 
         /// <summary>
         /// 当前登记的全部 Scene（遍历期间刚销毁的槽位可能为 null）。
@@ -38,7 +38,7 @@ namespace GameBattle
         /// <param name="scene">要移除的 Scene</param>
         internal static void Remove(Scene scene)
         {
-            if (!_running)
+            if (!m_running)
             {
                 Scenes.Remove(scene);
                 return;
@@ -49,7 +49,7 @@ namespace GameBattle
             if (index >= 0)
             {
                 Scenes[index] = null;
-                _hasRemoved = true;
+                m_hasRemoved = true;
             }
         }
 
@@ -87,7 +87,7 @@ namespace GameBattle
         {
             // 系统里可以创建、销毁 Scene：新建的排在后面，下一次才开始执行；销毁的位置被置空，这里跳过。
             var count = Scenes.Count;
-            _running = true;
+            m_running = true;
 
             try
             {
@@ -103,11 +103,11 @@ namespace GameBattle
             }
             finally
             {
-                _running = false;
+                m_running = false;
 
-                if (_hasRemoved)
+                if (m_hasRemoved)
                 {
-                    _hasRemoved = false;
+                    m_hasRemoved = false;
                     Scenes.RemoveAll(static scene => scene == null);
                 }
             }

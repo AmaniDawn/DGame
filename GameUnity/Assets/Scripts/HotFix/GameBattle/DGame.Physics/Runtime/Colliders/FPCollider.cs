@@ -47,20 +47,20 @@ namespace GameBattle.FixedPoint
         public FPPhysicsWorld world { get; internal set; }
 
         /// <summary>轴对齐包围盒的最小点。</summary>
-        protected FixedPointVector3 _min;
+        protected FixedPointVector3 m_min;
 
         /// <summary>轴对齐包围盒的最大点。</summary>
-        protected FixedPointVector3 _max;
+        protected FixedPointVector3 m_max;
 
         /// <summary>
         /// 获取碰撞器的最小边界向量。
         /// </summary>
-        public FixedPointVector3 min => _min;
+        public FixedPointVector3 min => m_min;
 
         /// <summary>
         /// 获取碰撞器的最大边界向量。
         /// </summary>
-        public FixedPointVector3 max => _max;
+        public FixedPointVector3 max => m_max;
 
         /// <summary>碰撞器相对于定点数变换的位置偏移。</summary>
         public FixedPointVector3 center;

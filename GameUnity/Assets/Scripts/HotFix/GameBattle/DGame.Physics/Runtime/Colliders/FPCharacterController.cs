@@ -34,8 +34,8 @@ namespace GameBattle.FixedPoint
                 ? width
                 : FixedPointMath.Max(width, scaledHalfHeight);
             var halfSize = new FixedPointVector3(width, halfHeight, width);
-            _min = position - halfSize;
-            _max = position + halfSize;
+            m_min = position - halfSize;
+            m_max = position + halfSize;
         }
 
         /// <summary>
@@ -90,7 +90,7 @@ namespace GameBattle.FixedPoint
         /// <exception cref="ArgumentOutOfRangeException">设置值小于等于零。</exception>
         public FixedPoint64 mass
         {
-            get => _mass;
+            get => m_mass;
             set
             {
                 if (value <= FixedPoint64.Zero)
@@ -98,12 +98,12 @@ namespace GameBattle.FixedPoint
                     throw new ArgumentOutOfRangeException(nameof(value), "角色质量必须大于零。");
                 }
 
-                _mass = value;
-                reverseMass = 1 / _mass;
+                m_mass = value;
+                reverseMass = 1 / m_mass;
             }
         }
 
-        private FixedPoint64 _mass = 1;
+        private FixedPoint64 m_mass = 1;
 
         /// <summary>获取角色质量的倒数。</summary>
         public FixedPoint64 reverseMass { get; private set; } = 1;
@@ -155,15 +155,15 @@ namespace GameBattle.FixedPoint
         /// <summary>当前接触地面的合成法线。</summary>
         public FixedPointVector3 groundNormal { get; set; }
 
-        private FixedPointVector3 _velocity;
+        private FixedPointVector3 m_velocity;
 
         /// <summary>获取或设置角色速度，各分量会限制在定点数模拟的安全范围内。</summary>
         public FixedPointVector3 velocity
         {
-            get => _velocity;
+            get => m_velocity;
             set =>
                 // 限制速度分量，避免后续平方和开方运算超出定点数安全范围。
-                _velocity = new FixedPointVector3(FixedPointMath.Clamp(value.x, -5000, 5000),
+                m_velocity = new FixedPointVector3(FixedPointMath.Clamp(value.x, -5000, 5000),
                     FixedPointMath.Clamp(value.y, -5000, 5000),
                     FixedPointMath.Clamp(value.z, -5000, 5000));
         }

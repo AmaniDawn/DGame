@@ -34,7 +34,7 @@ namespace GameBattle
         }
 
         [ThreadStatic]
-        private static Cache _cache;
+        private static Cache m_cache;
 
         private const int MaxPoolSize = 8192;
 
@@ -43,7 +43,7 @@ namespace GameBattle
         /// </summary>
         public static T Rent()
         {
-            var instance = TryPop(_cache ??= new Cache()) ?? new T();
+            var instance = TryPop(m_cache ??= new Cache()) ?? new T();
             instance.IsRented = true;
             return instance;
         }
@@ -65,7 +65,7 @@ namespace GameBattle
                 throw new ArgumentNullException(nameof(generator));
             }
 
-            var instance = TryPop(_cache ??= new Cache()) ?? generator();
+            var instance = TryPop(m_cache ??= new Cache()) ?? generator();
             instance.IsRented = true;
             return instance;
         }
@@ -82,7 +82,7 @@ namespace GameBattle
 
             item.IsRented = false;
 
-            var cache = _cache ??= new Cache();
+            var cache = m_cache ??= new Cache();
             var count = cache.Count;
             var items = cache.Items;
 
@@ -134,7 +134,7 @@ namespace GameBattle
         /// </summary>
         public static void Clear()
         {
-            var cache = _cache;
+            var cache = m_cache;
 
             if (cache == null)
             {

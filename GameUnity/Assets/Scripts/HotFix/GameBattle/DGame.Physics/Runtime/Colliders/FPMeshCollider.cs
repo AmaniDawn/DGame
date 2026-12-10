@@ -61,8 +61,8 @@ namespace GameBattle.FixedPoint
                 minimals = Array.Empty<FixedPointVector3>();
                 maximals = Array.Empty<FixedPointVector3>();
                 m_bvhNodeCount = 0;
-                _min = position;
-                _max = position;
+                m_min = position;
+                m_max = position;
                 return;
             }
 
@@ -73,20 +73,20 @@ namespace GameBattle.FixedPoint
 
             var scale = fpTransform.scale;
             var rotation = fpTransform.rotation;
-            _min = FixedPointVector3.one * FixedPoint64.MaxValue;
-            _max = FixedPointVector3.one * FixedPoint64.MinValue;
+            m_min = FixedPointVector3.one * FixedPoint64.MaxValue;
+            m_max = FixedPointVector3.one * FixedPoint64.MinValue;
 
             for (var i = 0; i < localVertices.Length; i++)
             {
                 var transformedVertex = rotation * FixedPointVector3.Scale(localVertices[i], scale);
                 vertices[i] = transformedVertex;
-                _min = FixedPointVector3.Min(_min, transformedVertex);
-                _max = FixedPointVector3.Max(_max, transformedVertex);
+                m_min = FixedPointVector3.Min(m_min, transformedVertex);
+                m_max = FixedPointVector3.Max(m_max, transformedVertex);
             }
 
             RebuildTriangles();
-            _min += position;
-            _max += position;
+            m_min += position;
+            m_max += position;
         }
 
         /// <summary>

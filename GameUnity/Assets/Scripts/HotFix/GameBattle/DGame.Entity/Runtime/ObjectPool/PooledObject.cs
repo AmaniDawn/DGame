@@ -8,7 +8,7 @@ namespace GameBattle
     /// <typeparam name="T">池化对象类型</typeparam>
     public readonly struct PooledObject<T> : IDisposable where T : class, IObjectPool, new()
     {
-        private readonly T _value;
+        private readonly T m_value;
 
         /// <summary>
         /// 使用已租借的对象实例初始化作用域归还句柄。
@@ -16,12 +16,12 @@ namespace GameBattle
         /// <param name="value">要管理归还的对象实例</param>
         public PooledObject(T value)
         {
-            _value = value;
+            m_value = value;
         }
 
         void IDisposable.Dispose()
         {
-            ObjectPool<T>.Return(_value);
+            ObjectPool<T>.Return(m_value);
         }
     }
 }
