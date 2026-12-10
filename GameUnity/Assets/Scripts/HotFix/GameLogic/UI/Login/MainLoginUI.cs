@@ -66,7 +66,7 @@ namespace GameLogic
 		private void CancelTimer()
 		{
 			GameModule.GameTimerModule.DestroyGameTimer(m_autoLoginTimer);
-			m_autoLoginTimer = null;
+			m_autoLoginTimer = GameTimer.None;
 		}
 
 		private void DoAutoLogin(object[] args)

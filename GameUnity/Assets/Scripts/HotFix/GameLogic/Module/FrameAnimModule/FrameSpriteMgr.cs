@@ -293,13 +293,13 @@ namespace GameLogic
             if (!GameTimer.IsNull(m_scaledTimer))
             {
                 GameModule.GameTimerModule.DestroyGameTimer(m_scaledTimer);
-                m_scaledTimer = null;
+                m_scaledTimer = GameTimer.None;
             }
 
             if (!GameTimer.IsNull(m_unscaledTimer))
             {
                 GameModule.GameTimerModule.DestroyGameTimer(m_unscaledTimer);
-                m_unscaledTimer = null;
+                m_unscaledTimer = GameTimer.None;
             }
 
             for (int i = 0; i < m_scaledFrameAnimators.Count; i++)
