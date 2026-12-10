@@ -18,8 +18,21 @@ namespace GameBattle.FixedPoint
     /// </summary>
     public sealed class FPCharacterController : FPAACapsuleCollider
     {
+        private CharacterCollider m_characterColliderType = CharacterCollider.Capsule;
+
         /// <summary>角色控制器当前使用的碰撞形状。</summary>
-        public CharacterCollider characterColliderType = CharacterCollider.Capsule;
+        public CharacterCollider characterColliderType
+        {
+            get => m_characterColliderType;
+            set
+            {
+                if (m_characterColliderType != value)
+                {
+                    m_characterColliderType = value;
+                    MarkSpatialDirty();
+                }
+            }
+        }
 
         /// <summary>获取角色控制器碰撞器类型。</summary>
         public override ColliderType colliderType => ColliderType.CharacterController;
@@ -38,25 +51,6 @@ namespace GameBattle.FixedPoint
             m_max = position + halfSize;
         }
 
-        /// <summary>
-        /// 将角色控制器从当前八叉树节点的角色集合中移除。
-        /// </summary>
-        protected override void RemoveFromImpactNotes()
-        {
-            targetNode?.FpCharacterColliders.Remove(this);
-            targetNode = null;
-        }
-
-        /// <summary>
-        /// 将角色控制器加入指定八叉树节点的角色集合。
-        /// </summary>
-        protected override void AddToImpactNote(FPOctreeNode node)
-        {
-            node.FpCharacterColliders ??= new FPOctreeColliderSet<FPCharacterController>(node);
-            node.FpCharacterColliders.Add(this);
-            targetNode = node;
-        }
-
         /// <summary>角色控制器的接地状态。</summary>
         public enum CharacterColliderState
         {
@@ -70,11 +64,8 @@ namespace GameBattle.FixedPoint
         /// <summary>角色参与碰撞检测的目标层掩码。</summary>
         public int targetLayerMask { get; set; }
 
-        /// <summary>空间查询过程中暂存的受影响节点数组。</summary>
-        public FPOctreeNode[] impactNodeArray { get; set; } = new FPOctreeNode[8];
-
-        /// <summary>受影响节点数组的当前写入索引。</summary>
-        public int impactNodeIndex { get; set; } = -1;
+        /// <summary>角色控制器在物理世界角色列表中的索引（用于 O(1) 注册与移除）。</summary>
+        internal int characterListIndex = -1;
 
         /// <summary>角色当前的接地状态。</summary>
         public CharacterColliderState colliderState { get; set; } = CharacterColliderState.Ground;
@@ -274,108 +265,12 @@ namespace GameBattle.FixedPoint
             if (isGround)
             {
                 MoveWithAccelerateFrictionOnGround(velocity);
-                /*
-                return;
-                #region 根据地面法线调整移动方向，使角色沿斜坡移动
-                var dot = FixedPointVector3.Dot(velocity, groundNormal);
-                {
-                    var speed = velocity.magnitude;
-                    var newVelocity = velocity - groundNormal * dot;
-                    velocity = newVelocity.normalized * speed;
-                }
-                #endregion
-                if (groundPhysicsMaterial == FixedPointPhysicsMaterial.Ice)
-                {
-                    MoveWithAccelerateFrictionOnGround(velocity);
-                }
-                else
-                {
-                    var speed = preVelocity.magnitude;
-                    var speed1 = velocity.magnitude;
-                    var direct = velocity.normalized;
-                    var direct1 = preVelocity.normalized;
-                    if (speed1 < 0.01)
-                    {
-                        direct = direct1;
-                    }
-                    // 输入方向反转时，可按需要清除原有速度。
-                    dot = FixedPointVector3.Dot(direct, direct1);
-                    if (dot < -0.5)
-                    {
-                        // speed = 0;
-                        // speed1 = 0;
-                    }
-                    // preVelocity = FixedPointMath.Lerp(speed, speed1, velocityFactor) * direct;
-                    var right = FixedPointVector3.Cross(direct, groundNormal);
-                    var forward = FixedPointVector3.Cross(groundNormal, right);
-                    var newSpeed = speed1;
-                    if (speed < speed1)
-                    {
-                        newSpeed = FixedPointMath.Lerp(speed, speed1, velocityFactor);
-                    }
-                    var newVelocity = newSpeed * forward;
-                    AddImpulse(preVelocity);
-                    preVelocity = newVelocity;
-                }*/
             }
             else
             {
                 MoveWithAccelerateFrictionOffGround(velocity);
-                /*
-                if (groundPhysicsMaterial == FixedPointPhysicsMaterial.Ice)
-                {
-                    // 模拟冰面滑动。
-                    var speed = preVelocity.magnitude;
-                    var direct = preVelocity.normalized;
-                    speed = FixedPointMath.Max(0, speed - interactiveFriction * FixedPointPhysicsPresenter.Instance.DeltaTime);
-                    var targetSpeed = velocity.magnitude;
-                    var targetDirect = velocity.normalized;
-                    var newVelocity = direct * speed + targetDirect * FixedPointMath.Max(0, interactiveFriction * 2 * FixedPointPhysicsPresenter.Instance.DeltaTime);
-                    newVelocity = FixedPointMath.Min(maxSpeed * FixedPointPhysicsPresenter.Instance.DeltaTime, newVelocity.magnitude) * newVelocity.normalized;
-                    AddImpulse(preVelocity * jumpSpeedProportion);
-                    preVelocity = newVelocity;
-                }
-                else
-                {
-                    AddImpulse(preVelocity * jumpSpeedProportion);
-                    preVelocity = FixedPointVector3.Lerp(preVelocity, velocity, inertiaFactor);
-                }*/
             }
-            // currentForce += velocity * 100;
         }
-
-        // 备用的仅依靠加速度和摩擦力移动方案，用于模拟更接近人的运动方式。
-        /*
-        void MoveWithAccelerateFrictionOnly(FixedPointVector3 velocity, FixedPoint64 dot)
-        {
-            // 模拟滑动。
-            var speed = preVelocity.magnitude;
-            var direct = preVelocity.normalized;
-            speed = FixedPointMath.Max(0, speed - interactiveFriction * FixedPointPhysicsPresenter.Instance.DeltaTime);
-            // var targetSpeed = velocity.magnitude;
-            var targetDirect = velocity.normalized;
-            // 待处理：接触多个地面时应合并地面法线。
-            // 模拟重力。
-            var deltaGravityVelocity = FixedPointPhysicsPresenter.Instance.DeltaTime * FixedPointPhysicsPresenter.GravitationalAcceleration;
-            dot = FixedPointVector3.Dot(deltaGravityVelocity, groundNormal);
-            if (dot < 0)
-            {
-                deltaGravityVelocity = deltaGravityVelocity - groundNormal * dot;
-            }
-            // 模拟角色跑动时主动抵消沿运动方向的部分重力。
-            dot = FixedPointVector3.Dot(deltaGravityVelocity, targetDirect);
-            if (dot < 0)
-            {
-                deltaGravityVelocity = deltaGravityVelocity - targetDirect * dot;
-            }
-            // 使用角色内部驱动力改变速度。
-            var internalPropulsion = targetDirect * FixedPointMath.Max(0, interactiveFriction * 2 * FixedPointPhysicsPresenter.Instance.DeltaTime);
-
-            var newVelocity = direct * speed + deltaGravityVelocity * FixedPointPhysicsPresenter.Instance.DeltaTime + internalPropulsion;
-            newVelocity = FixedPointMath.Min(maxSpeed * FixedPointPhysicsPresenter.Instance.DeltaTime, newVelocity.magnitude) * newVelocity.normalized;
-            AddImpulse(newVelocity);
-            preVelocity = newVelocity;
-        }*/
 
         private void MoveWithAccelerateFrictionOnGround(FixedPointVector3 targetVelocity)
         {
@@ -465,7 +360,7 @@ namespace GameBattle.FixedPoint
         /// <param name="orientation">俯冲方向。</param>
         public void Dive(FixedPointVector3 orientation)
         {
-            AddForce((orientation + new FixedPointVector3(0, doubleJumpOffsetY / 1000f, 0)) * diveForce);
+            AddForce((orientation + new FixedPointVector3(0, doubleJumpOffsetY * FPPhysicsWorld.CommonDivision, 0)) * diveForce);
             velocity = FixedPointVector3.zero;
             doubleJumpCooldown = 60;
         }
@@ -621,19 +516,6 @@ namespace GameBattle.FixedPoint
             }
 
             deltaPosition = impulse + (velocity + knockBackVelocity) * world.DeltaTime;
-
-            /*
-            // 前一帧存在反向约束时，可跳过会继续进入静态碰撞器的移动。
-            if (preConstraint != FixedPointVector3.zero)
-            {
-                var preConstraintDirect = preConstraint.normalized;
-                var dot = FixedPointVector3.Dot(deltaPosition, preConstraintDirect);
-                if (dot < 0)
-                {
-                    deltaPosition = FixedPointVector3.zero;
-                }
-            }*/
-
             impulse = FixedPointVector3.zero;
 
             if (doubleJumpCooldown > 0)

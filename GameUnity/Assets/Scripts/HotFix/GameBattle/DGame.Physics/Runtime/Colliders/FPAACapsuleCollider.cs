@@ -11,7 +11,7 @@ namespace GameBattle.FixedPoint
             var size = ValidateNonNegative(boundsSize, nameof(boundsSize));
             m_radius = FixedPointMath.Max(size.x, size.z) * FixedPoint64.Half;
             m_height = FixedPointMath.Max(2 * m_radius, size.y);
-            UpdateCollider();
+            MarkSpatialDirty();
         }
 
         /// <summary>未应用变换缩放的本地半径。</summary>
@@ -28,7 +28,7 @@ namespace GameBattle.FixedPoint
             set
             {
                 m_radius = ValidateNonNegative(value, nameof(value));
-                UpdateCollider();
+                MarkSpatialDirty();
             }
         }
 
@@ -41,19 +41,33 @@ namespace GameBattle.FixedPoint
             set
             {
                 m_height = ValidateNonNegative(value, nameof(value));
-                UpdateCollider();
+                MarkSpatialDirty();
             }
         }
 
         /// <summary>
         /// 获取应用纵轴绝对缩放后的世界半高。
         /// </summary>
-        internal FixedPoint64 scaledHalfHeight => height * 0.5 * absoluteScale.y;
+        internal FixedPoint64 scaledHalfHeight => HasUnitScale
+            ? m_height * FixedPoint64.Half
+            : m_height * FixedPoint64.Half * absoluteScale.y;
 
         /// <summary>
         /// 获取应用横向最大绝对缩放后的世界半径。
         /// </summary>
-        public FixedPoint64 scaledRadius => m_radius * FixedPointMath.Max(absoluteScale.x, absoluteScale.z);
+        public FixedPoint64 scaledRadius
+        {
+            get
+            {
+                if (HasUnitScale)
+                {
+                    return m_radius;
+                }
+
+                var absScale = absoluteScale;
+                return m_radius * FixedPointMath.Max(absScale.x, absScale.z);
+            }
+        }
 
         /// <summary>
         /// 获取胶囊中心轴的起点。
@@ -79,27 +93,9 @@ namespace GameBattle.FixedPoint
         {
             var width = scaledRadius;
             var halfSize = new FixedPointVector3(width, FixedPointMath.Max(scaledHalfHeight, width), width);
-            m_min = position - halfSize;
-            m_max = position + halfSize;
-        }
-
-        /// <summary>
-        /// 将碰撞器从当前八叉树节点的轴对齐胶囊集合中移除。
-        /// </summary>
-        protected override void RemoveFromImpactNotes()
-        {
-            targetNode?.FpAACapsuleColliders.Remove(this);
-            targetNode = null;
-        }
-
-        /// <summary>
-        /// 将碰撞器加入指定八叉树节点的轴对齐胶囊集合。
-        /// </summary>
-        protected override void AddToImpactNote(FPOctreeNode node)
-        {
-            node.FpAACapsuleColliders ??= new FPOctreeColliderSet<FPAACapsuleCollider>(node);
-            node.FpAACapsuleColliders.Add(this);
-            targetNode = node;
+            var pos = position;
+            m_min = pos - halfSize;
+            m_max = pos + halfSize;
         }
     }
 }

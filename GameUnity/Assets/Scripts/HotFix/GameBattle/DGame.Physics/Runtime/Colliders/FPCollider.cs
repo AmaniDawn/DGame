@@ -38,8 +38,26 @@ namespace GameBattle.FixedPoint
     /// </summary>
     public abstract class FPCollider
     {
+        private FPTransform m_fpTransform;
+
         /// <summary>碰撞器使用的定点数变换。</summary>
-        public FPTransform fpTransform;
+        public FPTransform fpTransform
+        {
+            get => m_fpTransform;
+            set
+            {
+                if (!ReferenceEquals(m_fpTransform, value))
+                {
+                    m_fpTransform = value;
+                    if (worldListIndex >= 0)
+                    {
+                        boundTransform?.DetachCollider(this);
+                        m_fpTransform?.AttachCollider(this);
+                        MarkSpatialDirty();
+                    }
+                }
+            }
+        }
 
         /// <summary>
         /// 注册时注入的物理世界。
@@ -47,10 +65,10 @@ namespace GameBattle.FixedPoint
         public FPPhysicsWorld world { get; internal set; }
 
         /// <summary>轴对齐包围盒的最小点。</summary>
-        protected FixedPointVector3 m_min;
+        protected internal FixedPointVector3 m_min;
 
         /// <summary>轴对齐包围盒的最大点。</summary>
-        protected FixedPointVector3 m_max;
+        protected internal FixedPointVector3 m_max;
 
         /// <summary>
         /// 获取碰撞器的最小边界向量。
@@ -62,22 +80,73 @@ namespace GameBattle.FixedPoint
         /// </summary>
         public FixedPointVector3 max => m_max;
 
+        private FixedPointVector3 m_center;
+
         /// <summary>碰撞器相对于定点数变换的位置偏移。</summary>
-        public FixedPointVector3 center;
+        public FixedPointVector3 center
+        {
+            get => m_center;
+            set
+            {
+                if (m_center != value)
+                {
+                    m_center = value;
+                    MarkSpatialDirty();
+                }
+            }
+        }
 
         /// <summary>
         /// 使用其中心和当前位置计算碰撞器的位置。
         /// </summary>
-        public FixedPointVector3 position => fpTransform.Position(center);
+        public FixedPointVector3 position => fpTransform.Position(m_center);
+
+        private bool m_isDynamic;
+        private int m_layer;
+        private bool m_isTrigger;
+        private bool m_enabled = true;
 
         /// <summary>碰撞器是否会在模拟过程中移动。</summary>
-        public bool isDynamic;
+        public bool isDynamic
+        {
+            get => m_isDynamic;
+            set
+            {
+                if (m_isDynamic != value)
+                {
+                    m_isDynamic = value;
+                    MarkSpatialDirty();
+                }
+            }
+        }
 
         /// <summary>碰撞器所属的物理层编号。</summary>
-        public int layer;
+        public int layer
+        {
+            get => m_layer;
+            set
+            {
+                if (m_layer != value)
+                {
+                    m_layer = value;
+                    MarkSpatialDirty();
+                }
+            }
+        }
 
         /// <summary>碰撞器是否仅产生触发结果而不参与实体阻挡。</summary>
-        public bool isTrigger;
+        public bool isTrigger
+        {
+            get => m_isTrigger;
+            set
+            {
+                if (m_isTrigger != value)
+                {
+                    m_isTrigger = value;
+                    MarkSpatialDirty();
+                }
+            }
+        }
 
         /// <summary>角色控制器与该碰撞器发生接触时触发的回调。</summary>
         public Action<FPCollision> onCharacterCollide;
@@ -85,19 +154,66 @@ namespace GameBattle.FixedPoint
         /// <summary>碰撞器的反弹系数。</summary>
         public FixedPoint64 rebound;
 
-        /// <summary>空间查询使用的去重编号。</summary>
-        internal int castIndex { get; set; }
+        /// <summary>所属物理世界分配的确定性唯一编号。</summary>
+        internal int colliderId;
+
+        /// <summary>在全局碰撞器列表中的索引（O(1) 增删去重）。</summary>
+        internal int worldListIndex = -1;
+
+        /// <summary>在静态或动态碰撞器子列表中的索引。</summary>
+        internal int layerListIndex = -1;
+
+        /// <summary>在空间索引（BVH）中的叶子节点句柄。</summary>
+        internal int spatialHandle = FPBvhTree.NullNode;
+
+        /// <summary>当前是否登记在静态索引层中。</summary>
+        internal bool spatialInStatic;
+
+        /// <summary>是否已加入空间索引待刷新脏队列。</summary>
+        internal bool isQueuedDirty;
+
+        /// <summary>挂载在同一变换上的下一个碰撞器节点。</summary>
+        internal FPCollider nextOnTransform;
+
+        /// <summary>当前已绑定监听脏事件的变换引用。</summary>
+        internal FPTransform boundTransform;
+
+        /// <summary>上次同步到空间索引时的世界位置（用于 Fat AABB 位移预测）。</summary>
+        internal FixedPointVector3 lastIndexedPosition;
+
+        /// <summary>若该碰撞器绑定了刚体，直接保存其引用以实现 O(1) 查找。</summary>
+        internal FPRigidbody attachedRigidbody;
 
         /// <summary>
         /// 获取当前碰撞器类型。
         /// </summary>
         public abstract ColliderType colliderType { get; }
 
-        /// <summary>当前收纳该碰撞器的八叉树节点。</summary>
-        protected FPOctreeNode targetNode;
-
         /// <summary>碰撞器是否参与物理模拟和查询。</summary>
-        public bool enabled { get; set; } = true;
+        public bool enabled
+        {
+            get => m_enabled;
+            set
+            {
+                if (m_enabled != value)
+                {
+                    m_enabled = value;
+                    MarkSpatialDirty();
+                }
+            }
+        }
+
+        /// <summary>
+        /// 将当前碰撞器登记到物理世界的脏队列，确保下次空间查询或更新前自动刷新。
+        /// </summary>
+        internal void MarkSpatialDirty()
+        {
+            if (!isQueuedDirty && worldListIndex >= 0 && world?.spatialIndex != null)
+            {
+                isQueuedDirty = true;
+                world.spatialIndex.EnqueueDirty(this);
+            }
+        }
 
         /// <summary>
         /// 注入碰撞器所属的物理世界。
@@ -109,87 +225,33 @@ namespace GameBattle.FixedPoint
         }
 
         /// <summary>
-        /// 更新碰撞器在空间划分结构中的位置和大小。
-        /// 仅在物理世界及其八叉树就绪时执行更新。
-        /// </summary>
-        internal void UpdateCollider()
-        {
-            if (world?.fpOctree == null)
-            {
-                return;
-            }
-
-            UpdateAABB();
-            var octree = world.fpOctree;
-            var node = octree.root;
-
-            if (targetNode != null)
-            {
-                // 如果碰撞器仍然包含在当前节点内，只需要以当前节点为根进行搜索。
-                if (FixedPointIntersection.IsAABBInsideAABB(min, max, targetNode.fixedPointAABB.Min,
-                        targetNode.fixedPointAABB.Max))
-                {
-                    node = targetNode;
-                }
-
-                RemoveFromImpactNotes();
-            }
-
-            while (true)
-            {
-                if (node.nodes == null)
-                {
-                    AddToImpactNote(node);
-                    break;
-                }
-
-                var inside = false;
-
-                foreach (var item in node.nodes)
-                {
-                    if (FixedPointIntersection.IsAABBInsideAABB(min, max, item.fixedPointAABB.Min,
-                            item.fixedPointAABB.Max))
-                    {
-                        node = item;
-                        inside = true;
-                        break;
-                    }
-                }
-
-                // 如果没有被任何子节点完全包含，但被父节点包围，则与这个父节点关联。
-                if (inside)
-                {
-                    continue;
-                }
-
-                AddToImpactNote(node);
-                break;
-            }
-        }
-
-        /// <summary>
         /// 根据当前形状和变换更新轴对齐包围盒。
         /// </summary>
         public abstract void UpdateAABB();
 
         /// <summary>
-        /// 将碰撞器从当前所属八叉树节点移除，并同步更新节点碰撞器计数。
+        /// 判断当前变换是否处于无父级且单位缩放（1,1,1）的快路径状态。
         /// </summary>
-        internal void DetachFromOctree()
+        protected bool HasUnitScale
         {
-            RemoveFromImpactNotes();
+            get
+            {
+                if (fpTransform == null)
+                {
+                    return true;
+                }
+
+                if (fpTransform.parent != null)
+                {
+                    return false;
+                }
+
+                var s = fpTransform.localScale;
+                return s.x.RawValue == FixedPoint64.ONE &&
+                       s.y.RawValue == FixedPoint64.ONE &&
+                       s.z.RawValue == FixedPoint64.ONE;
+            }
         }
-
-        /// <summary>
-        /// 将碰撞器从当前八叉树节点中的对应形状集合移除。
-        /// </summary>
-        protected abstract void RemoveFromImpactNotes();
-
-        /// <summary>
-        /// 将碰撞器加入指定八叉树节点中的对应形状集合。
-        /// </summary>
-        /// <param name="node">目标八叉树节点。</param>
-        protected abstract void AddToImpactNote(FPOctreeNode node);
 
         /// <summary>
         /// 获取定点数变换各缩放分量的绝对值。

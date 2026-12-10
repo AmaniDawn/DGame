@@ -678,67 +678,6 @@ namespace GameBattle.FixedPoint
                 out intersection);
         }
 
-        /// <summary>检测有限射线与球体的相交并仅返回交点。</summary>
-        /// <param name="origin">射线起点。</param>
-        /// <param name="direct">射线方向。</param>
-        /// <param name="length">最大检测距离。</param>
-        /// <param name="center">球心。</param>
-        /// <param name="radius">球半径。</param>
-        /// <param name="intersection">命中时返回交点。</param>
-        /// <returns>命中时返回 <see langword="true"/>。</returns>
-        [Obsolete("请使用返回 FPCollision 的 IntersetWithRayAndSphereFixedPoint 兼容重载。")]
-        public static bool IntersectWithRayAndSphereFixedPoint(
-            FixedPointVector3 origin,
-            FixedPointVector3 direct,
-            FixedPoint64 length,
-            FixedPointVector3 center,
-            FixedPoint64 radius,
-            out FixedPointVector3 intersection)
-        {
-            var hit = IntersectRayAndSphereFixedPoint(
-                origin,
-                direct,
-                length,
-                center,
-                radius,
-                out FPCollision collision);
-            intersection = hit ? collision.closestPoint : FixedPointVector3.zero;
-            return hit;
-        }
-
-        /// <summary>判断无限射线是否与球体相交。</summary>
-        /// <param name="origin">射线起点。</param>
-        /// <param name="direct">射线的非零方向，无须归一化。</param>
-        /// <param name="center">球心。</param>
-        /// <param name="radius">球半径。</param>
-        /// <returns>射线正向半轴存在球面交点时返回 <see langword="true"/>。</returns>
-        [Obsolete("请使用返回 FPCollision 的有限射线重载。")]
-        public static bool IntersectWithRayAndSphereFixedPoint(
-            FixedPointVector3 origin,
-            FixedPointVector3 direct,
-            FixedPointVector3 center,
-            FixedPoint64 radius)
-        {
-            if (direct.IsZero())
-            {
-                return false;
-            }
-
-            var normalizedDirection = direct.normalized;
-            var offset = origin - center;
-            var linear = FixedPointVector3.Dot(offset, normalizedDirection);
-            var constant = offset.sqrMagnitude - radius * radius;
-
-            if (constant < FixedPoint64.Zero)
-            {
-                return false;
-            }
-
-            var discriminant = linear * linear - constant;
-            return discriminant >= FixedPoint64.Zero &&
-                   -linear + FixedPointMath.Sqrt(discriminant) >= FixedPoint64.Zero;
-        }
-
         /// <summary>使用分离区间算法计算无限直线与轴对齐包围盒的参数区间。</summary>
         private static bool TryIntersectLineWithAABB(
             FixedPointVector3 origin,

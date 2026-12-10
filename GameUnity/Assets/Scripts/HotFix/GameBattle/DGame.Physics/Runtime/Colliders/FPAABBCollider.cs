@@ -14,16 +14,20 @@ namespace GameBattle.FixedPoint
         /// <summary>未应用变换缩放的本地尺寸。</summary>
         protected FixedPointVector3 m_size;
 
+        /// <summary>未应用变换缩放的本地半尺寸缓存。</summary>
+        protected FixedPointVector3 m_localHalfSize;
+
         /// <summary>
         /// 获取应用变换缩放后的世界尺寸，或设置未缩放的本地尺寸。
         /// </summary>
         public FixedPointVector3 size
         {
-            get => FixedPointVector3.Scale(m_size, absoluteScale);
+            get => HasUnitScale ? m_size : FixedPointVector3.Scale(m_size, absoluteScale);
             set
             {
                 m_size = ValidateNonNegative(value, nameof(value));
-                UpdateCollider();
+                m_localHalfSize = m_size * FixedPoint64.Half;
+                MarkSpatialDirty();
             }
         }
 
@@ -32,11 +36,12 @@ namespace GameBattle.FixedPoint
         /// </summary>
         public FixedPointVector3 halfSize
         {
-            get => size * 0.5;
+            get => HasUnitScale ? m_localHalfSize : FixedPointVector3.Scale(m_localHalfSize, absoluteScale);
             set
             {
-                m_size = ValidateNonNegative(value, nameof(value)) * 2;
-                UpdateCollider();
+                m_localHalfSize = ValidateNonNegative(value, nameof(value));
+                m_size = m_localHalfSize * 2;
+                MarkSpatialDirty();
             }
         }
 
@@ -51,27 +56,9 @@ namespace GameBattle.FixedPoint
         public override void UpdateAABB()
         {
             var pos = position;
-            m_min = pos - halfSize;
-            m_max = pos + halfSize;
-        }
-
-        /// <summary>
-        /// 将碰撞器从当前八叉树节点的轴对齐包围盒集合中移除。
-        /// </summary>
-        protected override void RemoveFromImpactNotes()
-        {
-            targetNode?.FpAABBColliders.Remove(this);
-            targetNode = null;
-        }
-
-        /// <summary>
-        /// 将碰撞器加入指定八叉树节点的轴对齐包围盒集合。
-        /// </summary>
-        protected override void AddToImpactNote(FPOctreeNode node)
-        {
-            node.FpAABBColliders ??= new FPOctreeColliderSet<FPAABBCollider>(node);
-            node.FpAABBColliders.Add(this);
-            targetNode = node;
+            var half = halfSize;
+            m_min = pos - half;
+            m_max = pos + half;
         }
     }
 }

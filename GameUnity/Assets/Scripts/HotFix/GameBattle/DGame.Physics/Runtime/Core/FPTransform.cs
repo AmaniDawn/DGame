@@ -31,7 +31,7 @@ namespace GameBattle.FixedPoint
             parent?.m_children.Remove(this);
             parent = newParent;
             parent?.m_children.Add(this);
-            MarkCollidersDirty();
+            MarkRotationScaleDirty();
         }
 
         private FixedPointVector3 m_position;
@@ -42,12 +42,80 @@ namespace GameBattle.FixedPoint
 
         private FixedPointQuaternion m_localRotation = new(0, 0, 0, 1);
 
-        internal bool colliderUpdateFlag;
+        internal int rotationScaleVersion = 1;
+
+        private FixedPointMatrix m_cachedMatrix = FixedPointMatrix.Identity;
+        private int m_cachedMatrixVersion;
+
+        internal FPCollider m_firstCollider;
+
+        internal void AttachCollider(FPCollider collider)
+        {
+            if (collider == null || ReferenceEquals(collider.boundTransform, this))
+            {
+                return;
+            }
+
+            collider.boundTransform?.DetachCollider(collider);
+            collider.nextOnTransform = m_firstCollider;
+            m_firstCollider = collider;
+            collider.boundTransform = this;
+        }
+
+        internal void DetachCollider(FPCollider collider)
+        {
+            if (collider == null || !ReferenceEquals(collider.boundTransform, this))
+            {
+                return;
+            }
+
+            if (ReferenceEquals(m_firstCollider, collider))
+            {
+                m_firstCollider = collider.nextOnTransform;
+            }
+            else
+            {
+                var prev = m_firstCollider;
+                while (prev != null && !ReferenceEquals(prev.nextOnTransform, collider))
+                {
+                    prev = prev.nextOnTransform;
+                }
+
+                if (prev != null)
+                {
+                    prev.nextOnTransform = collider.nextOnTransform;
+                }
+            }
+
+            collider.nextOnTransform = null;
+            collider.boundTransform = null;
+        }
 
         private void MarkCollidersDirty()
         {
-            colliderUpdateFlag = true;
-            foreach (var child in m_children) child.MarkCollidersDirty();
+            for (var c = m_firstCollider; c != null; c = c.nextOnTransform)
+            {
+                c.MarkSpatialDirty();
+            }
+
+            for (var i = 0; i < m_children.Count; i++)
+            {
+                m_children[i].MarkCollidersDirty();
+            }
+        }
+
+        private void MarkRotationScaleDirty()
+        {
+            rotationScaleVersion++;
+            for (var c = m_firstCollider; c != null; c = c.nextOnTransform)
+            {
+                c.MarkSpatialDirty();
+            }
+
+            for (var i = 0; i < m_children.Count; i++)
+            {
+                m_children[i].MarkRotationScaleDirty();
+            }
         }
 
         /// <summary>
@@ -59,7 +127,7 @@ namespace GameBattle.FixedPoint
             set
             {
                 m_scale = value;
-                MarkCollidersDirty();
+                MarkRotationScaleDirty();
             }
         }
 
@@ -130,7 +198,7 @@ namespace GameBattle.FixedPoint
             set
             {
                 m_localRotation = value;
-                MarkCollidersDirty();
+                MarkRotationScaleDirty();
             }
         }
 
@@ -159,7 +227,7 @@ namespace GameBattle.FixedPoint
                     m_localRotation = FixedPointQuaternion.Inverse(parent.rotation) * value;
                 }
 
-                MarkCollidersDirty();
+                MarkRotationScaleDirty();
             }
         }
 
@@ -177,7 +245,7 @@ namespace GameBattle.FixedPoint
             {
                 m_euler = value;
                 m_localRotation = FixedPointQuaternion.Euler(m_euler);
-                MarkCollidersDirty();
+                MarkRotationScaleDirty();
             }
         }
 
@@ -195,7 +263,6 @@ namespace GameBattle.FixedPoint
             {
                 rotation = FixedPointQuaternion.Euler(value);
                 m_euler = m_localRotation.eulerAngles;
-                MarkCollidersDirty();
             }
         }
 
@@ -215,9 +282,21 @@ namespace GameBattle.FixedPoint
             parent == null ? localScale : FixedPointVector3.Scale(localScale, parent.scale);
 
         /// <summary>
-        /// 获取由当前世界旋转构造的定点旋转矩阵。
+        /// 获取由当前世界旋转构造的定点旋转矩阵（按旋转版本缓存，避免重复转换）。
         /// </summary>
-        public FixedPointMatrix fixedPointMatrix => FixedPointMatrix.CreateFromQuaternion(rotation);
+        public FixedPointMatrix fixedPointMatrix
+        {
+            get
+            {
+                if (m_cachedMatrixVersion != rotationScaleVersion)
+                {
+                    m_cachedMatrix = FixedPointMatrix.CreateFromQuaternion(rotation);
+                    m_cachedMatrixVersion = rotationScaleVersion;
+                }
+
+                return m_cachedMatrix;
+            }
+        }
 
         /// <summary>
         /// 获取世界空间下的前方向量（+Z）。

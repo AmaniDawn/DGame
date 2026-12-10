@@ -23,7 +23,7 @@ namespace GameBattle.FixedPoint
             {
                 m_radius = ValidateNonNegative(value, nameof(value));
                 invRadius = m_radius > FixedPoint64.Zero ? 1 / m_radius : FixedPoint64.Zero;
-                UpdateCollider();
+                MarkSpatialDirty();
             }
         }
 
@@ -35,8 +35,30 @@ namespace GameBattle.FixedPoint
         /// <summary>
         /// 获取应用三个坐标轴中最大绝对缩放后的世界半径。
         /// </summary>
-        public FixedPoint64 scaledRadius => m_radius * FixedPointMath.Max(
-            FixedPointMath.Max(absoluteScale.x, absoluteScale.z), absoluteScale.y);
+        public FixedPoint64 scaledRadius
+        {
+            get
+            {
+                if (fpTransform == null)
+                {
+                    return m_radius;
+                }
+
+                if (fpTransform.parent == null)
+                {
+                    var s = fpTransform.localScale;
+                    if (s.x.RawValue == FixedPoint64.ONE &&
+                        s.y.RawValue == FixedPoint64.ONE &&
+                        s.z.RawValue == FixedPoint64.ONE)
+                    {
+                        return m_radius;
+                    }
+                }
+
+                var absScale = absoluteScale;
+                return m_radius * FixedPointMath.Max(FixedPointMath.Max(absScale.x, absScale.z), absScale.y);
+            }
+        }
 
         /// <summary>获取球形碰撞器类型。</summary>
         public override ColliderType colliderType => ColliderType.Sphere;
@@ -48,25 +70,6 @@ namespace GameBattle.FixedPoint
             var halfSize = new FixedPointVector3(width, width, width);
             m_min = position - halfSize;
             m_max = position + halfSize;
-        }
-
-        /// <summary>
-        /// 将碰撞器从当前八叉树节点的球形碰撞器集合中移除。
-        /// </summary>
-        protected override void RemoveFromImpactNotes()
-        {
-            targetNode?.FpSphereColliders.Remove(this);
-            targetNode = null;
-        }
-
-        /// <summary>
-        /// 将碰撞器加入指定八叉树节点的球形碰撞器集合。
-        /// </summary>
-        protected override void AddToImpactNote(FPOctreeNode node)
-        {
-            node.FpSphereColliders ??= new FPOctreeColliderSet<FPSphereCollider>(node);
-            node.FpSphereColliders.Add(this);
-            targetNode = node;
         }
     }
 }

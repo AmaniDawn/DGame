@@ -9,7 +9,7 @@ using UnityEngine;
 namespace GameLogic
 {
     /// <summary>
-    /// 在 Unity <see cref="SceneView"/> 中绘制全部活跃 <see cref="FPPhysicsWorld"/> 的八叉树与纯逻辑碰撞体。
+    /// 在 Unity <see cref="SceneView"/> 中绘制全部活跃 <see cref="FPPhysicsWorld"/> 的空间索引与纯逻辑碰撞体。
     /// </summary>
     [InitializeOnLoad]
     public static class PhysicsSceneDrawer
@@ -18,8 +18,7 @@ namespace GameLogic
         private const string KeyEnabled = PrefPrefix + "Enabled";
         private const string KeyDrawColliders = PrefPrefix + "DrawColliders";
         private const string KeyDrawAABB = PrefPrefix + "DrawAABB";
-        private const string KeyDrawOctree = PrefPrefix + "DrawOctree";
-        private const string KeyDrawEmptyOctree = PrefPrefix + "DrawEmptyOctree";
+        private const string KeyDrawBroadphase = PrefPrefix + "DrawBroadphase";
         private const string KeyDrawDisabled = PrefPrefix + "DrawDisabled";
 
         private static readonly Color StaticColliderColor = new Color(0.25f, 0.62f, 1f, 0.9f);
@@ -28,10 +27,12 @@ namespace GameLogic
         private static readonly Color CharacterColliderColor = new Color(1f, 0.72f, 0.2f, 0.95f);
         private static readonly Color DisabledColliderColor = new Color(0.55f, 0.55f, 0.55f, 0.45f);
         private static readonly Color AabbColor = new Color(1f, 0.92f, 0.2f, 0.65f);
-        private static readonly Color OccupiedOctreeColor = new Color(1f, 0.3f, 0.3f, 0.65f);
-        private static readonly Color EmptyOctreeColor = new Color(0.8f, 0.8f, 0.8f, 0.12f);
+        private static readonly Color DynamicBoundsColor = new Color(1f, 0.3f, 0.3f, 0.65f);
+        private static readonly Color StaticBoundsColor = new Color(0.8f, 0.8f, 0.8f, 0.18f);
 
         private static readonly List<FPPhysicsWorld> ActiveWorlds = new List<FPPhysicsWorld>();
+        private static readonly List<FixedPointAABB> StaticDebugBounds = new List<FixedPointAABB>(128);
+        private static readonly List<FixedPointAABB> DynamicDebugBounds = new List<FixedPointAABB>(128);
 
         static PhysicsSceneDrawer()
         {
@@ -67,21 +68,12 @@ namespace GameLogic
         }
 
         /// <summary>
-        /// 是否绘制包含碰撞体的八叉树节点。
+        /// 是否绘制空间索引（BVH / 网格）包围盒。
         /// </summary>
-        public static bool DrawOctree
+        public static bool DrawBroadphase
         {
-            get => EditorPrefs.GetBool(KeyDrawOctree, false);
-            set => SetPref(KeyDrawOctree, value);
-        }
-
-        /// <summary>
-        /// 是否绘制不含碰撞体的空八叉树节点。
-        /// </summary>
-        public static bool DrawEmptyOctree
-        {
-            get => EditorPrefs.GetBool(KeyDrawEmptyOctree, false);
-            set => SetPref(KeyDrawEmptyOctree, value);
+            get => EditorPrefs.GetBool(KeyDrawBroadphase, false);
+            set => SetPref(KeyDrawBroadphase, value);
         }
 
         /// <summary>
@@ -120,23 +112,17 @@ namespace GameLogic
 
             var drawColliders = DrawColliders;
             var drawAabb = DrawAABB;
-            var drawOctree = DrawOctree;
-            var drawEmptyOctree = DrawEmptyOctree;
+            var drawBroadphase = DrawBroadphase;
             var drawDisabled = DrawDisabled;
 
-            if (!drawColliders && !drawAabb && !drawOctree)
+            if (!drawColliders && !drawAabb && !drawBroadphase)
             {
                 return;
             }
 
             for (var i = 0; i < ActiveWorlds.Count; i++)
             {
-                var root = ActiveWorlds[i].OctreeRoot;
-
-                if (root != null)
-                {
-                    DrawNode(root, drawColliders, drawAabb, drawOctree, drawEmptyOctree, drawDisabled);
-                }
+                DrawWorld(ActiveWorlds[i], drawColliders, drawAabb, drawBroadphase, drawDisabled);
             }
         }
 
@@ -276,84 +262,53 @@ namespace GameLogic
             }
         }
 
-        private static void DrawNode(
-            FPOctreeNode node,
+        private static void DrawWorld(
+            FPPhysicsWorld world,
             bool drawColliders,
             bool drawAabb,
-            bool drawOctree,
-            bool drawEmptyOctree,
+            bool drawBroadphase,
             bool drawDisabled)
         {
-            if (node.colliderCount == 0 && !(drawOctree && drawEmptyOctree))
+            if (drawBroadphase)
             {
-                return;
-            }
+                StaticDebugBounds.Clear();
+                DynamicDebugBounds.Clear();
+                world.CollectBroadphaseBounds(StaticDebugBounds, DynamicDebugBounds);
 
-            var hasDirectColliders =
-                node.FpSphereColliders is { Count: > 0 } ||
-                node.FpAABBColliders is { Count: > 0 } ||
-                node.FpObbColliders is { Count: > 0 } ||
-                node.FpAACapsuleColliders is { Count: > 0 } ||
-                node.FpCapsuleColliders is { Count: > 0 } ||
-                node.FpCylinderColliders is { Count: > 0 } ||
-                node.FpMeshColliders is { Count: > 0 } ||
-                node.FpCharacterColliders is { Count: > 0 };
-
-            if (drawOctree && (hasDirectColliders || drawEmptyOctree))
-            {
-                using (new Handles.DrawingScope(hasDirectColliders ? OccupiedOctreeColor : EmptyOctreeColor, Matrix4x4.identity))
+                using (new Handles.DrawingScope(StaticBoundsColor, Matrix4x4.identity))
                 {
-                    Handles.DrawWireCube(node.pos.ToVector3(), Vector3.one * (node.halfSize * 2));
-                }
-            }
-
-            if ((drawColliders || drawAabb) && hasDirectColliders)
-            {
-                DrawColliderSet(node.FpSphereColliders, drawColliders, drawAabb, drawDisabled);
-                DrawColliderSet(node.FpAABBColliders, drawColliders, drawAabb, drawDisabled);
-                DrawColliderSet(node.FpObbColliders, drawColliders, drawAabb, drawDisabled);
-                DrawColliderSet(node.FpAACapsuleColliders, drawColliders, drawAabb, drawDisabled);
-                DrawColliderSet(node.FpCapsuleColliders, drawColliders, drawAabb, drawDisabled);
-                DrawColliderSet(node.FpCylinderColliders, drawColliders, drawAabb, drawDisabled);
-                DrawColliderSet(node.FpMeshColliders, drawColliders, drawAabb, drawDisabled);
-                DrawColliderSet(node.FpCharacterColliders, drawColliders, drawAabb, drawDisabled);
-            }
-
-            if (node.nodes != null)
-            {
-                for (var i = 0; i < node.nodes.Length; i++)
-                {
-                    var child = node.nodes[i];
-
-                    if (child != null)
+                    for (var i = 0; i < StaticDebugBounds.Count; i++)
                     {
-                        DrawNode(child, drawColliders, drawAabb, drawOctree, drawEmptyOctree, drawDisabled);
+                        var b = StaticDebugBounds[i];
+                        Handles.DrawWireCube(b.Center.ToVector3(), (b.Max - b.Min).ToVector3());
+                    }
+                }
+
+                using (new Handles.DrawingScope(DynamicBoundsColor, Matrix4x4.identity))
+                {
+                    for (var i = 0; i < DynamicDebugBounds.Count; i++)
+                    {
+                        var b = DynamicDebugBounds[i];
+                        Handles.DrawWireCube(b.Center.ToVector3(), (b.Max - b.Min).ToVector3());
                     }
                 }
             }
-        }
 
-        private static void DrawColliderSet<T>(
-            FPOctreeColliderSet<T> set,
-            bool drawShape,
-            bool drawAabb,
-            bool drawDisabled) where T : FPCollider
-        {
-            if (set == null || set.Count == 0)
+            if (!drawColliders && !drawAabb)
             {
                 return;
             }
 
-            for (var i = 0; i < set.Count; i++)
+            var colliders = world.Colliders;
+            for (var i = 0; i < colliders.Count; i++)
             {
-                var collider = set[i];
-
+                var collider = colliders[i];
                 if (collider == null || (!drawDisabled && !collider.enabled))
                 {
                     continue;
                 }
 
-                DrawCollider(collider, drawShape, drawAabb);
+                DrawCollider(collider, drawColliders, drawAabb);
             }
         }
 

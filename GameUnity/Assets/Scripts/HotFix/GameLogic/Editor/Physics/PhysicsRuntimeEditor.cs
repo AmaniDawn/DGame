@@ -24,8 +24,17 @@ namespace GameLogic
             /// <summary>物理世界中的碰撞体总数。</summary>
             public int TotalColliders;
 
-            /// <summary>八叉树根节点尺寸。</summary>
-            public int OctreeSize;
+            /// <summary>静态碰撞体数量。</summary>
+            public int StaticColliders;
+
+            /// <summary>动态碰撞体数量。</summary>
+            public int DynamicColliders;
+
+            /// <summary>物理世界逻辑边界尺寸。</summary>
+            public int WorldSize;
+
+            /// <summary>动态广相空间索引模式。</summary>
+            public FPBroadphaseMode BroadphaseMode;
 
             /// <summary>固定物理时间步长（秒）。</summary>
             public float DeltaTime;
@@ -189,21 +198,11 @@ namespace GameLogic
                         PhysicsSceneDrawer.DrawAABB = drawAabb;
                     }
 
-                    var drawOctree = EditorGUILayout.Toggle("八叉树（含碰撞体节点）", PhysicsSceneDrawer.DrawOctree);
+                    var drawBroadphase = EditorGUILayout.Toggle("空间索引节点（BVH/网格）", PhysicsSceneDrawer.DrawBroadphase);
 
-                    if (drawOctree != PhysicsSceneDrawer.DrawOctree)
+                    if (drawBroadphase != PhysicsSceneDrawer.DrawBroadphase)
                     {
-                        PhysicsSceneDrawer.DrawOctree = drawOctree;
-                    }
-
-                    using (new EditorGUI.DisabledScope(!drawOctree))
-                    {
-                        var drawEmptyOctree = EditorGUILayout.Toggle("八叉树空节点", PhysicsSceneDrawer.DrawEmptyOctree);
-
-                        if (drawEmptyOctree != PhysicsSceneDrawer.DrawEmptyOctree)
-                        {
-                            PhysicsSceneDrawer.DrawEmptyOctree = drawEmptyOctree;
-                        }
+                        PhysicsSceneDrawer.DrawBroadphase = drawBroadphase;
                     }
 
                     var drawDisabled = EditorGUILayout.Toggle("已禁用碰撞体", PhysicsSceneDrawer.DrawDisabled);
@@ -243,81 +242,62 @@ namespace GameLogic
             for (var i = 0; i < _worlds.Count; i++)
             {
                 var world = _worlds[i];
-                var root = world.OctreeRoot;
                 var snapshot = new WorldSnapshot
                 {
-                    TotalColliders = root != null ? root.colliderCount : 0,
-                    OctreeSize = root != null ? root.size : 0,
+                    TotalColliders = world.ColliderCount,
+                    StaticColliders = world.StaticColliderCount,
+                    DynamicColliders = world.DynamicColliderCount,
+                    WorldSize = world.WorldSize,
+                    BroadphaseMode = world.BroadphaseMode,
                     DeltaTime = world.DeltaTime.AsFloat(),
                     TimeSinceStart = world.TimeSinceStart.AsFloat()
                 };
 
-                if (root != null && _expanded.Contains(i))
+                if (_expanded.Contains(i))
                 {
-                    CollectCounts(root, ref snapshot);
+                    CollectCounts(world.Colliders, ref snapshot);
                 }
 
                 _snapshots.Add(snapshot);
             }
         }
 
-        private static void CollectCounts(FPOctreeNode node, ref WorldSnapshot snapshot)
+        private static void CollectCounts(IReadOnlyList<FPCollider> colliders, ref WorldSnapshot snapshot)
         {
-            if (node.colliderCount == 0)
+            for (var i = 0; i < colliders.Count; i++)
             {
-                return;
-            }
-
-            if (node.FpSphereColliders != null)
-            {
-                snapshot.SphereCount += node.FpSphereColliders.Count;
-            }
-
-            if (node.FpAABBColliders != null)
-            {
-                snapshot.AabbCount += node.FpAABBColliders.Count;
-            }
-
-            if (node.FpObbColliders != null)
-            {
-                snapshot.ObbCount += node.FpObbColliders.Count;
-            }
-
-            if (node.FpCapsuleColliders != null)
-            {
-                snapshot.CapsuleCount += node.FpCapsuleColliders.Count;
-            }
-
-            if (node.FpAACapsuleColliders != null)
-            {
-                snapshot.AaCapsuleCount += node.FpAACapsuleColliders.Count;
-            }
-
-            if (node.FpCylinderColliders != null)
-            {
-                snapshot.CylinderCount += node.FpCylinderColliders.Count;
-            }
-
-            if (node.FpMeshColliders != null)
-            {
-                snapshot.MeshCount += node.FpMeshColliders.Count;
-            }
-
-            if (node.FpCharacterColliders != null)
-            {
-                snapshot.CharacterCount += node.FpCharacterColliders.Count;
-            }
-
-            if (node.nodes != null)
-            {
-                for (var i = 0; i < node.nodes.Length; i++)
+                var col = colliders[i];
+                if (col == null)
                 {
-                    var child = node.nodes[i];
+                    continue;
+                }
 
-                    if (child != null)
-                    {
-                        CollectCounts(child, ref snapshot);
-                    }
+                switch (col.colliderType)
+                {
+                    case ColliderType.Sphere:
+                        snapshot.SphereCount++;
+                        break;
+                    case ColliderType.AABB:
+                        snapshot.AabbCount++;
+                        break;
+                    case ColliderType.OBB:
+                        snapshot.ObbCount++;
+                        break;
+                    case ColliderType.Capsule:
+                        snapshot.CapsuleCount++;
+                        break;
+                    case ColliderType.AACapsule:
+                        snapshot.AaCapsuleCount++;
+                        break;
+                    case ColliderType.Cylinder:
+                        snapshot.CylinderCount++;
+                        break;
+                    case ColliderType.Mesh:
+                        snapshot.MeshCount++;
+                        break;
+                    case ColliderType.CharacterController:
+                        snapshot.CharacterCount++;
+                        break;
                 }
             }
         }
@@ -348,7 +328,8 @@ namespace GameLogic
                     return;
                 }
 
-                EditorGUILayout.LabelField("八叉树尺寸", snapshot.OctreeSize.ToString("N0"));
+                EditorGUILayout.LabelField("广相模式", snapshot.BroadphaseMode.ToString());
+                EditorGUILayout.LabelField("世界尺寸", $"{snapshot.WorldSize:N0}（静态 {snapshot.StaticColliders:N0} / 动态 {snapshot.DynamicColliders:N0}）");
                 EditorGUILayout.LabelField("固定步长", $"{snapshot.DeltaTime:F4}s");
 
                 var max = Mathf.Max(

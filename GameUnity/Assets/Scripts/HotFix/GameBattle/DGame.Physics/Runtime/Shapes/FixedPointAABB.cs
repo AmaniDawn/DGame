@@ -32,7 +32,7 @@ namespace GameBattle.FixedPoint
         /// </summary>
         public FixedPointVector3 Center
         {
-            get { return (min + max) * 0.5f; }
+            get { return (min + max) * FixedPoint64.Half; }
         }
 
         /// <summary>包围盒最小点。</summary>

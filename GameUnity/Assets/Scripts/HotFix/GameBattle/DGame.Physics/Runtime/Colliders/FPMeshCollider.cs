@@ -27,6 +27,11 @@ namespace GameBattle.FixedPoint
         internal FixedPointVector3[] maximals = Array.Empty<FixedPointVector3>();
 
         private FixedPointVector3[] localVertices = Array.Empty<FixedPointVector3>();
+        private FixedPoint64[] m_localDistances = Array.Empty<FixedPoint64>();
+        private FixedPointVector3 m_localMin;
+        private FixedPointVector3 m_localMax;
+        private int m_cachedRotScaleVersion = -1;
+        private bool m_geometryDirty = true;
 
         private const int BvhLeafTriangleCount = 4;
         private MeshBvhNode[] m_bvhNodes = Array.Empty<MeshBvhNode>();
@@ -38,7 +43,8 @@ namespace GameBattle.FixedPoint
         {
             localVertices = localPoints;
             triangles = indices;
-            UpdateCollider();
+            m_geometryDirty = true;
+            MarkSpatialDirty();
         }
 
         /// <summary>网格包含的三角形数。</summary>
@@ -58,11 +64,32 @@ namespace GameBattle.FixedPoint
                 triangles = Array.Empty<int>();
                 normals = Array.Empty<FixedPointVector3>();
                 distances = Array.Empty<FixedPoint64>();
+                m_localDistances = Array.Empty<FixedPoint64>();
                 minimals = Array.Empty<FixedPointVector3>();
                 maximals = Array.Empty<FixedPointVector3>();
                 m_bvhNodeCount = 0;
+                m_localMin = FixedPointVector3.zero;
+                m_localMax = FixedPointVector3.zero;
                 m_min = position;
                 m_max = position;
+                m_geometryDirty = false;
+                m_cachedRotScaleVersion = fpTransform != null ? fpTransform.rotationScaleVersion : -1;
+                return;
+            }
+
+            var pos = position;
+            var currentVersion = fpTransform.rotationScaleVersion;
+            if (!m_geometryDirty && m_cachedRotScaleVersion == currentVersion && m_bvhNodeCount > 0)
+            {
+                // 纯平移快路径：复用旋转后的顶点、法线与局部 BVH，仅更新包围盒与平面距离。
+                var triangleCount = normals.Length;
+                for (var i = 0; i < triangleCount; i++)
+                {
+                    distances[i] = m_localDistances[i] + FixedPointVector3.Dot(normals[i], pos);
+                }
+
+                m_min = m_localMin + pos;
+                m_max = m_localMax + pos;
                 return;
             }
 
@@ -73,39 +100,22 @@ namespace GameBattle.FixedPoint
 
             var scale = fpTransform.scale;
             var rotation = fpTransform.rotation;
-            m_min = FixedPointVector3.one * FixedPoint64.MaxValue;
-            m_max = FixedPointVector3.one * FixedPoint64.MinValue;
+            m_localMin = FixedPointVector3.one * FixedPoint64.MaxValue;
+            m_localMax = FixedPointVector3.one * FixedPoint64.MinValue;
 
             for (var i = 0; i < localVertices.Length; i++)
             {
                 var transformedVertex = rotation * FixedPointVector3.Scale(localVertices[i], scale);
                 vertices[i] = transformedVertex;
-                m_min = FixedPointVector3.Min(m_min, transformedVertex);
-                m_max = FixedPointVector3.Max(m_max, transformedVertex);
+                m_localMin = FixedPointVector3.Min(m_localMin, transformedVertex);
+                m_localMax = FixedPointVector3.Max(m_localMax, transformedVertex);
             }
 
-            RebuildTriangles();
-            m_min += position;
-            m_max += position;
-        }
-
-        /// <summary>
-        /// 将碰撞器从当前八叉树节点的网格碰撞器集合中移除。
-        /// </summary>
-        protected override void RemoveFromImpactNotes()
-        {
-            targetNode?.FpMeshColliders.Remove(this);
-            targetNode = null;
-        }
-
-        /// <summary>
-        /// 将碰撞器加入指定八叉树节点的网格碰撞器集合。
-        /// </summary>
-        protected override void AddToImpactNote(FPOctreeNode node)
-        {
-            node.FpMeshColliders ??= new FPOctreeColliderSet<FPMeshCollider>(node);
-            node.FpMeshColliders.Add(this);
-            targetNode = node;
+            RebuildTriangles(pos);
+            m_geometryDirty = false;
+            m_cachedRotScaleVersion = currentVersion;
+            m_min = m_localMin + pos;
+            m_max = m_localMax + pos;
         }
 
         /// <summary>
@@ -156,15 +166,17 @@ namespace GameBattle.FixedPoint
         /// <summary>
         /// 根据当前变换后的顶点重建三角形法线、平面距离和局部边界。
         /// </summary>
-        private void RebuildTriangles()
+        private void RebuildTriangles(FixedPointVector3 worldPos)
         {
             var triangleCount = triangles.Length / 3;
 
             if (normals.Length != triangleCount || distances.Length != triangleCount ||
+                m_localDistances.Length != triangleCount ||
                 minimals.Length != triangleCount || maximals.Length != triangleCount)
             {
                 normals = new FixedPointVector3[triangleCount];
                 distances = new FixedPoint64[triangleCount];
+                m_localDistances = new FixedPoint64[triangleCount];
                 minimals = new FixedPointVector3[triangleCount];
                 maximals = new FixedPointVector3[triangleCount];
             }
@@ -176,7 +188,8 @@ namespace GameBattle.FixedPoint
                 var point1 = vertices[triangles[triangleOffset + 1]];
                 var point2 = vertices[triangles[triangleOffset + 2]];
 
-                FromTriangle(point, point1, point2, position, out normals[i], out distances[i]);
+                FromTriangle(point, point1, point2, FixedPointVector3.zero, out normals[i], out m_localDistances[i]);
+                distances[i] = m_localDistances[i] + FixedPointVector3.Dot(normals[i], worldPos);
                 var triangleMin = FixedPointVector3.Min(point, FixedPointVector3.Min(point1, point2));
                 var triangleMax = FixedPointVector3.Max(point, FixedPointVector3.Max(point1, point2));
                 AdjustForMinimumThickness(ref triangleMin, ref triangleMax);

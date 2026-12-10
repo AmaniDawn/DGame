@@ -272,21 +272,6 @@ namespace GameBattle.FixedPoint
             return origin + direct * parameter;
         }
 
-        /// <summary>获取射线上距离指定点最近的位置。</summary>
-        /// <param name="origin">射线起点。</param>
-        /// <param name="direct">射线方向。</param>
-        /// <param name="point">待查询点。</param>
-        /// <returns>射线上的最近点。</returns>
-        [Obsolete("请使用 ClosestPointWithPointAndRay。")]
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static FixedPointVector3 ClostPointWithPointAndRay(
-            FixedPointVector3 origin,
-            FixedPointVector3 direct,
-            FixedPointVector3 point)
-        {
-            return ClosestPointWithPointAndRay(origin, direct, point);
-        }
-
         /// <summary>判断点是否位于带平移中心的三角形内部或边界。</summary>
         /// <param name="point">世界坐标中的待检测点。</param>
         /// <param name="center">三角形局部顶点的世界平移量。</param>

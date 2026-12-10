@@ -1,36 +1,22 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 
 namespace GameBattle.FixedPoint
 {
     /// <summary>
-    /// 保存一次物理查询所需的可复用节点列表。
-    /// </summary>
-    internal sealed class PhysicsSearch : IObjectPool
-    {
-        /// <summary>
-        /// 查询期间等待访问的八叉树节点。
-        /// </summary>
-        public readonly FPFastList<FPOctreeNode> openList = new ();
-
-        /// <summary>
-        /// 对象池租借状态标记。
-        /// </summary>
-        bool IObjectPool.IsRented { get; set; }
-    }
-
-    /// <summary>
     /// 承载一个定点物理世界的状态、固定步长更新和空间查询。
     /// </summary>
     /// <remarks>
-    /// 每个战斗世界由客户端或服务端独立持有，
-    /// 避免通过静态单例共享状态。实例会复用查询列表和对象池，因此不支持并发更新或并发查询。
+    /// 每个战斗世界由客户端或服务端独立持有，避免通过静态单例共享状态。
+    /// 底层采用动静分离空间索引（静态扁平 BVH + 动态 BVH 或 2D 扁平空间哈希网格），
+    /// 实例会复用查询缓冲以保持零 GC 分配，因此不支持并发更新或并发查询。
     /// </remarks>
     public class FPPhysicsWorld
     {
-        private static readonly List<WeakReference<FPPhysicsWorld>> s_activeWorlds = new List<WeakReference<FPPhysicsWorld>>();
+        private static readonly List<WeakReference<FPPhysicsWorld>> s_activeWorlds = new();
 
-        private readonly FastList<FPTransform> m_transforms = new();
+        private readonly FastList<FPTransform> m_transforms = new(0);
 
         /// <summary>注册此世界独立持有的定点变换。</summary>
         public void AddTransform(FPTransform transform) => m_transforms.Add(transform);
@@ -38,99 +24,105 @@ namespace GameBattle.FixedPoint
         /// <summary>解除此世界对变换的持有。</summary>
         public void RemoveTransform(FPTransform transform) => m_transforms.Remove(transform);
 
-        /// <summary>
-        /// 当前物理世界中的刚体更新列表。
-        /// </summary>
-        internal readonly FastList<FPRigidbody> fixedPointRigidbodies = new ();
+        /// <summary>当前物理世界中的刚体更新列表。</summary>
+        internal readonly FastList<FPRigidbody> fixedPointRigidbodies = new(0);
 
-        /// <summary>
-        /// 当前物理世界中的角色控制器更新列表。
-        /// </summary>
-        internal readonly List<FPCharacterController> fixedPointCharacterControllers = new ();
+        /// <summary>当前物理世界中的角色控制器更新列表。</summary>
+        internal readonly List<FPCharacterController> fixedPointCharacterControllers = new();
 
-        /// <summary>
-        /// 当前物理世界中的定点逻辑对象更新列表。
-        /// </summary>
-        internal readonly FastList<FPGameObject> fixedPointGameObjectFastList = new ();
+        /// <summary>当前物理世界中的定点逻辑对象更新列表。</summary>
+        internal readonly FastList<FPGameObject> fixedPointGameObjectFastList = new(0);
 
-        /// <summary>
-        /// 获取定点物理使用的重力加速度。
-        /// </summary>
-        public static readonly FixedPointVector3 GravitationalAcceleration = new (0, -9.82, 0);
+        /// <summary>获取定点物理使用的重力加速度。</summary>
+        public static readonly FixedPointVector3 GravitationalAcceleration = new(0, -9.82, 0);
 
-        /// <summary>
-        /// 当前物理世界使用的八叉树空间索引。
-        /// </summary>
-        internal FPOctree fpOctree { get; private set; }
+        /// <summary>当前物理世界使用的动静分离空间索引。</summary>
+        internal FPSpatialIndex spatialIndex { get; private set; }
 
-        /// <summary>当前空间索引的根节点，供外部遍历。</summary>
-        public FPOctreeNode OctreeRoot => fpOctree.root;
+        /// <summary>获取当前物理世界配置的动态广相模式。</summary>
+        public FPBroadphaseMode BroadphaseMode => spatialIndex.Mode;
 
-        /// <summary>
-        /// 低速碰撞不产生反弹的法向速度阈值。
-        /// </summary>
+        /// <summary>获取当前物理世界配置的逻辑边界尺寸。</summary>
+        public int WorldSize => spatialIndex.WorldSize;
+
+        /// <summary>获取当前物理世界已注册的碰撞器总数。</summary>
+        public int ColliderCount => spatialIndex.Count;
+
+        /// <summary>获取静态碰撞器数量。</summary>
+        public int StaticColliderCount => spatialIndex.StaticCount;
+
+        /// <summary>获取动态碰撞器数量。</summary>
+        public int DynamicColliderCount => spatialIndex.DynamicCount;
+
+        /// <summary>低速碰撞不产生反弹的法向速度阈值。</summary>
         private static readonly FixedPoint64 CharacterReboundThreshold = -4;
 
-        /// <summary>
-        /// 将千分制配置值转换为定点数倍率的公共除数。
-        /// </summary>
+        /// <summary>将千分制配置值转换为定点数倍率的公共除数。</summary>
         public static readonly FixedPoint64 CommonDivision = 0.001;
 
-        /// <summary>
-        /// 千分制配置值使用的公共倍数。
-        /// </summary>
+        /// <summary>千分制配置值使用的公共倍数。</summary>
         internal const int CommonMultiple = 1000;
 
-        /// <summary>
-        /// 地面判定高度使用的微小负偏移。
-        /// </summary>
-        private static readonly FixedPoint64 AdditionRadius　= -FixedPoint64.EN4;
+        /// <summary>地面判定高度使用的微小负偏移。</summary>
+        private static readonly FixedPoint64 AdditionRadius = -FixedPoint64.EN4;
 
-        /// <summary>
-        /// 获取每次物理更新使用的固定时间步长。
-        /// </summary>
+        /// <summary>获取每次物理更新使用的固定时间步长。</summary>
         public FixedPoint64 DeltaTime { get; private set; }
 
-        /// <summary>
-        /// 获取当前物理世界已经模拟的累计时间。
-        /// </summary>
+        /// <summary>获取当前物理世界已经模拟的累计时间。</summary>
         public FixedPoint64 TimeSinceStart { get; private set; }
 
-        /// <summary>
-        /// 已完成的物理更新帧数。
-        /// </summary>
+        /// <summary>已完成的物理更新帧数。</summary>
         private int frame { get; set; }
 
-        /// <summary>
-        /// 获取当前物理世界独占的确定性随机源。
-        /// </summary>
+        /// <summary>获取当前物理世界独占的确定性随机源。</summary>
         public FixedPointRandom Random { get; private set; }
 
-        /// <summary>
-        /// 未指定固定步长时使用的默认秒数。
-        /// </summary>
+        /// <summary>未指定固定步长时使用的默认秒数。</summary>
         public const double DefaultDeltaTime = 0.0333;
 
-        private readonly List<int> m_meshTriangleCandidates = new();
-        private readonly List<FPCollider> m_queryColliderCandidates = new(64);
-
-        /// <summary>
-        /// 角色和刚体约束求解期间复用的碰撞结果列表。
-        /// </summary>
-        private List<FPCollision> collisions = new ();
+        /// <summary>角色和刚体约束求解期间复用的碰撞结果列表。</summary>
+        private List<FPCollision> collisions = new(32);
 
         /// <summary>
         /// 创建独立的定点物理世界。
         /// </summary>
-        /// <param name="octreeSize">八叉树逻辑尺寸。</param>
+        /// <remarks>
+        /// 使用建议：
+        /// <list type="bullet">
+        /// <item>
+        /// <description><b>百人 MOBA / 通用 3D / 频繁射线与精细地形</b>：保持默认 <see cref="FPBroadphaseMode.DynamicBvh"/>，每房间内存约数百 KB，支持 OBB、胶囊、圆柱与网格精确检测。</description>
+        /// </item>
+        /// <item>
+        /// <description><b>1k~10k 割草 / RTS / 大规模 2.5D 群体移动</b>：选择 <see cref="FPBroadphaseMode.FlatGrid2D"/>，<paramref name="gridCellSize"/> 建议取常见动态单位直径的 2~4 倍（如半径 0.5m 时取 4）；群体防重叠可直接调用 <see cref="ResolveDynamicSphereSeparation"/>。</description>
+        /// </item>
+        /// <item>
+        /// <description><b>动静分离</b>：地形、墙体、固定障碍物请保持 <c>isDynamic = false</c>（落入静态扁平 BVH，无每帧维护开销）；仅移动单位设为 <c>isDynamic = true</c>。</description>
+        /// </item>
+        /// <item>
+        /// <description><b>零 GC 与自动同步</b>：高频查询复用调用方结果列表或使用 <see cref="Raycast"/> / <c>*NonAlloc</c> 重载；修改已注册碰撞体的位置、旋转、缩放、尺寸或层后会自动标脏并在下次查询或 <see cref="OnUpdate"/> 时刷新，无需手动维护。</description>
+        /// </item>
+        /// <item>
+        /// <description><b>帧同步与并发约束</b>：每个战斗房间独立持有一个实例，不支持多线程并发更新或并发查询；双端须保持相同的 <paramref name="seed"/>、<paramref name="deltaTime"/> 及一致的增删与更新顺序。</description>
+        /// </item>
+        /// </list>
+        /// </remarks>
+        /// <param name="worldSize">世界逻辑边界尺寸。</param>
         /// <param name="seed">确定性随机种子，两端必须传入同步种子。</param>
         /// <param name="deltaTime">固定物理步长；传入默认值时使用 <see cref="DefaultDeltaTime"/>。</param>
-        /// <exception cref="ArgumentOutOfRangeException"><paramref name="octreeSize"/> 或最终物理步长小于等于 0。</exception>
-        public FPPhysicsWorld(int octreeSize = 1024, int seed = 0, FixedPoint64 deltaTime = default)
+        /// <param name="broadphaseMode">动态碰撞体使用的空间索引策略：默认 <see cref="FPBroadphaseMode.DynamicBvh"/> 适合 MOBA/通用 3D，大规模割草/RTS 可选 <see cref="FPBroadphaseMode.FlatGrid2D"/>。</param>
+        /// <param name="gridCellSize">当 <paramref name="broadphaseMode"/> 为 <see cref="FPBroadphaseMode.FlatGrid2D"/> 时使用的单元格尺寸（自动向上取 2 的幂，默认 4）。</param>
+        /// <exception cref="ArgumentOutOfRangeException"><paramref name="worldSize"/> 或最终物理步长小于等于 0。</exception>
+        public FPPhysicsWorld(
+            int worldSize = 1024,
+            int seed = 0,
+            FixedPoint64 deltaTime = default,
+            FPBroadphaseMode broadphaseMode = FPBroadphaseMode.DynamicBvh,
+            int gridCellSize = 4)
         {
-            if (octreeSize <= 0)
+            if (worldSize <= 0)
             {
-                throw new ArgumentOutOfRangeException(nameof(octreeSize), "八叉树逻辑尺寸必须大于 0。");
+                throw new ArgumentOutOfRangeException(nameof(worldSize), "物理世界逻辑尺寸必须大于 0。");
             }
 
             var resolvedDeltaTime = deltaTime == default ? (FixedPoint64)DefaultDeltaTime : deltaTime;
@@ -139,7 +131,7 @@ namespace GameBattle.FixedPoint
                 throw new ArgumentOutOfRangeException(nameof(deltaTime), "固定物理步长必须大于 0。");
             }
 
-            fpOctree = FPOctree.Initialize(octreeSize);
+            spatialIndex = new FPSpatialIndex(worldSize, broadphaseMode, gridCellSize);
             Random = new FixedPointRandom(seed);
             DeltaTime = resolvedDeltaTime;
             TrackWorld(this);
@@ -161,7 +153,6 @@ namespace GameBattle.FixedPoint
         /// <summary>
         /// 收集当前进程内仍存活的全部物理世界实例（供调试监视器读取，不延长对象生命周期）。
         /// </summary>
-        /// <param name="results">用于接收结果的列表，调用时会先清空。</param>
         public static void GetActiveWorlds(List<FPPhysicsWorld> results)
         {
             if (results == null)
@@ -184,16 +175,34 @@ namespace GameBattle.FixedPoint
             }
         }
 
+        /// <summary>导出静态与动态空间索引的调试包围盒（供编辑器可视化使用）。</summary>
+        public void CollectBroadphaseBounds(List<FixedPointAABB> staticBounds, List<FixedPointAABB> dynamicBounds)
+        {
+            spatialIndex.CollectDebugBounds(staticBounds, dynamicBounds);
+        }
+
         /// <summary>
         /// 清空全部已注册对象和碰撞结果，并将模拟时间重置到初始状态。
         /// </summary>
         public void Clear()
         {
             m_transforms.Clear();
+            for (var i = 0; i < fixedPointRigidbodies.Count; i++)
+            {
+                var rb = fixedPointRigidbodies[i];
+                if (rb?.collider != null && ReferenceEquals(rb.collider.attachedRigidbody, rb))
+                {
+                    rb.collider.attachedRigidbody = null;
+                }
+            }
             fixedPointRigidbodies.Clear();
+            for (var i = 0; i < fixedPointCharacterControllers.Count; i++)
+            {
+                fixedPointCharacterControllers[i].characterListIndex = -1;
+            }
             fixedPointCharacterControllers.Clear();
             fixedPointGameObjectFastList.Clear();
-            fpOctree.Reset();
+            spatialIndex.Reset();
             collisions.Clear();
             TimeSinceStart = 0;
             frame = 0;
@@ -204,70 +213,234 @@ namespace GameBattle.FixedPoint
         /// </summary>
         public void OnUpdate()
         {
-            fpOctree.UpdateColliders();
+            spatialIndex.UpdateColliders();
 
             #region 更新角色
-            CharacterApplyForces();
-            CharacterInteractions();
-            CharacterOnUpdates();
-            //UpdateCharacterConstraints();
+            if (fixedPointCharacterControllers.Count > 0)
+            {
+                CharacterApplyForces();
+                CharacterInteractions();
+                CharacterOnUpdates();
+            }
             #endregion
 
             #region 更新刚体
-            for (var i = 0; i < fixedPointRigidbodies.Count; i++)
+            var rigidbodyCount = fixedPointRigidbodies.Count;
+            if (rigidbodyCount > 0)
             {
-                fixedPointRigidbodies[i].ApplyForces();
-            }
-            for (var i = 0; i < fixedPointRigidbodies.Count; i++)
-            {
-                fixedPointRigidbodies[i].OnUpdate();
-            }
+                for (var i = 0; i < rigidbodyCount; i++)
+                {
+                    fixedPointRigidbodies[i].ApplyForces();
+                }
 
-            SolveRigidbodyInteractions();
+                for (var i = 0; i < rigidbodyCount; i++)
+                {
+                    fixedPointRigidbodies[i].OnUpdate();
+                }
 
-            for (var i = 0; i < fixedPointRigidbodies.Count; i++)
-            {
-                fixedPointRigidbodies[i].SolveConstraints();
+                // 同步刚体本步位移后的包围盒，再通过空间索引做 O(N log N)/O(N) 碰撞对检测。
+                spatialIndex.UpdateColliders();
+                SolveRigidbodyInteractions();
+
+                for (var i = 0; i < rigidbodyCount; i++)
+                {
+                    fixedPointRigidbodies[i].SolveConstraints();
+                }
             }
             #endregion
 
-            for (var i = 0; i < fixedPointGameObjectFastList.Count; i++)
+            var goCount = fixedPointGameObjectFastList.Count;
+            for (var i = 0; i < goCount; i++)
             {
-                if (fixedPointGameObjectFastList[i] == null)
+                var go = fixedPointGameObjectFastList[i];
+                if (go == null)
                 {
                     continue;
                 }
-                fixedPointGameObjectFastList[i].OnLogicUpdate();
+
+                go.OnLogicUpdate();
             }
+
             TimeSinceStart += DeltaTime;
             frame++;
         }
 
         /// <summary>
-        /// 检测并求解当前物理世界中全部启用刚体之间的成对碰撞。
+        /// 手动刷新所有变换已脏的碰撞器空间索引（适用于不调用 <see cref="OnUpdate"/> 的纯查询场景）。
         /// </summary>
-        /// <remarks>每对刚体每个物理步只处理一次。</remarks>
+        public void UpdateColliders()
+        {
+            spatialIndex.UpdateColliders();
+        }
+
+        private struct RigidbodyPairVisitor : IFPColliderVisitor
+        {
+            public FPRigidbody Self;
+            public int SelfColliderId;
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public bool Visit(FPCollider otherCol)
+            {
+                if (otherCol.colliderId <= SelfColliderId)
+                {
+                    return true;
+                }
+
+                var targetRigidbody = otherCol.attachedRigidbody;
+                if (targetRigidbody != null && targetRigidbody.CanSimulate)
+                {
+                    FPRigidbody.ResolveCollision(Self, targetRigidbody);
+                }
+
+                return true;
+            }
+        }
+
+        /// <summary>
+        /// 通过空间索引检测并求解当前物理世界中全部启用刚体之间的成对碰撞（值类型访客内联、按确定性 ID 去重）。
+        /// </summary>
         private void SolveRigidbodyInteractions()
         {
-            for (var i = 0; i < fixedPointRigidbodies.Count; i++)
+            var count = fixedPointRigidbodies.Count;
+            for (var i = 0; i < count; i++)
             {
                 var rigidbody = fixedPointRigidbodies[i];
-                if (!rigidbody.CanSimulate)
+                if (!rigidbody.CanSimulate || rigidbody.collider.isTrigger)
                 {
                     continue;
                 }
 
-                for (var j = i + 1; j < fixedPointRigidbodies.Count; j++)
+                var col = rigidbody.collider;
+                var visitor = new RigidbodyPairVisitor
                 {
-                    var targetRigidbody = fixedPointRigidbodies[j];
-                    if (!targetRigidbody.CanSimulate)
-                    {
-                        continue;
-                    }
-
-                    FPRigidbody.ResolveCollision(rigidbody, targetRigidbody);
-                }
+                    Self = rigidbody,
+                    SelfColliderId = col.colliderId
+                };
+                spatialIndex.QueryAabb(in col.m_min, in col.m_max, rigidbody.targetLayerMask, false,
+                    ref visitor, FPSpatialQueryScope.DynamicOnly, flushDirty: false);
             }
+        }
+
+        private struct DynamicSeparationVisitor : IFPColliderVisitor
+        {
+            public FPCollider Self;
+            public int SelfColliderId;
+            public int SelfLayer;
+            public FixedPointVector3 PosA;
+            public FixedPoint64 RadiusA;
+            public FixedPoint64 Strength;
+            public int MaxNeighbors;
+            public int Handled;
+            public int ResolvedPairs;
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public bool Visit(FPCollider other)
+            {
+                if (other.colliderId <= SelfColliderId || other.layer != SelfLayer)
+                {
+                    return true;
+                }
+
+                FixedPoint64 radiusB;
+                if (other is FPSphereCollider sphereB)
+                {
+                    radiusB = sphereB.scaledRadius;
+                }
+                else if (other is FPCharacterController ccB)
+                {
+                    radiusB = ccB.scaledRadius;
+                }
+                else
+                {
+                    return true;
+                }
+
+                var posB = other.position;
+                var dx = PosA.x - posB.x;
+                var dz = PosA.z - posB.z;
+                var rSum = RadiusA + radiusB;
+                var sqrDist = dx * dx + dz * dz;
+                if (sqrDist >= rSum * rSum)
+                {
+                    return true;
+                }
+
+                FixedPointVector3 push;
+                if (sqrDist.RawValue > FixedPointMath.Epsilon.RawValue)
+                {
+                    var dist = FixedPointMath.Sqrt(sqrDist);
+                    var overlap = (rSum - dist) * Strength / dist;
+                    push = new FixedPointVector3(dx * overlap, FixedPoint64.Zero, dz * overlap);
+                }
+                else
+                {
+                    push = new FixedPointVector3(rSum * Strength, FixedPoint64.Zero, FixedPoint64.Zero);
+                }
+
+                Self.fpTransform.position += push;
+                other.fpTransform.position -= push;
+                PosA += push;
+                Handled++;
+                ResolvedPairs++;
+                return Handled < MaxNeighbors;
+            }
+        }
+
+        /// <summary>
+        /// 面向 1k~10k 割草 / RTS 场景的轻量动态球体/角色 2D 软分离（零中间列表内联，达邻域上限立即提前终止）。
+        /// </summary>
+        /// <param name="maxNeighborsPerUnit">每个单位每帧最多处理的邻域冲突数，用于限制极端聚怪时的最坏耗时。</param>
+        /// <param name="pushStrength">单步分离系数（0~1），默认值 0.5 表示每对各退一半穿透量。</param>
+        /// <returns>本步实际发生推离修正的碰撞对数。</returns>
+        public int ResolveDynamicSphereSeparation(int maxNeighborsPerUnit = 8, FixedPoint64 pushStrength = default)
+        {
+            spatialIndex.UpdateColliders();
+            var strength = pushStrength == default ? FixedPoint64.Half : pushStrength;
+            var all = spatialIndex.Colliders;
+            var total = all.Count;
+            var resolvedPairs = 0;
+
+            for (var i = 0; i < total; i++)
+            {
+                var col = all[i];
+                if (!col.isDynamic || !col.enabled || col.isTrigger)
+                {
+                    continue;
+                }
+
+                FixedPoint64 radiusA;
+                if (col is FPSphereCollider sphereA)
+                {
+                    radiusA = sphereA.scaledRadius;
+                }
+                else if (col is FPCharacterController ccA)
+                {
+                    radiusA = ccA.scaledRadius;
+                }
+                else
+                {
+                    continue;
+                }
+
+                var visitor = new DynamicSeparationVisitor
+                {
+                    Self = col,
+                    SelfColliderId = col.colliderId,
+                    SelfLayer = col.layer,
+                    PosA = col.position,
+                    RadiusA = radiusA,
+                    Strength = strength,
+                    MaxNeighbors = maxNeighborsPerUnit,
+                    Handled = 0,
+                    ResolvedPairs = 0
+                };
+
+                spatialIndex.QueryAabb(in col.m_min, in col.m_max, -1, false,
+                    ref visitor, FPSpatialQueryScope.DynamicOnly, flushDirty: false);
+                resolvedPairs += visitor.ResolvedPairs;
+            }
+
+            return resolvedPairs;
         }
 
         /// <summary>转发逻辑对象已注册的表现帧回调，不推进模拟。</summary>
@@ -279,13 +452,12 @@ namespace GameBattle.FixedPoint
             }
         }
 
-        /// <summary>
-        /// 为全部已启用角色计算当前物理帧的内部力。
-        /// </summary>
+        /// <summary>为全部已启用角色计算当前物理帧的内部力。</summary>
         private void CharacterApplyForces()
         {
-            foreach (var actor in fixedPointCharacterControllers)
+            for (var i = 0; i < fixedPointCharacterControllers.Count; i++)
             {
+                var actor = fixedPointCharacterControllers[i];
                 if (actor.enabled)
                 {
                     actor.AddForce();
@@ -294,30 +466,56 @@ namespace GameBattle.FixedPoint
         }
 
         /// <summary>
-        /// 处理角色与动态碰撞器之间的碰撞，以及角色之间的相互推挤。
+        /// 通过空间索引一次查询同时处理角色与动态碰撞体、刚体及其他角色之间的碰撞（彻底消除 O(N^2)）。
         /// </summary>
         private void CharacterInteractions()
         {
-            // 计算角色之间的冲量。
-            for (var i = 0; i < fixedPointCharacterControllers.Count; i++)
+            var actorCount = fixedPointCharacterControllers.Count;
+            for (var i = 0; i < actorCount; i++)
             {
-                if (!fixedPointCharacterControllers[i].enabled)
+                var actor = fixedPointCharacterControllers[i];
+                if (!actor.enabled)
                 {
                     continue;
                 }
 
-                // 重要：在此检查刚体碰撞。
-                var actor = fixedPointCharacterControllers[i];
-                var count = actor.characterColliderType == CharacterCollider.Sphere ?
-                           fpOctree.OverlaySphereCollision(actor.position, actor.scaledRadius, ref collisions, -1, true, true) :
-                           fpOctree.OverlayAACapsuleCollision(actor.startPos, actor.endPos, actor.scaledRadius, ref collisions, -1, true, true);
+                var count = actor.characterColliderType == CharacterCollider.Sphere
+                    ? spatialIndex.OverlaySphereCollision(
+                        actor.position, actor.scaledRadius, ref collisions, -1, true, FPSpatialQueryScope.DynamicOnly)
+                    : spatialIndex.OverlayAACapsuleCollision(
+                        actor.startPos, actor.endPos, actor.scaledRadius, ref collisions, -1, true, FPSpatialQueryScope.DynamicOnly);
+
                 for (var j = 0; j < count; j++)
                 {
                     var collision = collisions[j];
-                    if (!collision.hit) continue;
-                    if (collision.collider.isTrigger) continue;
+                    if (!collision.hit)
+                    {
+                        continue;
+                    }
+
                     var hitCollider = collision.collider;
-                    if (TryGetRigidbody(hitCollider, out var hitRigidbody))
+                    if (ReferenceEquals(hitCollider, actor))
+                    {
+                        continue;
+                    }
+
+                    if (hitCollider is FPCharacterController otherActor)
+                    {
+                        if (otherActor.colliderId > actor.colliderId && otherActor.enabled)
+                        {
+                            ApplyCharacterPairImpulse(actor, otherActor, collision);
+                        }
+
+                        continue;
+                    }
+
+                    if (hitCollider.isTrigger)
+                    {
+                        continue;
+                    }
+
+                    var hitRigidbody = hitCollider.attachedRigidbody;
+                    if (hitRigidbody != null)
                     {
                         ResolveCharacterRigidbodyCollision(actor, hitRigidbody, collision);
                     }
@@ -325,49 +523,18 @@ namespace GameBattle.FixedPoint
                     {
                         actor.AddImpulse(collision.normal * collision.depth * 2);
                     }
+
                     collision.collider = actor;
                     hitCollider.onCharacterCollide?.Invoke(collision);
                 }
-                // 检测角色之间的碰撞。
-                for (var j = i; j < fixedPointCharacterControllers.Count; j++)
-                {
-                    if (j == i)
-                    {
-                        continue;
-                    }
-                    if (!fixedPointCharacterControllers[j].enabled)
-                    {
-                        continue;
-                    }
-                    CharacterInteraction(fixedPointCharacterControllers[i],fixedPointCharacterControllers[j]);
-                }
             }
         }
 
-        /// <summary>
-        /// 查找绑定指定碰撞器的刚体。
-        /// </summary>
-        private bool TryGetRigidbody(FPCollider collider, out FPRigidbody rigidbody)
-        {
-            for (var i = 0; i < fixedPointRigidbodies.Count; i++)
-            {
-                var candidate = fixedPointRigidbodies[i];
-                if (ReferenceEquals(candidate.collider, collider))
-                {
-                    rigidbody = candidate;
-                    return true;
-                }
-            }
-
-            rigidbody = null;
-            return false;
-        }
-
-        /// <summary>
-        /// 按逆质量分配角色与刚体之间的位置修正，并调整双方速度。
-        /// </summary>
-        private static void ResolveCharacterRigidbodyCollision(FPCharacterController actor,
-            FPRigidbody rigidbody, FPCollision collision)
+        /// <summary>按逆质量分配角色与刚体之间的位置修正，并调整双方速度。</summary>
+        private static void ResolveCharacterRigidbodyCollision(
+            FPCharacterController actor,
+            FPRigidbody rigidbody,
+            FPCollision collision)
         {
             if (!GridLayerMask.ValidateLayerMask(actor.targetLayerMask, 1 << rigidbody.collider.layer) ||
                 !GridLayerMask.ValidateLayerMask(rigidbody.targetLayerMask, 1 << actor.layer))
@@ -392,53 +559,36 @@ namespace GameBattle.FixedPoint
             rigidbody.AdjustVelocityByCollision(-actorNormal, actor.rebound);
         }
 
-        /// <summary>
-        /// 计算两个角色控制器之间的碰撞，并按质量分配分离冲量。
-        /// </summary>
-        /// <param name="fpCharacter">第一个角色控制器。</param>
-        /// <param name="targetFpCharacter">第二个角色控制器。</param>
-        private static void CharacterInteraction(FPCharacterController fpCharacter,FPCharacterController targetFpCharacter)
+        /// <summary>按质量比例将已求出的碰撞冲量分配到两个角色控制器。</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void ApplyCharacterPairImpulse(
+            FPCharacterController fpCharacter,
+            FPCharacterController targetFpCharacter,
+            in FPCollision collision)
         {
-             FPCollision collision;
-            // 不同层的角色不会发生碰撞。
             if (fpCharacter.layer != targetFpCharacter.layer)
             {
-                collision.hit = false;
-            } else {
-                if (!FixedPointIntersection.IntersectWithAABBAndAABBFixedPoint(fpCharacter.min, fpCharacter.max, targetFpCharacter.min, targetFpCharacter.max))
-                {
-                    return;
-                }
-                if (fpCharacter.characterColliderType == CharacterCollider.Capsule)
-                {
-                    collision = targetFpCharacter.characterColliderType == CharacterCollider.Capsule ? FixedPointIntersection.IntersectWithAACapsuleAndAACapsule(fpCharacter.startPos, fpCharacter.endPos, fpCharacter.scaledRadius, targetFpCharacter.startPos, targetFpCharacter.endPos, targetFpCharacter.scaledRadius) : FixedPointIntersection.IntersectWithAACapsuleAndSphere(fpCharacter.startPos, fpCharacter.endPos, fpCharacter.scaledRadius, targetFpCharacter.position, targetFpCharacter.scaledRadius);
-                }
-                else
-                {
-                    collision = targetFpCharacter.characterColliderType == CharacterCollider.Capsule ? FixedPointIntersection.IntersectWithSphereAndAACapsule(fpCharacter.position, fpCharacter.scaledRadius, targetFpCharacter.startPos, targetFpCharacter.endPos, targetFpCharacter.scaledRadius) : FixedPointIntersection.IntersectWithSphereAndSphere(fpCharacter.position, fpCharacter.scaledRadius, targetFpCharacter.position, targetFpCharacter.scaledRadius);
-                }
-
-                if (!collision.hit) return;
-                var totalMass = fpCharacter.mass + targetFpCharacter.mass;
-                if (totalMass <= 0)
-                {
-                    return;
-                }
-                // 质量较小的角色更容易被推动。
-                var depth1 = collision.depth * 2 * targetFpCharacter.mass / totalMass;
-                var depth2 = collision.depth * 2 * fpCharacter.mass / totalMass;
-                fpCharacter.AddImpulse(collision.normal * depth1);
-                targetFpCharacter.AddImpulse(-collision.normal * depth2);
+                return;
             }
+
+            var totalMass = fpCharacter.mass + targetFpCharacter.mass;
+            if (totalMass <= 0)
+            {
+                return;
+            }
+
+            var depth1 = collision.depth * 2 * targetFpCharacter.mass / totalMass;
+            var depth2 = collision.depth * 2 * fpCharacter.mass / totalMass;
+            fpCharacter.AddImpulse(collision.normal * depth1);
+            targetFpCharacter.AddImpulse(-collision.normal * depth2);
         }
 
-        /// <summary>
-        /// 更新全部已启用角色的移动状态。
-        /// </summary>
+        /// <summary>更新全部已启用角色的移动状态。</summary>
         private void CharacterOnUpdates()
         {
-            foreach (var actor in fixedPointCharacterControllers)
+            for (var i = 0; i < fixedPointCharacterControllers.Count; i++)
             {
+                var actor = fixedPointCharacterControllers[i];
                 if (actor.enabled)
                 {
                     actor.OnUpdate();
@@ -446,56 +596,48 @@ namespace GameBattle.FixedPoint
             }
         }
 
-        /// <summary>
-        /// 检测并求解指定角色与静态碰撞器之间的穿透约束。
-        /// </summary>
-        /// <param name="actor">需要求解约束的角色控制器。</param>
+        /// <summary>检测并求解指定角色与静态碰撞器之间的穿透约束。</summary>
         public void SolveConstraints(FPCharacterController actor)
         {
             if (!actor.enabled)
             {
                 return;
             }
-            var count = actor.characterColliderType == CharacterCollider.Sphere ?
-                            fpOctree.OverlaySphereCollision(actor.position, actor.scaledRadius, ref collisions, -1, true) :
-                            fpOctree.OverlayAACapsuleCollision(actor.startPos, actor.endPos, actor.scaledRadius, ref collisions, -1, true);
+
+            var count = actor.characterColliderType == CharacterCollider.Sphere
+                ? spatialIndex.OverlaySphereCollision(
+                    actor.position, actor.scaledRadius, ref collisions, -1, true, FPSpatialQueryScope.StaticOnly)
+                : spatialIndex.OverlayAACapsuleCollision(
+                    actor.startPos, actor.endPos, actor.scaledRadius, ref collisions, -1, true, FPSpatialQueryScope.StaticOnly);
             actor.isGround = false;
 
             for (var i = 0; i < count; i++)
             {
                 var collision = collisions[i];
-                if (!collision.hit) continue;
+                if (!collision.hit)
+                {
+                    continue;
+                }
+
                 if (!collision.collider.isTrigger)
                 {
                     if (collision.closestPoint.y < actor.fpTransform.position.y + actor.scaledRadius + AdditionRadius)
                     {
-                        // （旧）低于 actor.radius * 0.29 时坡度超过 45 度，需要使角色下落。（1 - Cos45°）= 0.29
-                        // （新）为允许攀爬 45 度斜坡，仅在超过 50 度时使角色下落。（1 - Cos50°）= 0.36
                         if (collision.collider.layer != LayerConstant.WallLayer)
                         {
                             actor.isGround = true;
                             actor.groundNormal = collision.normal;
-                            // FixedPointVector3.Dot(actor.preVelocity, collision.normal) < 0 用于判断角色是否正在攀爬。
-                            if (actor.preVelocity != FixedPointVector3.zero && FixedPointVector3.Dot(actor.preVelocity, collision.normal) < 0)
+                            if (actor.preVelocity != FixedPointVector3.zero &&
+                                FixedPointVector3.Dot(actor.preVelocity, collision.normal) < 0)
                             {
-                                // 攀爬时使用 FixedPointVector3.up，防止角色下落。
                                 actor.AddConstraints(FixedPointVector3.up * collision.depth * 2);
                                 AdjustVelocityByCollision(actor, FixedPointVector3.up, collision.collider.rebound);
                             }
                             else
                             {
-                                // 其他情况下使用 collision.normal，防止角色下落。
                                 actor.AddConstraints(collision.normal * (collision.depth * 2));
                                 AdjustVelocityByCollision(actor, collision.normal, collision.collider.rebound);
                             }
-                            /*
-                                actor.isGround = true;
-                                actor.groundPhysicsMaterial = collision.collider.physicsMaterial;
-                                actor.groundNormal = collision.normal;
-                                var dot1 = FixedPointVector3.Dot(collision.normal, FixedPointVector3.up);
-                                actor.AddConstraints(FixedPointVector3.up * (collision.depth * 2 / dot1) * 0.9);
-                                AdjustVelocityByCollision(actor, FixedPointVector3.up, collision.collider.rebound);
-                                */
                         }
                         else
                         {
@@ -509,6 +651,7 @@ namespace GameBattle.FixedPoint
                         AdjustVelocityByCollision(actor, collision.normal, collision.collider.rebound);
                     }
                 }
+
                 var hitCollider = collision.collider;
                 collision.collider = actor;
                 hitCollider.onCharacterCollide?.Invoke(collision);
@@ -521,14 +664,24 @@ namespace GameBattle.FixedPoint
                 {
                     actor.onLand?.Invoke();
                 }
+
                 actor.colliderState = FPCharacterController.CharacterColliderState.Ground;
             }
             else
             {
-                if (!Raycast(actor.fpTransform.position + new FixedPointVector3(0, actor.scaledRadius, 0), FixedPointVector3.down, actor.scaledRadius + FPCharacterController.stepHeight, out var _ , 0 ,false))
+                // 使用零分配且仅探测静态层的射线，避免 GC 分配与误命中角色自身。
+                if (!RaycastInternal(
+                        actor.fpTransform.position + new FixedPointVector3(0, actor.scaledRadius, 0),
+                        FixedPointVector3.down,
+                        actor.scaledRadius + FPCharacterController.stepHeight,
+                        out _,
+                        0,
+                        false,
+                        FPSpatialQueryScope.StaticOnly))
                 {
                     actor.fallDuration += DeltaTime;
-                    if (actor.fallDuration > 0.1 && actor.colliderState == FPCharacterController.CharacterColliderState.Ground)
+                    if (actor.fallDuration > 0.1 &&
+                        actor.colliderState == FPCharacterController.CharacterColliderState.Ground)
                     {
                         actor.colliderState = FPCharacterController.CharacterColliderState.Fall;
                         actor.onOffGround?.Invoke();
@@ -541,38 +694,29 @@ namespace GameBattle.FixedPoint
                     {
                         actor.onLand?.Invoke();
                     }
+
                     actor.colliderState = FPCharacterController.CharacterColliderState.Ground;
                 }
             }
+
             var constraint = actor.constraint;
-            /* 与其他静态碰撞器检测时，暂存地面约束并提高其优先级，避免角色陷入地面。
-            if (actor.groundNormal != FixedPointVector3.zero)
-            {
-                var dotGroundNormal = FixedPointVector3.Dot(actor.constraint, actor.groundNormal);
-                actor.constraint -= actor.groundNormal * dotGroundNormal;
-            }
-            */
             var normal = constraint.normalized;
             var dot = FixedPointVector3.Dot(actor.velocity.normalized, normal);
-            // 当速度包含与约束方向相反的分量时，减小该反向分量。
             if ((dot <= 0 && constraint != FixedPointVector3.zero) || actor.isGround)
             {
-                actor.velocity -= actor.velocity * (1 + dot) * FixedPointVector3.Dot(normal,FixedPointVector3.up);// * speed;
+                actor.velocity -= actor.velocity * (1 + dot) * FixedPointVector3.Dot(normal, FixedPointVector3.up);
             }
+
             var speed = actor.knockBackVelocity.magnitude;
             speed = FixedPointMath.Min(speed, actor.frictionKnockBack);
             actor.knockBackVelocity -= actor.knockBackVelocity * speed;
             actor.SolveConstraints();
-            actor.UpdateCollider();
         }
 
-        /// <summary>
-        /// 根据碰撞法线和反弹系数移除角色朝向障碍物的速度分量。
-        /// </summary>
-        /// <param name="actor">需要调整速度的角色。</param>
-        /// <param name="constraintNormal">碰撞约束法线。</param>
-        /// <param name="rebound">被碰撞物体的反弹系数。</param>
-        private static void AdjustVelocityByCollision(FPCharacterController actor,FixedPointVector3 constraintNormal,FixedPoint64 rebound)
+        private static void AdjustVelocityByCollision(
+            FPCharacterController actor,
+            FixedPointVector3 constraintNormal,
+            FixedPoint64 rebound)
         {
             var dot = FixedPointVector3.Dot(actor.velocity, constraintNormal);
             if (dot < 0)
@@ -581,107 +725,114 @@ namespace GameBattle.FixedPoint
                 {
                     rebound = 0;
                 }
+
                 actor.velocity = actor.velocity - constraintNormal * dot * (1 + rebound + actor.rebound);
                 actor.knockBackVelocity -= FixedPointVector3.Project(actor.knockBackVelocity, constraintNormal);
             }
         }
 
-        /// <summary>
-        /// 注册需要参与固定步长更新的刚体。
-        /// </summary>
-        /// <param name="rigidbody">需要注册的刚体。</param>
+        /// <summary>注册需要参与固定步长更新的刚体。</summary>
         public void AddRigidbody(FPRigidbody rigidbody)
         {
             fixedPointRigidbodies.Add(rigidbody);
         }
 
-        /// <summary>
-        /// 从当前物理上下文移除刚体。
-        /// </summary>
-        /// <param name="rigidbody">需要移除的刚体。</param>
+        /// <summary>从当前物理上下文移除刚体，并解除其与碰撞器的绑定关系。</summary>
         public void RemoveRigidbody(FPRigidbody rigidbody)
         {
+            if (rigidbody == null)
+            {
+                return;
+            }
+
+            if (rigidbody.collider != null && ReferenceEquals(rigidbody.collider.attachedRigidbody, rigidbody))
+            {
+                rigidbody.collider.attachedRigidbody = null;
+            }
+
             fixedPointRigidbodies.Remove(rigidbody);
         }
 
-        /// <summary>
-        /// 注册需要参与角色更新和相互作用计算的角色控制器。
-        /// </summary>
-        /// <param name="controller">需要注册的角色控制器；重复注册会被忽略。</param>
+        /// <summary>注册需要参与角色更新和相互作用计算的角色控制器（O(1) 去重）。</summary>
         public void AddCharacter(FPCharacterController controller)
         {
-            if (controller != null && !fixedPointCharacterControllers.Contains(controller))
+            if (controller == null || controller.characterListIndex >= 0)
             {
-                fixedPointCharacterControllers.Add(controller);
+                return;
             }
+
+            controller.characterListIndex = fixedPointCharacterControllers.Count;
+            fixedPointCharacterControllers.Add(controller);
         }
 
-        /// <summary>
-        /// 从当前物理上下文移除角色控制器更新项。
-        /// </summary>
-        /// <param name="controller">需要移除的角色控制器。</param>
+        /// <summary>从当前物理上下文移除角色控制器更新项（O(1) 交换移除）。</summary>
         public void RemoveCharacter(FPCharacterController controller)
         {
-            if (controller != null)
+            if (controller == null)
             {
-                fixedPointCharacterControllers.Remove(controller);
+                return;
             }
+
+            var idx = controller.characterListIndex;
+            if (idx < 0 || idx >= fixedPointCharacterControllers.Count ||
+                !ReferenceEquals(fixedPointCharacterControllers[idx], controller))
+            {
+                return;
+            }
+
+            var lastIdx = fixedPointCharacterControllers.Count - 1;
+            if (idx != lastIdx)
+            {
+                var swapped = fixedPointCharacterControllers[lastIdx];
+                fixedPointCharacterControllers[idx] = swapped;
+                swapped.characterListIndex = idx;
+            }
+
+            fixedPointCharacterControllers.RemoveAt(lastIdx);
+            controller.characterListIndex = -1;
         }
 
-        /// <summary>
-        /// 注册需要参与八叉树更新和空间查询的碰撞器。
-        /// </summary>
-        /// <param name="collider">需要注册的碰撞器。</param>
+        /// <summary>注册需要参与空间索引更新和查询的碰撞器。</summary>
         public void AddCollider(FPCollider collider)
         {
+            if (collider == null || collider.worldListIndex >= 0)
+            {
+                return;
+            }
+
             collider.SetPhysicsWorld(this);
-            fpOctree.AddCollider(collider);
-            collider.UpdateCollider();
+            spatialIndex.AddCollider(collider);
         }
 
-        /// <summary>
-        /// 从当前物理上下文注销碰撞器，并同步清理其八叉树节点归属。
-        /// </summary>
-        /// <param name="collider">需要注销的碰撞器。</param>
-        /// <returns>碰撞器原本已注册时返回 <see langword="true"/>；否则返回 <see langword="false"/>。</returns>
+        /// <summary>从当前物理上下文注销碰撞器，并同步清理关联刚体/角色及空间索引。</summary>
         public bool RemoveCollider(FPCollider collider)
         {
+            if (collider == null)
+            {
+                return false;
+            }
+
             if (collider is FPCharacterController controller)
             {
                 RemoveCharacter(controller);
             }
 
-            var rigidbodyIndex = 0;
-            while (rigidbodyIndex < fixedPointRigidbodies.Count)
+            if (collider.attachedRigidbody != null)
             {
-                var rigidbody = fixedPointRigidbodies[rigidbodyIndex];
-                if (ReferenceEquals(rigidbody.collider, collider))
-                {
-                    RemoveRigidbody(rigidbody);
-                    continue;
-                }
-
-                rigidbodyIndex++;
+                RemoveRigidbody(collider.attachedRigidbody);
+                collider.attachedRigidbody = null;
             }
 
-            var removed = fpOctree.RemoveCollider(collider);
-            if (removed) collider.SetPhysicsWorld(null);
-            return removed;
+            return spatialIndex.RemoveCollider(collider);
         }
 
-        /// <summary>
-        /// 注册需要参与逻辑更新的定点游戏对象。
-        /// </summary>
-        /// <param name="gameObject">需要注册的定点游戏对象。</param>
+        /// <summary>注册需要参与逻辑更新的定点游戏对象。</summary>
         public void AddGameObject(FPGameObject gameObject)
         {
             fixedPointGameObjectFastList.Add(gameObject);
         }
 
-        /// <summary>
-        /// 从当前物理上下文移除定点逻辑对象。
-        /// </summary>
-        /// <param name="gameObject">需要移除的定点逻辑对象。</param>
+        /// <summary>从当前物理上下文移除定点逻辑对象。</summary>
         public void RemoveGameObject(FPGameObject gameObject)
         {
             fixedPointGameObjectFastList.Remove(gameObject);
@@ -689,131 +840,94 @@ namespace GameBattle.FixedPoint
 
         #region 物理查询入口
 
-        /// <summary>
-        /// 获取当前物理世界已注册的碰撞器只读视图。
-        /// </summary>
-        /// <remarks>返回的是内部列表实例，调用方不应直接修改。</remarks>
-        public IReadOnlyList<FPCollider> Colliders => fpOctree.colliders;
+        /// <summary>获取当前物理世界已注册的碰撞器只读视图。</summary>
+        public IReadOnlyList<FPCollider> Colliders => spatialIndex.Colliders;
 
-        /// <summary>
-        /// 查找与指定球体重叠的碰撞器，并复用调用方提供的结果列表。
-        /// </summary>
-        /// <param name="position">查询球体中心。</param>
-        /// <param name="radius">查询球体半径。</param>
-        /// <param name="colliders">接收结果的可复用列表；有效结果位于索引 <c>[0, 返回值)</c>。</param>
-        /// <param name="layerMask">参与查询的层掩码；<c>-1</c> 或 <c>0</c> 表示不限制层。</param>
-        /// <param name="includeTrigger">是否包含触发器。</param>
-        /// <returns>写入的有效碰撞器数量。</returns>
-        public int OverlapSphere(FixedPointVector3 position, FixedPoint64 radius, ref List<FPCollider> colliders, int layerMask = -1, bool includeTrigger = false)
+        /// <summary>查找与指定球体重叠的碰撞器，并复用调用方提供的结果列表。</summary>
+        public int OverlapSphere(
+            FixedPointVector3 position,
+            FixedPoint64 radius,
+            ref List<FPCollider> colliders,
+            int layerMask = -1,
+            bool includeTrigger = false)
         {
-            return fpOctree.OverlapSphere(position, radius, ref colliders, layerMask, includeTrigger);
+            return spatialIndex.OverlapSphere(position, radius, ref colliders, layerMask, includeTrigger);
         }
 
-        /// <summary>
-        /// 检测指定胶囊体与角色控制器之间的碰撞。
-        /// </summary>
-        /// <param name="position">查询胶囊体中心，用于八叉树粗检测。</param>
-        /// <param name="height">查询胶囊体高度。</param>
-        /// <param name="startPos">查询胶囊体中心线起点。</param>
-        /// <param name="endPos">查询胶囊体中心线终点。</param>
-        /// <param name="radius">查询胶囊体半径。</param>
-        /// <param name="collisions">接收结果的可复用列表；有效结果位于索引 <c>[0, 返回值)</c>。</param>
-        /// <returns>写入的有效碰撞结果数量。</returns>
-        public int OverlayCharacterWithCapsule(FixedPointVector3 position, FixedPoint64 height, FixedPointVector3 startPos, FixedPointVector3 endPos, FixedPoint64 radius, ref List<FPCollision> collisions)
+        /// <summary>使用调用方提供的数组查找与指定球体重叠的碰撞器（零分配，不含触发器）。</summary>
+        public int OverlapSphereNonAlloc(
+            FPCollider[] colliders,
+            FixedPointVector3 center,
+            FixedPoint64 radius,
+            int layerMask = -1)
         {
-            return fpOctree.OverlayCharacterWithCapsule(position, height, startPos, endPos, radius, ref collisions);
+            return spatialIndex.OverlapSphereNonAlloc(colliders, center, radius, layerMask);
         }
 
-        /// <summary>
-        /// 检测指定有向包围盒与碰撞器之间的碰撞。
-        /// </summary>
-        /// <param name="position">查询盒中心。</param>
-        /// <param name="halfSize">查询盒半尺寸。</param>
-        /// <param name="orientation">查询盒旋转矩阵。</param>
-        /// <param name="layerMask">参与查询的层掩码；<c>-1</c> 或 <c>0</c> 表示不限制层。</param>
-        /// <param name="includeTrigger">是否包含触发器。</param>
-        /// <returns>碰撞结果列表。</returns>
-        /// <remarks>当前底层实现仅处理球形碰撞器。</remarks>
-        public List<FPCollision> OverlayBoxCollision(FixedPointVector3 position, FixedPointVector3 halfSize, FixedPointMatrix orientation, int layerMask = -1, bool includeTrigger = false)
+        /// <summary>检测指定胶囊体与角色控制器之间的碰撞。</summary>
+        public int OverlayCharacterWithCapsule(
+            FixedPointVector3 position,
+            FixedPoint64 height,
+            FixedPointVector3 startPos,
+            FixedPointVector3 endPos,
+            FixedPoint64 radius,
+            ref List<FPCollision> collisions)
         {
-            return fpOctree.OverlayBoxCollision(position, halfSize, orientation, layerMask, includeTrigger);
+            return spatialIndex.OverlayCharacterWithCapsule(position, height, startPos, endPos, radius, ref collisions);
         }
 
-        public int OverlayBoxCollision(FixedPointVector3 position,
-            FixedPointVector3 halfSize, FixedPointMatrix orientation,
+        /// <summary>检测指定有向包围盒与碰撞器之间的碰撞（复用调用方结果列表，零堆分配）。</summary>
+        public int OverlayBoxCollision(
+            FixedPointVector3 position,
+            FixedPointVector3 halfSize,
+            FixedPointMatrix orientation,
             ref List<FPCollision> collisions,
-            int layerMask = -1, bool includeTrigger = false)
+            int layerMask = -1,
+            bool includeTrigger = false)
         {
-            return fpOctree.OverlayBoxCollision(
+            return spatialIndex.OverlayBoxCollision(
                 position, halfSize, orientation, ref collisions, layerMask, includeTrigger);
         }
 
-        /// <summary>
-        /// 以已有碰撞器作为查询体，通过八叉树粗检测后执行已实现的精确碰撞组合。
-        /// </summary>
+        /// <summary>以已有碰撞器作为查询体，通过空间索引粗检测后执行精确碰撞组合。</summary>
         public int OverlayColliderCollision(
             FPCollider queryCollider,
             ref List<FPCollision> collisions,
             int layerMask = -1,
             bool includeTrigger = false)
         {
-            return fpOctree.OverlayColliderCollision(
-                queryCollider, ref collisions, layerMask, includeTrigger);
+            return spatialIndex.OverlayColliderCollision(queryCollider, ref collisions, layerMask, includeTrigger);
         }
 
-        /// <summary>
-        /// 计算点到无限直线的平方距离。
-        /// </summary>
-        /// <param name="ray">定义直线的射线；方向应为单位向量。</param>
-        /// <param name="point">需要计算距离的点。</param>
-        /// <returns>点到直线的平方距离。</returns>
+        /// <summary>检测指定球体与当前物理世界中碰撞器的精确碰撞，并复用调用方提供的结果列表。</summary>
+        public int OverlaySphereCollision(
+            FixedPointVector3 position,
+            FixedPoint64 radius,
+            ref List<FPCollision> collisions,
+            int layerMask = -1,
+            bool includeTrigger = false)
+        {
+            return spatialIndex.OverlaySphereCollision(
+                position, radius, ref collisions, layerMask, includeTrigger, FPSpatialQueryScope.All);
+        }
+
+        /// <summary>检测指定轴对齐胶囊体与当前物理世界中碰撞器的精确碰撞。</summary>
+        public int OverlayAACapsuleCollision(
+            FixedPointVector3 startPos,
+            FixedPointVector3 endPos,
+            FixedPoint64 radius,
+            ref List<FPCollision> collisions,
+            int layerMask = -1,
+            bool includeTrigger = false)
+        {
+            return spatialIndex.OverlayAACapsuleCollision(
+                startPos, endPos, radius, ref collisions, layerMask, includeTrigger, FPSpatialQueryScope.All);
+        }
+
+        /// <summary>计算点到无限直线的平方距离。</summary>
         public static FixedPoint64 SqrDistanceToLine(FixedPointRay ray, FixedPointVector3 point)
         {
             return FixedPointVector3.Cross(ray.Dir, point - ray.Point).sqrMagnitude;
-        }
-
-        /// <summary>
-        /// 判断碰撞器是否应从当前查询中排除。
-        /// </summary>
-        /// <param name="item">候选碰撞器。</param>
-        /// <param name="layerMask">查询层掩码。</param>
-        /// <param name="includeTrigger">是否包含触发器。</param>
-        /// <returns>候选无效、未启用、触发器被排除或层不匹配时返回 <see langword="true"/>。</returns>
-        private static bool IsNodeInValidate(FPCollider item, int layerMask, bool includeTrigger)
-        {
-            if (item == null)
-            {
-                return true;
-            }
-            if (!item.enabled)
-            {
-                return true;
-            }
-            if (item.isTrigger && !includeTrigger)
-            {
-                return true;
-            }
-            return layerMask != -1 && !GridLayerMask.ValidateLayerMask(layerMask, 1 << item.layer);
-        }
-
-        /// <summary>
-        /// 判断碰撞器是否应从当前查询中排除，并执行两个 AABB 的粗检测。
-        /// </summary>
-        /// <param name="item">候选碰撞器。</param>
-        /// <param name="layerMask">查询层掩码。</param>
-        /// <param name="includeTrigger">是否包含触发器。</param>
-        /// <param name="minA">第一个 AABB 的最小坐标。</param>
-        /// <param name="maxA">第一个 AABB 的最大坐标。</param>
-        /// <param name="minB">第二个 AABB 的最小坐标。</param>
-        /// <param name="maxB">第二个 AABB 的最大坐标。</param>
-        /// <returns>基础过滤不通过或两个 AABB 不相交时返回 <see langword="true"/>。</returns>
-        private static bool IsNodeInValidate(FPCollider item, int layerMask, bool includeTrigger,FixedPointVector3 minA, FixedPointVector3 maxA, FixedPointVector3 minB, FixedPointVector3 maxB)
-        {
-            if (IsNodeInValidate(item,layerMask,includeTrigger))
-            {
-                return true;
-            }
-            return !FixedPointIntersection.IntersectWithAABBAndAABBFixedPoint(minA,maxA,minB,maxB);
         }
 
         private static bool IsPointStrictlyInsideAabb(
@@ -855,321 +969,246 @@ namespace GameBattle.FixedPoint
             return (point - pointOnAxis).sqrMagnitude < radius * radius;
         }
 
-        /// <summary>
-        /// 在指定长度内发射射线，并返回距离起点最近的碰撞结果。
-        /// </summary>
-        /// <param name="origin">射线起点。</param>
-        /// <param name="direct">射线方向，应为单位向量。</param>
-        /// <param name="length">射线最大长度。</param>
-        /// <param name="fpRaycastHit">命中时返回碰撞器、交点和法线信息。</param>
-        /// <param name="layerMask">参与查询的层掩码；<c>-1</c> 或 <c>0</c> 表示不限制层。</param>
-        /// <param name="includeTrigger">是否包含触发器。</param>
-        /// <returns>命中支持的碰撞器时返回 <see langword="true"/>；否则返回 <see langword="false"/>。</returns>
-        /// <remarks>当前实现检测球、AABB、OBB、胶囊体、圆柱体、轴对齐胶囊体、网格及角色控制器。</remarks>
-        public bool Raycast(FixedPointVector3 origin, FixedPointVector3 direct, FixedPoint64 length, out FPRaycastHit fpRaycastHit, int layerMask, bool includeTrigger)
+        private struct ClosestRaycastVisitor : IFPRayVisitor
         {
-            fpRaycastHit = null;
+            public FPPhysicsWorld World;
+            public FixedPointVector3 Origin;
+            public FixedPointVector3 Direction;
+            public FixedPoint64 BestDistance;
+            public FPCollider BestCollider;
+            public FixedPointVector3 BestPoint;
+            public FixedPointVector3 BestNormal;
+            public FixedPointVector3 BestOutPoint;
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public FixedPoint64 Visit(FPCollider collider, FixedPoint64 currentMaxDistance)
+            {
+                if (!World.TryRaycastCollider(collider, Origin, Direction, currentMaxDistance, out var collision))
+                {
+                    return currentMaxDistance;
+                }
+
+                if (collision.t < BestDistance)
+                {
+                    BestDistance = collision.t;
+                    BestCollider = collider;
+                    BestPoint = collision.closestPoint;
+                    BestNormal = collision.normal;
+                    BestOutPoint = collision.outsidePoint;
+                    return collision.t;
+                }
+
+                return currentMaxDistance;
+            }
+        }
+
+        private struct RaycastAllVisitor : IFPRayVisitor
+        {
+            public FPPhysicsWorld World;
+            public FixedPointVector3 Origin;
+            public FixedPointVector3 Direction;
+            public FixedPoint64 Length;
+            public List<FPRaycastHit> Results;
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public FixedPoint64 Visit(FPCollider collider, FixedPoint64 currentMaxDistance)
+            {
+                if (World.TryRaycastCollider(collider, Origin, Direction, Length, out var collision))
+                {
+                    InsertSortedHit(Results, new FPRaycastHit(
+                        collider, collision.closestPoint, collision.normal,
+                        collision.outsidePoint, collision.t));
+                }
+
+                return currentMaxDistance;
+            }
+        }
+
+        private struct RaycastNonAllocVisitor : IFPRayVisitor
+        {
+            public FPPhysicsWorld World;
+            public FixedPointVector3 Origin;
+            public FixedPointVector3 Direction;
+            public FixedPoint64 Length;
+            public FPRaycastHit[] Results;
+            public int Count;
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public FixedPoint64 Visit(FPCollider collider, FixedPoint64 currentMaxDistance)
+            {
+                if (!World.TryRaycastCollider(collider, Origin, Direction, currentMaxDistance, out var collision))
+                {
+                    return currentMaxDistance;
+                }
+
+                InsertSortedHit(Results, ref Count, collider, collision.closestPoint,
+                    collision.normal, collision.outsidePoint, collision.t);
+
+                // 当数组已满时，最大有效距离可直接收紧为当前数组最远命中距离！
+                if (Count == Results.Length)
+                {
+                    var tailDist = Results[Count - 1].distance;
+                    if (tailDist < currentMaxDistance)
+                    {
+                        return tailDist;
+                    }
+                }
+
+                return currentMaxDistance;
+            }
+        }
+
+        private struct ClosestSphereCastVisitor : IFPRayVisitor
+        {
+            public FPPhysicsWorld World;
+            public FixedPointVector3 Origin;
+            public FixedPoint64 Radius;
+            public FixedPointVector3 Direction;
+            public FPCollider IgnoreCollider;
+            public FixedPoint64 ClosestDistance;
+            public FixedPointVector3 CenterAtHit;
+            public FixedPointVector3 HitNormal;
+            public FPCollider HitCollider;
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public FixedPoint64 Visit(FPCollider item, FixedPoint64 currentMaxDistance)
+            {
+                if (ReferenceEquals(item, IgnoreCollider) ||
+                    !World.TrySphereCastCollider(item, Origin, Radius, Direction, currentMaxDistance, out var collision))
+                {
+                    return currentMaxDistance;
+                }
+
+                if (collision.t < ClosestDistance)
+                {
+                    ClosestDistance = collision.t;
+                    CenterAtHit = collision.closestPoint;
+                    HitNormal = collision.normal;
+                    HitCollider = item;
+                    return collision.t;
+                }
+
+                return currentMaxDistance;
+            }
+        }
+
+        private struct SphereCastAllVisitor : IFPRayVisitor
+        {
+            public FPPhysicsWorld World;
+            public FixedPointVector3 Origin;
+            public FixedPoint64 Radius;
+            public FixedPointVector3 Direction;
+            public FixedPoint64 Length;
+            public FPCollider IgnoreCollider;
+            public List<FPRaycastHit> Results;
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public FixedPoint64 Visit(FPCollider collider, FixedPoint64 currentMaxDistance)
+            {
+                if (ReferenceEquals(collider, IgnoreCollider) ||
+                    !World.TrySphereCastCollider(collider, Origin, Radius, Direction, Length, out var collision))
+                {
+                    return currentMaxDistance;
+                }
+
+                var point = collision.closestPoint - collision.normal * Radius;
+                InsertSortedHit(Results, new FPRaycastHit(
+                    collider, point, collision.normal, FixedPointVector3.zero, collision.t));
+                return currentMaxDistance;
+            }
+        }
+
+        private struct SphereCastNonAllocVisitor : IFPRayVisitor
+        {
+            public FPPhysicsWorld World;
+            public FixedPointVector3 Origin;
+            public FixedPoint64 Radius;
+            public FixedPointVector3 Direction;
+            public FPCollider IgnoreCollider;
+            public FPRaycastHit[] Results;
+            public int Count;
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public FixedPoint64 Visit(FPCollider collider, FixedPoint64 currentMaxDistance)
+            {
+                if (ReferenceEquals(collider, IgnoreCollider) ||
+                    !World.TrySphereCastCollider(collider, Origin, Radius, Direction, currentMaxDistance, out var collision))
+                {
+                    return currentMaxDistance;
+                }
+
+                var point = collision.closestPoint - collision.normal * Radius;
+                InsertSortedHit(Results, ref Count, collider, point, collision.normal,
+                    FixedPointVector3.zero, collision.t);
+
+                if (Count == Results.Length)
+                {
+                    var tailDist = Results[Count - 1].distance;
+                    if (tailDist < currentMaxDistance)
+                    {
+                        return tailDist;
+                    }
+                }
+
+                return currentMaxDistance;
+            }
+        }
+
+        /// <summary>
+        /// 在指定长度内发射射线，零堆分配返回距离起点最近的碰撞结果（支持近到远动态剪枝）。
+        /// </summary>
+        public bool Raycast(
+            FixedPointVector3 origin,
+            FixedPointVector3 direct,
+            FixedPoint64 length,
+            out FPRaycastHit fpRaycastHit,
+            int layerMask = -1,
+            bool includeTrigger = false)
+        {
+            return RaycastInternal(origin, direct, length, out fpRaycastHit, layerMask, includeTrigger, FPSpatialQueryScope.All);
+        }
+
+        private bool RaycastInternal(
+            FixedPointVector3 origin,
+            FixedPointVector3 direct,
+            FixedPoint64 length,
+            out FPRaycastHit hitData,
+            int layerMask,
+            bool includeTrigger,
+            FPSpatialQueryScope scope)
+        {
+            hitData = default;
             if (direct.IsZero() || length < FixedPoint64.Zero)
             {
                 return false;
             }
 
-            var fixedPointRay = new FixedPointRay(origin, direct);
-            FPCollider fpCollider = null;
-            var intersection = FixedPointVector3.zero;
-            var outPoint = FixedPointVector3.zero;
-            var normal = FixedPointVector3.zero;
-            var sqrDistance = FixedPoint64.MaxValue;
-            var physicsSearch = ObjectPool<PhysicsSearch>.Rent();
-            physicsSearch.openList.Clear();
-            physicsSearch.openList.Add(fpOctree.root);
-            while (physicsSearch.openList.Count > 0)
+            var direction = direct.normalized;
+            var visitor = new ClosestRaycastVisitor
             {
-                var node = physicsSearch.openList[0];
-                physicsSearch.openList.Remove(node);
-                FPCollision fpCollision;
-                FixedPoint64 currentDistance;
-                if (node.FpSphereColliders != null)
-                {
-                    for (var i = 0; i < node.FpSphereColliders.Count; i++)
-                    {
-                        var item = node.FpSphereColliders[i];
-                        if (IsNodeInValidate(item, layerMask, includeTrigger))
-                        {
-                            continue;
-                        }
-                        if (FixedPointIntersection.IntersetWithRayAndSphereFixedPoint(origin, direct, length, item.position, item.scaledRadius, out fpCollision))
-                        {
-                            currentDistance = fpCollision.t * fpCollision.t;
-                            if (currentDistance < sqrDistance)
-                            {
-                                sqrDistance = currentDistance;
-                                intersection = fpCollision.closestPoint;
-                                normal = fpCollision.normal;
-                                outPoint = fpCollision.outsidePoint;
-                                fpCollider = item;
-                            }
-                        }
-                    }
-                }
-                if (node.FpAABBColliders != null)
-                {
-                    for (var i = 0; i < node.FpAABBColliders.Count; i++)
-                    {
-                        var item = node.FpAABBColliders[i];
-                        if (IsNodeInValidate(item, layerMask, includeTrigger))
-                        {
-                            continue;
-                        }
-                        if (!IsPointStrictlyInsideAabb(origin, item.min, item.max) &&
-                            FixedPointIntersection.IntersectWithRayAndAABBFixedPointA(
-                                origin, direct, length, item.min, item.max, out fpCollision))
-                        {
-                            currentDistance = (fpCollision.closestPoint - origin).sqrMagnitude;
-                            if (currentDistance < sqrDistance)
-                            {
-                                sqrDistance = currentDistance;
-                                intersection = fpCollision.closestPoint;
-                                normal = fpCollision.normal;
-                                fpCollider = item;
-                            }
-                        }
-                    }
-                }
-                if (node.FpObbColliders != null)
-                {
-                    for (var i = 0; i < node.FpObbColliders.Count; i++)
-                    {
-                        var item = node.FpObbColliders[i];
-                        if (IsNodeInValidate(item, layerMask, includeTrigger))
-                        {
-                            continue;
-                        }
-                        if (!FixedPointIntersection.PointInAABB(
-                                origin, item.min, item.max) &&
-                            !FixedPointIntersection.IntersectWithRayAndAABBFixedPointA(
-                                origin, direct, length, item.min, item.max, out fpCollision))
-                        {
-                            continue;
-                        }
-                        if (!IsPointStrictlyInsideObb(
-                                origin, item.position, item.halfSize, item.fpTransform.fixedPointMatrix) &&
-                            FixedPointIntersection.IntersectWithRayAndOBBFixedPoint(
-                                fixedPointRay.Point, fixedPointRay.Dir, length, item.position,
-                                item.halfSize, item.fpTransform.fixedPointMatrix, out fpCollision) >= 0)
-                        {
-                            currentDistance = (fpCollision.closestPoint - origin).sqrMagnitude;
-                            if (currentDistance < sqrDistance)
-                            {
-                                sqrDistance = currentDistance;
-                                intersection = fpCollision.closestPoint;
-                                normal = fpCollision.normal;
-                                outPoint = fpCollision.outsidePoint;
-                                fpCollider = item;
-                            }
-                        }
-                    }
-                }
-                if (node.FpCapsuleColliders != null)
-                {
-                    for (var i = 0; i < node.FpCapsuleColliders.Count; i++)
-                    {
-                        var item = node.FpCapsuleColliders[i];
-                        if (IsNodeInValidate(item, layerMask, includeTrigger))
-                        {
-                            continue;
-                        }
-                        if (IsPointStrictlyInsideCapsule(
-                                origin, item.startPos, item.endPos, item.scaledRadius))
-                        {
-                            continue;
-                        }
-                        fpCollision = FixedPointIntersection.IntersectWithRayAndCapsule(
-                            origin, direct, length, item.startPos, item.endPos, item.scaledRadius);
-                        if (fpCollision.hit)
-                        {
-                            currentDistance = fpCollision.t * fpCollision.t;
-                            if (currentDistance < sqrDistance)
-                            {
-                                sqrDistance = currentDistance;
-                                intersection = fpCollision.closestPoint;
-                                normal = fpCollision.normal;
-                                outPoint = fpCollision.outsidePoint;
-                                fpCollider = item;
-                            }
-                        }
-                    }
-                }
-                if (node.FpCylinderColliders != null)
-                {
-                    for (var i = 0; i < node.FpCylinderColliders.Count; i++)
-                    {
-                        var item = node.FpCylinderColliders[i];
-                        if (IsNodeInValidate(item, layerMask, includeTrigger))
-                        {
-                            continue;
-                        }
-                        fpCollision = FixedPointIntersection.IntersectWithRayAndCylinder(
-                            origin, direct, length, item.startPos, item.endPos, item.scaledRadius);
-                        if (!fpCollision.hit)
-                        {
-                            continue;
-                        }
-                        currentDistance = fpCollision.t * fpCollision.t;
-                        if (currentDistance < sqrDistance)
-                        {
-                            sqrDistance = currentDistance;
-                            intersection = fpCollision.closestPoint;
-                            normal = fpCollision.normal;
-                            outPoint = fpCollision.outsidePoint;
-                            fpCollider = item;
-                        }
-                    }
-                }
-                if (node.FpAACapsuleColliders != null)
-                {
-                    for (var i = 0; i < node.FpAACapsuleColliders.Count; i++)
-                    {
-                        var item = node.FpAACapsuleColliders[i];
-                        if (IsNodeInValidate(item, layerMask, includeTrigger))
-                        {
-                            continue;
-                        }
-                        if (IsPointStrictlyInsideCapsule(
-                                origin, item.startPos, item.endPos, item.scaledRadius))
-                        {
-                            continue;
-                        }
-                        fpCollision = FixedPointIntersection.IntersectWithRayAndCapsule(
-                            origin, direct, length, item.startPos, item.endPos, item.scaledRadius);
-                        if (fpCollision.hit)
-                        {
-                            currentDistance = fpCollision.t * fpCollision.t;
-                            if (currentDistance < sqrDistance)
-                            {
-                                sqrDistance = currentDistance;
-                                intersection = fpCollision.closestPoint;
-                                normal = fpCollision.normal;
-                                outPoint = fpCollision.outsidePoint;
-                                fpCollider = item;
-                            }
-                        }
-                    }
-                }
-                if (node.FpCharacterColliders != null)
-                {
-                    for (var i = 0; i < node.FpCharacterColliders.Count; i++)
-                    {
-                        var item = node.FpCharacterColliders[i];
-                        if (IsNodeInValidate(item, layerMask, includeTrigger))
-                        {
-                            continue;
-                        }
-                        if (item.characterColliderType == CharacterCollider.Sphere)
-                        {
-                            if (!FixedPointIntersection.IntersetWithRayAndSphereFixedPoint(
-                                    origin, direct, length, item.position, item.scaledRadius, out fpCollision))
-                            {
-                                continue;
-                            }
-                        }
-                        else
-                        {
-                            if (IsPointStrictlyInsideCapsule(
-                                    origin, item.startPos, item.endPos, item.scaledRadius))
-                            {
-                                continue;
-                            }
-                            fpCollision = FixedPointIntersection.IntersectWithRayAndCapsule(
-                                origin, direct, length, item.startPos, item.endPos, item.scaledRadius);
-                            if (!fpCollision.hit)
-                            {
-                                continue;
-                            }
-                        }
-                        currentDistance = fpCollision.t * fpCollision.t;
-                        if (currentDistance < sqrDistance)
-                        {
-                            sqrDistance = currentDistance;
-                            intersection = fpCollision.closestPoint;
-                            normal = fpCollision.normal;
-                            outPoint = fpCollision.outsidePoint;
-                            fpCollider = item;
-                        }
-                    }
-                }
-                if (node.FpMeshColliders != null)
-                {
-                    for (var i = 0; i < node.FpMeshColliders.Count; i++)
-                    {
-                        var item = node.FpMeshColliders[i];
-                        if (IsNodeInValidate(item, layerMask, includeTrigger))
-                        {
-                            continue;
-                        }
+                World = this,
+                Origin = origin,
+                Direction = direction,
+                BestDistance = FixedPoint64.MaxValue
+            };
 
-                        item.CollectTriangleCandidates(
-                            FixedPointVector3.Min(origin, origin + fixedPointRay.Dir * length),
-                            FixedPointVector3.Max(origin, origin + fixedPointRay.Dir * length),
-                            m_meshTriangleCandidates);
-                        foreach (var triangleIndex in m_meshTriangleCandidates)
-                        {
-                            item.GetWorldTriangle(triangleIndex, out var a, out var b, out var c);
-                            if (!FixedPointIntersection.IntersectWithRayAndTriangleFixedPoint(
-                                    origin, fixedPointRay.Dir, FixedPointVector3.zero,
-                                    a, b, c, out fpCollision) ||
-                                fpCollision.t > length)
-                            {
-                                continue;
-                            }
+            spatialIndex.QueryRay(in origin, in direction, length, FixedPoint64.Zero,
+                layerMask, includeTrigger, ref visitor, scope);
 
-                            currentDistance = fpCollision.t * fpCollision.t;
-                            if (currentDistance < sqrDistance)
-                            {
-                                sqrDistance = currentDistance;
-                                intersection = fpCollision.closestPoint;
-                                normal = fpCollision.normal;
-                                outPoint = fpCollision.outsidePoint;
-                                fpCollider = item;
-                            }
-                        }
-                    }
-                }
-                if (node.nodes != null)
-                {
-                    foreach (var item in node.nodes)
-                    {
-                        if(item.colliderCount <= 0) continue;
-                        if (FixedPointIntersection.PointInAABB(fixedPointRay.Point, item.fixedPointAABB.Min, item.fixedPointAABB.Max)
-                            || FixedPointIntersection.IntersectWithRayAndAABBFixedPoint(fixedPointRay.Point, fixedPointRay.Dir * length, item.fixedPointAABB.Min, item.fixedPointAABB.Max, out fpCollision) != FixedPoint64.MaxValue)
-                        {
-                            physicsSearch.openList.Add(item);
-                        }
-                    }
-                }
+            if (visitor.BestCollider == null)
+            {
+                return false;
             }
-            ObjectPool<PhysicsSearch>.Return(physicsSearch);
-            if (fpCollider == null) return false;
-            fpRaycastHit = new FPRaycastHit(
-                fpCollider, intersection, normal, outPoint, FixedPointMath.Sqrt(sqrDistance));
+
+            hitData = new FPRaycastHit(
+                visitor.BestCollider, visitor.BestPoint, visitor.BestNormal,
+                visitor.BestOutPoint, visitor.BestDistance);
             return true;
         }
 
         /// <summary>
-        /// 沿指定方向连续扫描球体，并返回八叉树中距离起点最近的碰撞结果。
+        /// 沿指定方向连续扫描球体，零堆分配返回距离起点最近的碰撞结果（支持近到远动态剪枝）。
         /// </summary>
-        /// <param name="origin">扫描球心起点。</param>
-        /// <param name="radius">扫描球世界半径。</param>
-        /// <param name="direct">扫描方向，无须归一化。</param>
-        /// <param name="length">最大扫描距离。</param>
-        /// <param name="fpRaycastHit">命中时返回目标碰撞器、目标表面接触点及法线。</param>
-        /// <param name="layerMask">参与查询的层掩码；<c>-1</c> 或 <c>0</c> 表示不限制层。</param>
-        /// <param name="includeTrigger">是否包含触发器。</param>
-        /// <returns>扫描球在给定距离内命中支持的碰撞器时返回 <see langword="true"/>。</returns>
-        /// <remarks>
-        /// 查询只遍历一次八叉树，不执行固定子步进。当前精确支持球、AABB、OBB、胶囊体、
-        /// 轴对齐胶囊体、网格及角色控制器；圆柱体暂不参与该连续碰撞查询。
-        /// </remarks>
         public bool SphereCast(
             FixedPointVector3 origin,
             FixedPoint64 radius,
@@ -1180,235 +1219,170 @@ namespace GameBattle.FixedPoint
             bool includeTrigger = false,
             FPCollider ignoreCollider = null)
         {
-            fpRaycastHit = null;
-
+            fpRaycastHit = default;
             if (radius < FixedPoint64.Zero || length < FixedPoint64.Zero || direct.IsZero())
-            {
-            return false;
-        }
-
-            var direction = direct.normalized;
-            var delta = direction * length;
-            var end = origin + delta;
-            var radiusVector = new FixedPointVector3(radius, radius, radius);
-            var sweepMin = FixedPointVector3.Min(origin, end) - radiusVector;
-            var sweepMax = FixedPointVector3.Max(origin, end) + radiusVector;
-            var closestDistance = FixedPoint64.MaxValue;
-            var centerAtHit = FixedPointVector3.zero;
-            var hitNormal = FixedPointVector3.zero;
-            FPCollider hitCollider = null;
-            var physicsSearch = ObjectPool<PhysicsSearch>.Rent();
-            physicsSearch.openList.Clear();
-            physicsSearch.openList.Add(fpOctree.root);
-
-            while (physicsSearch.openList.Count > 0)
-            {
-                var node = physicsSearch.openList[0];
-                physicsSearch.openList.Remove(node);
-                FPCollision collision;
-
-                if (node.FpSphereColliders != null)
-                {
-                    for (var i = 0; i < node.FpSphereColliders.Count; i++)
-                    {
-                        var item = node.FpSphereColliders[i];
-                        if (item == ignoreCollider) continue;
-                        if (IsNodeInValidate(item, layerMask, includeTrigger,
-                                sweepMin, sweepMax, item.min, item.max))
-                        {
-                            continue;
-                        }
-
-                        collision = IntersectSphereCastWithSphere(
-                            origin, direction, length, radius, item.position, item.scaledRadius);
-                        SelectClosestSphereCastHit(item, collision,
-                            ref closestDistance, ref centerAtHit, ref hitNormal, ref hitCollider);
-                    }
-                }
-
-                if (node.FpAABBColliders != null)
-                {
-                    for (var i = 0; i < node.FpAABBColliders.Count; i++)
-                    {
-                        var item = node.FpAABBColliders[i];
-                        if (item == ignoreCollider) continue;
-                        if (IsNodeInValidate(item, layerMask, includeTrigger,
-                                sweepMin, sweepMax, item.min, item.max))
-                        {
-                            continue;
-                        }
-
-                        collision = FixedPointIntersection.IntersectWithRayAndRoundedAABB(
-                            origin, direction, length, item.min, item.max, radius);
-                        SelectClosestSphereCastHit(item, collision,
-                            ref closestDistance, ref centerAtHit, ref hitNormal, ref hitCollider);
-                    }
-                }
-
-                if (node.FpObbColliders != null)
-                {
-                    for (var i = 0; i < node.FpObbColliders.Count; i++)
-                    {
-                        var item = node.FpObbColliders[i];
-                        if (item == ignoreCollider) continue;
-                        if (IsNodeInValidate(item, layerMask, includeTrigger,
-                                sweepMin, sweepMax, item.min, item.max))
-                        {
-                            continue;
-                        }
-
-                        collision = FixedPointIntersection.IntersectWithRayAndRoundedOBB(
-                            origin,
-                            direction,
-                            length,
-                            item.position,
-                            item.halfSize,
-                            item.fpTransform.fixedPointMatrix,
-                            radius);
-                        SelectClosestSphereCastHit(item, collision,
-                            ref closestDistance, ref centerAtHit, ref hitNormal, ref hitCollider);
-                    }
-                }
-
-                if (node.FpCapsuleColliders != null)
-                {
-                    for (var i = 0; i < node.FpCapsuleColliders.Count; i++)
-                    {
-                        var item = node.FpCapsuleColliders[i];
-                        if (item == ignoreCollider) continue;
-                        if (IsNodeInValidate(item, layerMask, includeTrigger,
-                                sweepMin, sweepMax, item.min, item.max))
-                        {
-                            continue;
-                        }
-
-                        collision = IntersectSphereCastWithCapsule(
-                            origin, direction, length, radius, item.startPos, item.endPos, item.scaledRadius);
-                        SelectClosestSphereCastHit(item, collision,
-                            ref closestDistance, ref centerAtHit, ref hitNormal, ref hitCollider);
-                    }
-                }
-
-                if (node.FpAACapsuleColliders != null)
-                {
-                    for (var i = 0; i < node.FpAACapsuleColliders.Count; i++)
-                    {
-                        var item = node.FpAACapsuleColliders[i];
-                        if (item == ignoreCollider) continue;
-                        if (IsNodeInValidate(item, layerMask, includeTrigger,
-                                sweepMin, sweepMax, item.min, item.max))
-                        {
-                            continue;
-                        }
-
-                        collision = IntersectSphereCastWithCapsule(
-                            origin, direction, length, radius, item.startPos, item.endPos, item.scaledRadius);
-                        SelectClosestSphereCastHit(item, collision,
-                            ref closestDistance, ref centerAtHit, ref hitNormal, ref hitCollider);
-                    }
-                }
-
-                if (node.FpCylinderColliders != null)
-                {
-                    for (var i = 0; i < node.FpCylinderColliders.Count; i++)
-                    {
-                        var item = node.FpCylinderColliders[i];
-                        if (item == ignoreCollider) continue;
-                        if (IsNodeInValidate(item, layerMask, includeTrigger,
-                                sweepMin, sweepMax, item.min, item.max))
-                        {
-                            continue;
-                        }
-
-                        collision = FixedPointIntersection.IntersectWithSphereCastAndCylinder(
-                            origin, direction, length, radius,
-                            item.startPos, item.endPos, item.scaledRadius);
-                        SelectClosestSphereCastHit(item, collision,
-                            ref closestDistance, ref centerAtHit, ref hitNormal, ref hitCollider);
-                    }
-                }
-
-                if (node.FpCharacterColliders != null)
-                {
-                    for (var i = 0; i < node.FpCharacterColliders.Count; i++)
-                    {
-                        var item = node.FpCharacterColliders[i];
-                        if (item == ignoreCollider) continue;
-                        if (IsNodeInValidate(item, layerMask, includeTrigger,
-                                sweepMin, sweepMax, item.min, item.max))
-                        {
-                            continue;
-                        }
-
-                        collision = item.characterColliderType == CharacterCollider.Sphere
-                            ? IntersectSphereCastWithSphere(
-                                origin, direction, length, radius, item.position, item.scaledRadius)
-                            : IntersectSphereCastWithCapsule(
-                                origin, direction, length, radius,
-                                item.startPos, item.endPos, item.scaledRadius);
-                        SelectClosestSphereCastHit(item, collision,
-                            ref closestDistance, ref centerAtHit, ref hitNormal, ref hitCollider);
-                    }
-                }
-
-                if (node.FpMeshColliders != null)
-                {
-                    for (var i = 0; i < node.FpMeshColliders.Count; i++)
-                    {
-                        var item = node.FpMeshColliders[i];
-                        if (item == ignoreCollider) continue;
-                        if (IsNodeInValidate(item, layerMask, includeTrigger,
-                                sweepMin, sweepMax, item.min, item.max))
-                        {
-                            continue;
-                        }
-
-                        item.CollectTriangleCandidates(sweepMin, sweepMax, m_meshTriangleCandidates);
-                        foreach (var triangleIndex in m_meshTriangleCandidates)
-                        {
-                            item.GetWorldTriangle(triangleIndex, out var a, out var b, out var c);
-                            collision = FixedPointIntersection.IntersectWithSphereCastAndTriangle(
-                                origin, direction, length, radius, a, b, c);
-                            SelectClosestSphereCastHit(item, collision,
-                                ref closestDistance, ref centerAtHit, ref hitNormal, ref hitCollider);
-                        }
-                    }
-                }
-
-                if (node.nodes == null)
-                {
-                    continue;
-                }
-
-                foreach (var child in node.nodes)
-                {
-                    if (child.colliderCount <= 0)
-                    {
-                        continue;
-                    }
-
-                    var expandedMin = child.fixedPointAABB.Min - radiusVector;
-                    var expandedMax = child.fixedPointAABB.Max + radiusVector;
-                    if (FixedPointIntersection.PointInAABB(origin, expandedMin, expandedMax) ||
-                        FixedPointIntersection.IntersectWithRayAndAABBFixedPoint(
-                            origin, delta, expandedMin, expandedMax, out collision) != FixedPoint64.MaxValue)
-                    {
-                        physicsSearch.openList.Add(child);
-                    }
-                }
-            }
-
-            ObjectPool<PhysicsSearch>.Return(physicsSearch);
-
-            if (hitCollider == null)
             {
                 return false;
             }
 
-            var contactPoint = centerAtHit - hitNormal * radius;
+            var direction = direct.normalized;
+            var visitor = new ClosestSphereCastVisitor
+            {
+                World = this,
+                Origin = origin,
+                Radius = radius,
+                Direction = direction,
+                IgnoreCollider = ignoreCollider,
+                ClosestDistance = FixedPoint64.MaxValue
+            };
+
+            spatialIndex.QueryRay(in origin, in direction, length, radius,
+                layerMask, includeTrigger, ref visitor, FPSpatialQueryScope.All);
+
+            if (visitor.HitCollider == null)
+            {
+                return false;
+            }
+
+            var contactPoint = visitor.CenterAtHit - visitor.HitNormal * radius;
             fpRaycastHit = new FPRaycastHit(
-                hitCollider, contactPoint, hitNormal, FixedPointVector3.zero, closestDistance);
+                visitor.HitCollider, contactPoint, visitor.HitNormal,
+                FixedPointVector3.zero, visitor.ClosestDistance);
             return true;
+        }
+
+        /// <summary>收集射线命中的全部碰撞器，并按命中距离从近到远排序。</summary>
+        public int RaycastAll(
+            FixedPointVector3 origin,
+            FixedPointVector3 direct,
+            FixedPoint64 length,
+            List<FPRaycastHit> results,
+            int layerMask = -1,
+            bool includeTrigger = false)
+        {
+            if (results == null)
+            {
+                return 0;
+            }
+
+            results.Clear();
+            if (direct.IsZero() || length < FixedPoint64.Zero)
+            {
+                return 0;
+            }
+
+            var direction = direct.normalized;
+            var visitor = new RaycastAllVisitor
+            {
+                World = this,
+                Origin = origin,
+                Direction = direction,
+                Length = length,
+                Results = results
+            };
+            spatialIndex.QueryRay(in origin, in direction, length, FixedPoint64.Zero,
+                layerMask, includeTrigger, ref visitor, FPSpatialQueryScope.All);
+            return results.Count;
+        }
+
+        /// <summary>将射线命中结果写入调用方提供的数组，并按命中距离从近到远排序（零堆分配，数组满时自动收紧查询距离）。</summary>
+        public int RaycastNonAlloc(
+            FixedPointVector3 origin,
+            FixedPointVector3 direct,
+            FixedPoint64 length,
+            FPRaycastHit[] results,
+            int layerMask = -1,
+            bool includeTrigger = false)
+        {
+            if (results == null || results.Length == 0 || direct.IsZero() || length < FixedPoint64.Zero)
+            {
+                return 0;
+            }
+
+            var direction = direct.normalized;
+            var visitor = new RaycastNonAllocVisitor
+            {
+                World = this,
+                Origin = origin,
+                Direction = direction,
+                Length = length,
+                Results = results,
+                Count = 0
+            };
+            spatialIndex.QueryRay(in origin, in direction, length, FixedPoint64.Zero,
+                layerMask, includeTrigger, ref visitor, FPSpatialQueryScope.All);
+            return visitor.Count;
+        }
+
+        /// <summary>收集球体扫掠命中的全部碰撞器，并按命中距离从近到远排序。</summary>
+        public int SphereCastAll(
+            FixedPointVector3 origin,
+            FixedPoint64 radius,
+            FixedPointVector3 direct,
+            FixedPoint64 length,
+            List<FPRaycastHit> results,
+            int layerMask = -1,
+            bool includeTrigger = false,
+            FPCollider ignoreCollider = null)
+        {
+            if (results == null)
+            {
+                return 0;
+            }
+
+            results.Clear();
+            if (radius < FixedPoint64.Zero || direct.IsZero() || length < FixedPoint64.Zero)
+            {
+                return 0;
+            }
+
+            var direction = direct.normalized;
+            var visitor = new SphereCastAllVisitor
+            {
+                World = this,
+                Origin = origin,
+                Radius = radius,
+                Direction = direction,
+                Length = length,
+                IgnoreCollider = ignoreCollider,
+                Results = results
+            };
+            spatialIndex.QueryRay(in origin, in direction, length, radius,
+                layerMask, includeTrigger, ref visitor, FPSpatialQueryScope.All);
+            return results.Count;
+        }
+
+        /// <summary>将球体扫掠命中结果写入调用方提供的数组，并按命中距离从近到远排序（零堆分配）。</summary>
+        public int SphereCastNonAlloc(
+            FixedPointVector3 origin,
+            FixedPoint64 radius,
+            FixedPointVector3 direct,
+            FixedPoint64 length,
+            FPRaycastHit[] results,
+            int layerMask = -1,
+            bool includeTrigger = false,
+            FPCollider ignoreCollider = null)
+        {
+            if (results == null || results.Length == 0 || radius < FixedPoint64.Zero ||
+                direct.IsZero() || length < FixedPoint64.Zero)
+            {
+                return 0;
+            }
+
+            var direction = direct.normalized;
+            var visitor = new SphereCastNonAllocVisitor
+            {
+                World = this,
+                Origin = origin,
+                Radius = radius,
+                Direction = direction,
+                IgnoreCollider = ignoreCollider,
+                Results = results,
+                Count = 0
+            };
+            spatialIndex.QueryRay(in origin, in direction, length, radius,
+                layerMask, includeTrigger, ref visitor, FPSpatialQueryScope.All);
+            return visitor.Count;
         }
 
         private static FPCollision IntersectSphereCastWithSphere(
@@ -1457,177 +1431,6 @@ namespace GameBattle.FixedPoint
                 origin, direction, length, capsuleStart, capsuleEnd, castRadius + capsuleRadius);
         }
 
-        private static void SelectClosestSphereCastHit(
-            FPCollider collider,
-            FPCollision collision,
-            ref FixedPoint64 closestDistance,
-            ref FixedPointVector3 centerAtHit,
-            ref FixedPointVector3 hitNormal,
-            ref FPCollider hitCollider)
-        {
-            if (!collision.hit || collision.t >= closestDistance)
-            {
-                return;
-            }
-
-            closestDistance = collision.t;
-            centerAtHit = collision.closestPoint;
-            hitNormal = collision.normal;
-            hitCollider = collider;
-        }
-
-        /// <summary>收集射线命中的全部碰撞器，并按命中距离从近到远排序。</summary>
-        public int RaycastAll(
-            FixedPointVector3 origin,
-            FixedPointVector3 direct,
-            FixedPoint64 length,
-            List<FPRaycastHit> results,
-            int layerMask = -1,
-            bool includeTrigger = false)
-        {
-            if (results == null) return 0;
-            results.Clear();
-            if (direct.IsZero() || length < FixedPoint64.Zero) return 0;
-
-            var direction = direct.normalized;
-            var end = origin + direction * length;
-            fpOctree.CollectCandidates(
-                FixedPointVector3.Min(origin, end), FixedPointVector3.Max(origin, end),
-                m_queryColliderCandidates, layerMask, includeTrigger);
-            foreach (var collider in m_queryColliderCandidates)
-            {
-                if (!TryRaycastCollider(collider, origin, direction, length, out var collision))
-                {
-                    continue;
-                }
-
-                InsertSortedHit(results, new FPRaycastHit(
-                    collider, collision.closestPoint, collision.normal,
-                    collision.outsidePoint, collision.t));
-            }
-
-            return results.Count;
-        }
-
-        /// <summary>
-        /// 将射线命中结果写入调用方提供的数组，并按命中距离从近到远排序。
-        /// 已存在的结果对象会被复用；空槽位只在首次命中写入时创建对象。
-        /// </summary>
-        public int RaycastNonAlloc(
-            FixedPointVector3 origin,
-            FixedPointVector3 direct,
-            FixedPoint64 length,
-            FPRaycastHit[] results,
-            int layerMask = -1,
-            bool includeTrigger = false)
-        {
-            if (results == null || results.Length == 0 || direct.IsZero() ||
-                length < FixedPoint64.Zero)
-            {
-                return 0;
-            }
-
-            var count = 0;
-            var direction = direct.normalized;
-            var end = origin + direction * length;
-            fpOctree.CollectCandidates(
-                FixedPointVector3.Min(origin, end), FixedPointVector3.Max(origin, end),
-                m_queryColliderCandidates, layerMask, includeTrigger);
-            foreach (var collider in m_queryColliderCandidates)
-            {
-                if (!TryRaycastCollider(collider, origin, direction, length, out var collision))
-                {
-                    continue;
-                }
-
-                InsertSortedHit(results, ref count, collider, collision.closestPoint,
-                    collision.normal, collision.outsidePoint, collision.t);
-            }
-
-            return count;
-        }
-
-        /// <summary>收集球体扫掠命中的全部碰撞器，并按命中距离从近到远排序。</summary>
-        public int SphereCastAll(
-            FixedPointVector3 origin,
-            FixedPoint64 radius,
-            FixedPointVector3 direct,
-            FixedPoint64 length,
-            List<FPRaycastHit> results,
-            int layerMask = -1,
-            bool includeTrigger = false,
-            FPCollider ignoreCollider = null)
-        {
-            if (results == null) return 0;
-            results.Clear();
-            if (radius < FixedPoint64.Zero || direct.IsZero() || length < FixedPoint64.Zero) return 0;
-
-            var direction = direct.normalized;
-            var end = origin + direction * length;
-            var radiusVector = FixedPointVector3.one * radius;
-            fpOctree.CollectCandidates(
-                FixedPointVector3.Min(origin, end) - radiusVector,
-                FixedPointVector3.Max(origin, end) + radiusVector,
-                m_queryColliderCandidates, layerMask, includeTrigger);
-            foreach (var collider in m_queryColliderCandidates)
-            {
-                if (collider == ignoreCollider ||
-                    !TrySphereCastCollider(collider, origin, radius, direction, length, out var collision))
-                {
-                    continue;
-                }
-
-                var point = collision.closestPoint - collision.normal * radius;
-                InsertSortedHit(results, new FPRaycastHit(
-                    collider, point, collision.normal, FixedPointVector3.zero, collision.t));
-            }
-
-            return results.Count;
-        }
-
-        /// <summary>
-        /// 将球体扫掠命中结果写入调用方提供的数组，并按命中距离从近到远排序。
-        /// </summary>
-        public int SphereCastNonAlloc(
-            FixedPointVector3 origin,
-            FixedPoint64 radius,
-            FixedPointVector3 direct,
-            FixedPoint64 length,
-            FPRaycastHit[] results,
-            int layerMask = -1,
-            bool includeTrigger = false,
-            FPCollider ignoreCollider = null)
-        {
-            if (results == null || results.Length == 0 || radius < FixedPoint64.Zero ||
-                direct.IsZero() || length < FixedPoint64.Zero)
-            {
-                return 0;
-            }
-
-            var count = 0;
-            var direction = direct.normalized;
-            var end = origin + direction * length;
-            var radiusVector = FixedPointVector3.one * radius;
-            fpOctree.CollectCandidates(
-                FixedPointVector3.Min(origin, end) - radiusVector,
-                FixedPointVector3.Max(origin, end) + radiusVector,
-                m_queryColliderCandidates, layerMask, includeTrigger);
-            foreach (var collider in m_queryColliderCandidates)
-            {
-                if (collider == ignoreCollider ||
-                    !TrySphereCastCollider(collider, origin, radius, direction, length, out var collision))
-                {
-                    continue;
-                }
-
-                var point = collision.closestPoint - collision.normal * radius;
-                InsertSortedHit(results, ref count, collider, point, collision.normal,
-                    FixedPointVector3.zero, collision.t);
-            }
-
-            return count;
-        }
-
         private bool TryRaycastCollider(
             FPCollider collider,
             FixedPointVector3 origin,
@@ -1635,97 +1438,98 @@ namespace GameBattle.FixedPoint
             FixedPoint64 length,
             out FPCollision collision)
         {
-            if (collider is FPSphereCollider sphere)
+            switch (collider.colliderType)
             {
-                return FixedPointIntersection.IntersetWithRayAndSphereFixedPoint(
-                    origin, direction, length, sphere.position, sphere.scaledRadius, out collision);
-            }
-
-            if (collider is FPBoxCollider obb)
-            {
-                if (IsPointStrictlyInsideObb(
-                        origin, obb.position, obb.halfSize, obb.fpTransform.fixedPointMatrix))
+                case ColliderType.Sphere:
                 {
-                    collision = default;
-                    return false;
-                }
-
-                return FixedPointIntersection.IntersectWithRayAndOBBFixedPoint(
-                           origin, direction, length, obb.position, obb.halfSize,
-                           obb.fpTransform.fixedPointMatrix, out collision) >= FixedPoint64.Zero;
-            }
-
-            if (collider is FPAABBCollider aabb)
-            {
-                if (IsPointStrictlyInsideAabb(origin, aabb.min, aabb.max))
-                {
-                    collision = default;
-                    return false;
-                }
-
-                return FixedPointIntersection.IntersectWithRayAndAABBFixedPointA(
-                    origin, direction, length, aabb.min, aabb.max, out collision);
-            }
-
-            if (collider is FPCapsuleCollider capsule)
-            {
-                return TryRaycastCapsule(origin, direction, length,
-                    capsule.startPos, capsule.endPos, capsule.scaledRadius, out collision);
-            }
-
-            if (collider is FPAACapsuleCollider aaCapsule)
-            {
-                return TryRaycastCapsule(origin, direction, length,
-                    aaCapsule.startPos, aaCapsule.endPos, aaCapsule.scaledRadius, out collision);
-            }
-
-            if (collider is FPCylinderCollider cylinder)
-            {
-                collision = FixedPointIntersection.IntersectWithRayAndCylinder(
-                    origin, direction, length,
-                    cylinder.startPos, cylinder.endPos, cylinder.scaledRadius);
-                return collision.hit;
-            }
-
-            if (collider is FPCharacterController character)
-            {
-                if (character.characterColliderType == CharacterCollider.Sphere)
-                {
+                    var sphere = (FPSphereCollider)collider;
                     return FixedPointIntersection.IntersetWithRayAndSphereFixedPoint(
-                        origin, direction, length, character.position, character.scaledRadius,
-                        out collision);
+                        origin, direction, length, sphere.position, sphere.scaledRadius, out collision);
                 }
-
-                return TryRaycastCapsule(origin, direction, length,
-                    character.startPos, character.endPos, character.scaledRadius, out collision);
-            }
-
-            if (collider is FPMeshCollider mesh)
-            {
-                var end = origin + direction * length;
-                mesh.CollectTriangleCandidates(
-                    FixedPointVector3.Min(origin, end), FixedPointVector3.Max(origin, end),
-                    m_meshTriangleCandidates);
-                var bestDistance = FixedPoint64.MaxValue;
-                var best = new FPCollision();
-                foreach (var triangleIndex in m_meshTriangleCandidates)
+                case ColliderType.OBB:
                 {
-                    mesh.GetWorldTriangle(triangleIndex, out var a, out var b, out var c);
-                    if (FixedPointIntersection.IntersectWithRayAndTriangleFixedPoint(
-                            origin, direction, FixedPointVector3.zero, a, b, c, out var current) &&
-                        current.t <= length && current.t < bestDistance)
+                    var obb = (FPBoxCollider)collider;
+                    if (IsPointStrictlyInsideObb(origin, obb.position, obb.halfSize, obb.fpTransform.fixedPointMatrix))
                     {
-                        bestDistance = current.t;
-                        best = current;
+                        collision = default;
+                        return false;
                     }
+
+                    return FixedPointIntersection.IntersectWithRayAndOBBFixedPoint(
+                        origin, direction, length, obb.position, obb.halfSize,
+                        obb.fpTransform.fixedPointMatrix, out collision) >= FixedPoint64.Zero;
                 }
+                case ColliderType.AABB:
+                {
+                    if (IsPointStrictlyInsideAabb(origin, collider.min, collider.max))
+                    {
+                        collision = default;
+                        return false;
+                    }
 
-                collision = best;
-                return best.hit;
+                    return FixedPointIntersection.IntersectWithRayAndAABBFixedPointA(
+                        origin, direction, length, collider.min, collider.max, out collision);
+                }
+                case ColliderType.Capsule:
+                {
+                    var capsule = (FPCapsuleCollider)collider;
+                    return TryRaycastCapsule(origin, direction, length,
+                        capsule.startPos, capsule.endPos, capsule.scaledRadius, out collision);
+                }
+                case ColliderType.AACapsule:
+                {
+                    var aaCapsule = (FPAACapsuleCollider)collider;
+                    return TryRaycastCapsule(origin, direction, length,
+                        aaCapsule.startPos, aaCapsule.endPos, aaCapsule.scaledRadius, out collision);
+                }
+                case ColliderType.Cylinder:
+                {
+                    var cylinder = (FPCylinderCollider)collider;
+                    collision = FixedPointIntersection.IntersectWithRayAndCylinder(
+                        origin, direction, length, cylinder.startPos, cylinder.endPos, cylinder.scaledRadius);
+                    return collision.hit;
+                }
+                case ColliderType.CharacterController:
+                {
+                    var character = (FPCharacterController)collider;
+                    if (character.characterColliderType == CharacterCollider.Sphere)
+                    {
+                        return FixedPointIntersection.IntersetWithRayAndSphereFixedPoint(
+                            origin, direction, length, character.position, character.scaledRadius, out collision);
+                    }
+
+                    return TryRaycastCapsule(origin, direction, length,
+                        character.startPos, character.endPos, character.scaledRadius, out collision);
+                }
+                case ColliderType.Mesh:
+                {
+                    var mesh = (FPMeshCollider)collider;
+                    var candidates = spatialIndex.meshTriangleCandidates;
+                    var end = origin + direction * length;
+                    mesh.CollectTriangleCandidates(
+                        FixedPointVector3.Min(origin, end), FixedPointVector3.Max(origin, end),
+                        candidates);
+                    var bestDistance = FixedPoint64.MaxValue;
+                    var best = new FPCollision();
+                    for (var i = 0; i < candidates.Count; i++)
+                    {
+                        mesh.GetWorldTriangle(candidates[i], out var a, out var b, out var c);
+                        if (FixedPointIntersection.IntersectWithRayAndTriangleFixedPoint(
+                                origin, direction, FixedPointVector3.zero, a, b, c, out var current) &&
+                            current.t <= length && current.t < bestDistance)
+                        {
+                            bestDistance = current.t;
+                            best = current;
+                        }
+                    }
+
+                    collision = best;
+                    return best.hit;
+                }
+                default:
+                    collision = default;
+                    return false;
             }
-
-            collision = default;
-            return false;
         }
 
         private static bool TryRaycastCapsule(
@@ -1756,98 +1560,105 @@ namespace GameBattle.FixedPoint
             FixedPoint64 length,
             out FPCollision collision)
         {
-            if (collider is FPSphereCollider sphere)
+            switch (collider.colliderType)
             {
-                collision = IntersectSphereCastWithSphere(
-                    origin, direction, length, radius, sphere.position, sphere.scaledRadius);
-                return collision.hit;
-            }
-
-            if (collider is FPBoxCollider obb)
-            {
-                collision = FixedPointIntersection.IntersectWithRayAndRoundedOBB(
-                    origin, direction, length, obb.position, obb.halfSize,
-                    obb.fpTransform.fixedPointMatrix, radius);
-                return collision.hit;
-            }
-
-            if (collider is FPAABBCollider aabb)
-            {
-                collision = FixedPointIntersection.IntersectWithRayAndRoundedAABB(
-                    origin, direction, length, aabb.min, aabb.max, radius);
-                return collision.hit;
-            }
-
-            if (collider is FPCapsuleCollider capsule)
-            {
-                collision = IntersectSphereCastWithCapsule(
-                    origin, direction, length, radius,
-                    capsule.startPos, capsule.endPos, capsule.scaledRadius);
-                return collision.hit;
-            }
-
-            if (collider is FPAACapsuleCollider aaCapsule)
-            {
-                collision = IntersectSphereCastWithCapsule(
-                    origin, direction, length, radius,
-                    aaCapsule.startPos, aaCapsule.endPos, aaCapsule.scaledRadius);
-                return collision.hit;
-            }
-
-            if (collider is FPCylinderCollider cylinder)
-            {
-                collision = FixedPointIntersection.IntersectWithSphereCastAndCylinder(
-                    origin, direction, length, radius,
-                    cylinder.startPos, cylinder.endPos, cylinder.scaledRadius);
-                return collision.hit;
-            }
-
-            if (collider is FPCharacterController character)
-            {
-                collision = character.characterColliderType == CharacterCollider.Sphere
-                    ? IntersectSphereCastWithSphere(
-                        origin, direction, length, radius,
-                        character.position, character.scaledRadius)
-                    : IntersectSphereCastWithCapsule(
-                        origin, direction, length, radius,
-                        character.startPos, character.endPos, character.scaledRadius);
-                return collision.hit;
-            }
-
-            if (collider is FPMeshCollider mesh)
-            {
-                var end = origin + direction * length;
-                var radiusVector = new FixedPointVector3(radius, radius, radius);
-                mesh.CollectTriangleCandidates(
-                    FixedPointVector3.Min(origin, end) - radiusVector,
-                    FixedPointVector3.Max(origin, end) + radiusVector,
-                    m_meshTriangleCandidates);
-                var bestDistance = FixedPoint64.MaxValue;
-                var best = new FPCollision();
-                foreach (var triangleIndex in m_meshTriangleCandidates)
+                case ColliderType.Sphere:
                 {
-                    mesh.GetWorldTriangle(triangleIndex, out var a, out var b, out var c);
-                    var current = FixedPointIntersection.IntersectWithSphereCastAndTriangle(
-                        origin, direction, length, radius, a, b, c);
-                    if (current.hit && current.t < bestDistance)
-                    {
-                        bestDistance = current.t;
-                        best = current;
-                    }
+                    var sphere = (FPSphereCollider)collider;
+                    collision = IntersectSphereCastWithSphere(
+                        origin, direction, length, radius, sphere.position, sphere.scaledRadius);
+                    return collision.hit;
                 }
+                case ColliderType.OBB:
+                {
+                    var obb = (FPBoxCollider)collider;
+                    collision = FixedPointIntersection.IntersectWithRayAndRoundedOBB(
+                        origin, direction, length, obb.position, obb.halfSize,
+                        obb.fpTransform.fixedPointMatrix, radius);
+                    return collision.hit;
+                }
+                case ColliderType.AABB:
+                {
+                    collision = FixedPointIntersection.IntersectWithRayAndRoundedAABB(
+                        origin, direction, length, collider.min, collider.max, radius);
+                    return collision.hit;
+                }
+                case ColliderType.Capsule:
+                {
+                    var capsule = (FPCapsuleCollider)collider;
+                    collision = IntersectSphereCastWithCapsule(
+                        origin, direction, length, radius,
+                        capsule.startPos, capsule.endPos, capsule.scaledRadius);
+                    return collision.hit;
+                }
+                case ColliderType.AACapsule:
+                {
+                    var aaCapsule = (FPAACapsuleCollider)collider;
+                    collision = IntersectSphereCastWithCapsule(
+                        origin, direction, length, radius,
+                        aaCapsule.startPos, aaCapsule.endPos, aaCapsule.scaledRadius);
+                    return collision.hit;
+                }
+                case ColliderType.Cylinder:
+                {
+                    var cylinder = (FPCylinderCollider)collider;
+                    collision = FixedPointIntersection.IntersectWithSphereCastAndCylinder(
+                        origin, direction, length, radius,
+                        cylinder.startPos, cylinder.endPos, cylinder.scaledRadius);
+                    return collision.hit;
+                }
+                case ColliderType.CharacterController:
+                {
+                    var character = (FPCharacterController)collider;
+                    collision = character.characterColliderType == CharacterCollider.Sphere
+                        ? IntersectSphereCastWithSphere(
+                            origin, direction, length, radius, character.position, character.scaledRadius)
+                        : IntersectSphereCastWithCapsule(
+                            origin, direction, length, radius,
+                            character.startPos, character.endPos, character.scaledRadius);
+                    return collision.hit;
+                }
+                case ColliderType.Mesh:
+                {
+                    var mesh = (FPMeshCollider)collider;
+                    var candidates = spatialIndex.meshTriangleCandidates;
+                    var end = origin + direction * length;
+                    var radiusVector = new FixedPointVector3(radius, radius, radius);
+                    mesh.CollectTriangleCandidates(
+                        FixedPointVector3.Min(origin, end) - radiusVector,
+                        FixedPointVector3.Max(origin, end) + radiusVector,
+                        candidates);
+                    var bestDistance = FixedPoint64.MaxValue;
+                    var best = new FPCollision();
+                    for (var i = 0; i < candidates.Count; i++)
+                    {
+                        mesh.GetWorldTriangle(candidates[i], out var a, out var b, out var c);
+                        var current = FixedPointIntersection.IntersectWithSphereCastAndTriangle(
+                            origin, direction, length, radius, a, b, c);
+                        if (current.hit && current.t < bestDistance)
+                        {
+                            bestDistance = current.t;
+                            best = current;
+                        }
+                    }
 
-                collision = best;
-                return best.hit;
+                    collision = best;
+                    return best.hit;
+                }
+                default:
+                    collision = default;
+                    return false;
             }
-
-            collision = default;
-            return false;
         }
 
         private static void InsertSortedHit(List<FPRaycastHit> results, FPRaycastHit hit)
         {
             var index = results.Count;
-            while (index > 0 && results[index - 1].distance > hit.distance) index--;
+            while (index > 0 && results[index - 1].distance > hit.distance)
+            {
+                index--;
+            }
+
             results.Insert(index, hit);
         }
 
@@ -1869,266 +1680,19 @@ namespace GameBattle.FixedPoint
             else
             {
                 index = count - 1;
-                if (results[index].distance <= distance) return;
+                if (results[index].distance <= distance)
+                {
+                    return;
+                }
             }
 
-            if (results[index] == null)
-            {
-                results[index] = new FPRaycastHit(collider, point, normal, outPoint, distance);
-            }
-            else
-            {
-                results[index].Set(collider, point, normal, outPoint, distance);
-            }
+            results[index] = new FPRaycastHit(collider, point, normal, outPoint, distance);
 
             while (index > 0 && results[index - 1].distance > results[index].distance)
             {
                 (results[index - 1], results[index]) = (results[index], results[index - 1]);
                 index--;
             }
-        }
-
-        /// <summary>
-        /// 检测指定球体与当前物理世界中碰撞器的碰撞，并复用调用方提供的结果列表。
-        /// </summary>
-        /// <param name="position">查询球体中心。</param>
-        /// <param name="radius">查询球体半径。</param>
-        /// <param name="collisions">接收结果的可复用列表；有效结果位于索引 <c>[0, 返回值)</c>。</param>
-        /// <param name="layerMask">参与查询的层掩码；<c>-1</c> 或 <c>0</c> 表示不限制层。</param>
-        /// <param name="includeTrigger">是否包含触发器。</param>
-        /// <returns>写入的有效碰撞结果数量。</returns>
-        /// <remarks>当前实现检测球、AABB、OBB、胶囊体、圆柱体、轴对齐胶囊体、网格和角色控制器。</remarks>
-        public int OverlaySphereCollision(FixedPointVector3 position, FixedPoint64 radius,ref List<FPCollision> collisions, int layerMask = -1, bool includeTrigger = false)
-        {
-            var count = 0;
-            var physicsSearch = ObjectPool<PhysicsSearch>.Rent();
-            physicsSearch.openList.Clear();
-            physicsSearch.openList.Add(fpOctree.root);
-            var min = position - new FixedPointVector3(radius,radius,radius);
-            var max = position + new FixedPointVector3(radius, radius, radius);
-            while (physicsSearch.openList.Count > 0)
-            {
-                var node =  physicsSearch.openList[0];
-                physicsSearch.openList.Remove(node);
-                FPCollision fpCollision;
-                if (node.FpSphereColliders != null)
-                {
-                    for (var i = 0; i < node.FpSphereColliders.Count; i++)
-                    {
-                        var item = node.FpSphereColliders[i];
-                        if (IsNodeInValidate(item, layerMask, includeTrigger))
-                        {
-                            continue;
-                        }
-                        fpCollision = FixedPointIntersection.IntersectWithSphereAndSphere(position, radius, item.position, item.scaledRadius);
-                        if (fpCollision.hit)
-                        {
-                            fpCollision.collider = item;
-                            if (collisions.Count == count)
-                            {
-                                collisions.Add(fpCollision);
-                            }
-                            else
-                            {
-                                collisions[count] = fpCollision;
-                            }
-                            count++;
-                        }
-                    }
-                }
-                if (node.FpAABBColliders != null)
-                {
-                    for (var i = 0; i < node.FpAABBColliders.Count; i++)
-                    {
-                        var item = node.FpAABBColliders[i];
-                        if (IsNodeInValidate(item, layerMask, includeTrigger))
-                        {
-                            continue;
-                        }
-                        fpCollision = FixedPointIntersection.IntersectWithSphereAndAABB(position, radius, item.min, item.max);
-                        if (fpCollision.hit)
-                        {
-                            fpCollision.collider = item;
-                            if (collisions.Count == count)
-                            {
-                                collisions.Add(fpCollision);
-                            }
-                            else
-                            {
-                                collisions[count] = fpCollision;
-                            }
-                            count++;
-                        }
-                    }
-                }
-                if (node.FpObbColliders != null)
-                {
-                    for (var i = 0; i < node.FpObbColliders.Count; i++)
-                    {
-                        var item = node.FpObbColliders[i];
-                        if (IsNodeInValidate(item, layerMask, includeTrigger,min,max,item.min,item.max))
-                        {
-                            continue;
-                        }
-                        fpCollision = FixedPointIntersection.IntersectWithSphereAndOBB(position, radius, item.position, item.halfSize, item.fpTransform.fixedPointMatrix);
-                        if (fpCollision.hit)
-                        {
-                            fpCollision.collider = item;
-                            if (collisions.Count == count)
-                            {
-                                collisions.Add(fpCollision);
-                            }
-                            else
-                            {
-                                collisions[count] = fpCollision;
-                            }
-                            count++;
-                        }
-                    }
-                }
-                if (node.FpCapsuleColliders != null)
-                {
-                    for (var i = 0; i < node.FpCapsuleColliders.Count; i++)
-                    {
-                        var item = node.FpCapsuleColliders[i];
-                        if (IsNodeInValidate(item, layerMask, includeTrigger,min,max,item.min,item.max))
-                        {
-                            continue;
-                        }
-                        fpCollision = FixedPointIntersection.IntersectWithSphereAndCapsule(position, radius, item.startPos, item.endPos, item.scaledRadius);
-                        if (fpCollision.hit)
-                        {
-                            fpCollision.collider = item;
-                            if (collisions.Count == count)
-                            {
-                                collisions.Add(fpCollision);
-                            }
-                            else
-                            {
-                                collisions[count] = fpCollision;
-                            }
-                            count++;
-                        }
-                    }
-                }
-                if (node.FpCylinderColliders != null)
-                {
-                    for (var i = 0; i < node.FpCylinderColliders.Count; i++)
-                    {
-                        var item = node.FpCylinderColliders[i];
-                        if (IsNodeInValidate(item, layerMask, includeTrigger,min,max,item.min,item.max))
-                        {
-                            continue;
-                        }
-                        fpCollision = FixedPointIntersection.IntersectWithSphereAndCylinder(position, radius, item.startPos, item.endPos, item.scaledRadius);
-                        if (fpCollision.hit)
-                        {
-                            fpCollision.collider = item;
-                            if (collisions.Count == count)
-                            {
-                                collisions.Add(fpCollision);
-                            }
-                            else
-                            {
-                                collisions[count] = fpCollision;
-                            }
-                            count++;
-                        }
-                    }
-                }
-                if (node.FpAACapsuleColliders != null)
-                {
-                    for (var i = 0; i < node.FpAACapsuleColliders.Count; i++)
-                    {
-                        var item = node.FpAACapsuleColliders[i];
-                        if (IsNodeInValidate(item, layerMask, includeTrigger,min,max,item.min,item.max))
-                        {
-                            continue;
-                        }
-                        fpCollision = FixedPointIntersection.IntersectWithSphereAndAACapsule(position, radius, item.startPos, item.endPos, item.scaledRadius);
-                        if (fpCollision.hit)
-                        {
-                            fpCollision.collider = item;
-                            if (collisions.Count == count)
-                            {
-                                collisions.Add(fpCollision);
-                            }
-                            else
-                            {
-                                collisions[count] = fpCollision;
-                            }
-                            count++;
-                        }
-                    }
-                }
-                if (node.FpMeshColliders != null)
-                {
-                    for (var i = 0; i < node.FpMeshColliders.Count; i++)
-                    {
-                        var item = node.FpMeshColliders[i];
-                        if (IsNodeInValidate(item, layerMask, includeTrigger,min,max,item.min,item.max))
-                        {
-                            continue;
-                        }
-                        fpCollision = FixedPointIntersection.IntersectWithSphereAndMesh(position, radius, item);
-                        if (fpCollision.hit)
-                        {
-                            fpCollision.collider = item;
-                            if (collisions.Count == count)
-                            {
-                                collisions.Add(fpCollision);
-                            }
-                            else
-                            {
-                                collisions[count] = fpCollision;
-                            }
-                            count++;
-                        }
-                    }
-                }
-                if (node.FpCharacterColliders != null)
-                {
-                    for (var i = 0; i < node.FpCharacterColliders.Count; i++)
-                    {
-                        var item = node.FpCharacterColliders[i];
-                        if (IsNodeInValidate(item, layerMask, includeTrigger, min, max, item.min, item.max))
-                        {
-                            continue;
-                        }
-                        fpCollision = item.characterColliderType == CharacterCollider.Sphere
-                            ? FixedPointIntersection.IntersectWithSphereAndSphere(
-                                position, radius, item.position, item.scaledRadius)
-                            : FixedPointIntersection.IntersectWithSphereAndAACapsule(
-                                position, radius, item.startPos, item.endPos, item.scaledRadius);
-                        if (fpCollision.hit)
-                        {
-                            fpCollision.collider = item;
-                            if (collisions.Count == count)
-                            {
-                                collisions.Add(fpCollision);
-                            }
-                            else
-                            {
-                                collisions[count] = fpCollision;
-                            }
-                            count++;
-                        }
-                    }
-                }
-                if (node.nodes == null) continue;
-                {
-                    foreach (var item in node.nodes)
-                    {
-                        if(item.colliderCount <= 0) continue;
-                        if (FixedPointIntersection.IntersectWithAABBAndSphere(item.fixedPointAABB.Min, item.fixedPointAABB.Max, position, radius))
-                        {
-                            physicsSearch.openList.Add(item);
-                        }
-                    }
-                }
-            }
-            ObjectPool<PhysicsSearch>.Return(physicsSearch);
-            return count;
         }
 
         #endregion

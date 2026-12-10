@@ -112,17 +112,6 @@ namespace GameBattle.FixedPoint
         public int targetLayerMask { get; set; } = 1 << 0;
 
         /// <summary>
-        /// 获取或设置参与碰撞求解的目标层掩码。
-        /// </summary>
-        /// <remarks>保留该属性用于兼容旧拼写，新代码应使用 <see cref="targetLayerMask"/>。</remarks>
-        [Obsolete("请使用 targetLayerMask。")]
-        public int targetTargetMask
-        {
-            get => targetLayerMask;
-            set => targetLayerMask = value;
-        }
-
-        /// <summary>
         /// 获取刚体绑定的球形碰撞器。
         /// </summary>
         public FPSphereCollider collider { get; private set; }
@@ -156,6 +145,7 @@ namespace GameBattle.FixedPoint
 
             collider.fpTransform = transform;
             collider.isDynamic = true;
+            collider.attachedRigidbody = this;
             world.AddCollider(collider);
             world.AddRigidbody(this);
         }
@@ -278,19 +268,6 @@ namespace GameBattle.FixedPoint
         }
 
         /// <summary>
-        /// 根据碰撞法线、质量倒数和恢复系数，对两个刚体施加线性碰撞冲量。
-        /// </summary>
-        /// <param name="ra">碰撞中的第一个刚体。</param>
-        /// <param name="rb">碰撞中的第二个刚体。</param>
-        /// <param name="collision">包含碰撞法线的碰撞结果。</param>
-        /// <param name="contactCount">兼容旧接口的接触点数量；当前球形刚体求解不需要该值。</param>
-        [Obsolete("请使用不带 contactCount 参数的 ApplyImpulse 重载。")]
-        public void ApplyImpulse(FPRigidbody ra, FPRigidbody rb, FPCollision collision, int contactCount)
-        {
-            ApplyImpulse(ra, rb, collision);
-        }
-
-        /// <summary>
         /// 向刚体施加线性冲量。
         /// </summary>
         /// <param name="impulse">需要施加的线性冲量。</param>
@@ -336,8 +313,8 @@ namespace GameBattle.FixedPoint
             }
 
             var scaledRadius = collider.scaledRadius;
-            var count = world.fpOctree.OverlaySphereCollision(collider.position, scaledRadius, ref collisions,
-                targetLayerMask);
+            var count = world.spatialIndex.OverlaySphereCollision(collider.position, scaledRadius, ref collisions,
+                targetLayerMask, false, FPSpatialQueryScope.StaticOnly);
             for (var i = 0; i < count; i++)
             {
                 if (collisions[i].collider == collider || !collisions[i].hit) continue;
@@ -397,10 +374,10 @@ namespace GameBattle.FixedPoint
         /// <summary>
         /// 根据当前合力积分速度和位置，推进一个固定物理步。
         /// </summary>
-        /// <remarks>刚体当前位置超出八叉树逻辑边界时，本次更新会被跳过；高速位移自动使用 SphereCast CCD。</remarks>
+        /// <remarks>刚体当前位置超出物理世界逻辑边界时，本次更新会被跳过；高速位移自动使用 SphereCast CCD。</remarks>
         public void OnUpdate()
         {
-            if (!CanSimulate || invMass == 0 || world.fpOctree.IsOutOfBound(transform.position))
+            if (!CanSimulate || invMass == 0 || world.spatialIndex.IsOutOfBound(transform.position))
             {
                 force = FixedPointVector3.zero;
                 deltaMove = FixedPointVector3.zero;
@@ -419,8 +396,7 @@ namespace GameBattle.FixedPoint
                     out var hit,
                     targetLayerMask,
                     false,
-                    collider) &&
-                hit != null)
+                    collider))
             {
                 var safeDistance = FixedPointMath.Max(FixedPoint64.Zero, hit.distance - FixedPoint64.EN4);
                 deltaMove = deltaMove.normalized * safeDistance;

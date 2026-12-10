@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 
 namespace GameBattle.FixedPoint
@@ -117,7 +118,7 @@ namespace GameBattle.FixedPoint
         {
             return IntersectWithSphereAndOBB(
                 fpSphere.position,
-                fpSphere.radius,
+                fpSphere.scaledRadius,
                 obb.position,
                 obb.halfSize,
                 obb.fpTransform.fixedPointMatrix);
@@ -214,7 +215,10 @@ namespace GameBattle.FixedPoint
             return collision;
         }
 
-        /// <summary>检测球体与网格碰撞器各三角形的重叠。</summary>
+        [ThreadStatic]
+        private static List<int> s_sphereMeshCandidates;
+
+        /// <summary>检测球体与网格碰撞器各三角形的重叠（自动使用网格内部 BVH 加速）。</summary>
         /// <param name="point">球心。</param>
         /// <param name="radius">球半径。</param>
         /// <param name="fpMeshCollider">待检测的网格碰撞器。</param>
@@ -226,6 +230,18 @@ namespace GameBattle.FixedPoint
             FPMeshCollider fpMeshCollider,
             Action<FixedPointVector3> onAction = null)
         {
+            var candidates = s_sphereMeshCandidates ??= new List<int>(32);
+            return IntersectWithSphereAndMesh(point, radius, fpMeshCollider, candidates, onAction);
+        }
+
+        /// <summary>使用调用方提供的候选三角形缓冲检测球体与网格碰撞器的重叠（通过网格内部 BVH 裁剪，零分配）。</summary>
+        internal static FPCollision IntersectWithSphereAndMesh(
+            FixedPointVector3 point,
+            FixedPoint64 radius,
+            FPMeshCollider fpMeshCollider,
+            List<int> candidateTriangles,
+            Action<FixedPointVector3> onAction = null)
+        {
             var constraint = FixedPointVector3.zero;
             var hasHit = false;
             var fallbackNormal = FixedPointVector3.zero;
@@ -234,9 +250,12 @@ namespace GameBattle.FixedPoint
             var min = point - radiusVector;
             var max = point + radiusVector;
 
-            for (var triangleOffset = 0; triangleOffset < fpMeshCollider.triangles.Length; triangleOffset += 3)
+            fpMeshCollider.CollectTriangleCandidates(min, max, candidateTriangles);
+
+            for (var i = 0; i < candidateTriangles.Count; i++)
             {
-                var triangleIndex = triangleOffset / 3;
+                var triangleIndex = candidateTriangles[i];
+                var triangleOffset = triangleIndex * 3;
 
                 if (!IntersectWithAABBAndAABBFixedPoint(
                         min,

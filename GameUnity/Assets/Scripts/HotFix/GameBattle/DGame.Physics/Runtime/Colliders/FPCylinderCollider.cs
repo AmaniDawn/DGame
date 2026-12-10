@@ -11,7 +11,7 @@ namespace GameBattle.FixedPoint
             var size = ValidateNonNegative(boundsSize, nameof(boundsSize));
             m_radius = FixedPointMath.Max(size.x, size.z) * FixedPoint64.Half;
             m_height = size.y;
-            UpdateCollider();
+            MarkSpatialDirty();
         }
 
         /// <summary>未应用变换缩放的本地半径。</summary>
@@ -29,7 +29,7 @@ namespace GameBattle.FixedPoint
             set
             {
                 m_radius = ValidateNonNegative(value, nameof(value));
-                UpdateCollider();
+                MarkSpatialDirty();
             }
         }
 
@@ -42,84 +42,98 @@ namespace GameBattle.FixedPoint
             set
             {
                 m_height = ValidateNonNegative(value, nameof(value));
-                UpdateCollider();
+                MarkSpatialDirty();
             }
+        }
+
+        private FixedPointVector3 m_cachedAxisOffset;
+        private FixedPoint64 m_cachedLocalRadius;
+        private FixedPoint64 m_cachedLocalHeight;
+        private int m_cachedRotScaleVersion = -1;
+
+        private void EnsureAxisCache()
+        {
+            var ver = fpTransform != null ? fpTransform.rotationScaleVersion : 0;
+            if (m_cachedRotScaleVersion == ver &&
+                m_cachedLocalRadius.RawValue == m_radius.RawValue &&
+                m_cachedLocalHeight.RawValue == m_height.RawValue)
+            {
+                return;
+            }
+
+            m_cachedLocalRadius = m_radius;
+            m_cachedLocalHeight = m_height;
+            var hh = scaledHalfHeight;
+            if (hh.RawValue > 0 && fpTransform != null)
+            {
+                var m = fpTransform.fixedPointMatrix;
+                m_cachedAxisOffset = new FixedPointVector3(m.M21 * hh, m.M22 * hh, m.M23 * hh);
+            }
+            else
+            {
+                m_cachedAxisOffset = FixedPointVector3.zero;
+            }
+
+            m_cachedRotScaleVersion = ver;
         }
 
         /// <summary>
         /// 获取应用纵轴绝对缩放后的世界半高。
         /// </summary>
-        internal FixedPoint64 scaledHalfHeight => height * 0.5 * absoluteScale.y;
+        internal FixedPoint64 scaledHalfHeight => HasUnitScale
+            ? m_height * FixedPoint64.Half
+            : m_height * FixedPoint64.Half * absoluteScale.y;
 
         /// <summary>
         /// 获取应用横向最大绝对缩放后的世界半径。
         /// </summary>
-        public FixedPoint64 scaledRadius => m_radius * FixedPointMath.Max(absoluteScale.x, absoluteScale.z);
+        public FixedPoint64 scaledRadius
+        {
+            get
+            {
+                if (HasUnitScale)
+                {
+                    return m_radius;
+                }
+
+                var absScale = absoluteScale;
+                return m_radius * FixedPointMath.Max(absScale.x, absScale.z);
+            }
+        }
 
         /// <summary>
         /// 获取圆柱底面中心的世界坐标。
         /// </summary>
-        public FixedPointVector3 startPos => position -
-                                               fpTransform.rotation * new FixedPointVector3(0, scaledHalfHeight, 0);
+        public FixedPointVector3 startPos
+        {
+            get
+            {
+                EnsureAxisCache();
+                return position - m_cachedAxisOffset;
+            }
+        }
 
         /// <summary>
         /// 获取圆柱顶面中心的世界坐标。
         /// </summary>
-        public FixedPointVector3 endPos => position +
-                                             fpTransform.rotation * new FixedPointVector3(0, scaledHalfHeight, 0);
+        public FixedPointVector3 endPos
+        {
+            get
+            {
+                EnsureAxisCache();
+                return position + m_cachedAxisOffset;
+            }
+        }
 
         /// <summary>获取圆柱碰撞器类型。</summary>
         public override ColliderType colliderType => ColliderType.Cylinder;
-
-        /// <summary>
-        /// 保存圆柱局部包围盒的八个世界坐标角点。
-        /// </summary>
-        private FixedPointVector3[] points { get; } = new FixedPointVector3[8];
 
         /// <summary>根据圆柱当前的世界尺寸和旋转更新轴对齐包围盒。</summary>
         public override void UpdateAABB()
         {
             var halfSize = new FixedPointVector3(scaledRadius, scaledHalfHeight, scaledRadius);
-            var orientation = fpTransform.rotation;
-            // 计算包围圆柱的局部盒体八个世界坐标角点。
-            var pos = position;
-            points[0] = pos + orientation * new FixedPointVector3(halfSize.x, halfSize.y, halfSize.z);
-            points[1] = pos + orientation * new FixedPointVector3(halfSize.x, halfSize.y, -halfSize.z);
-            points[2] = pos + orientation * new FixedPointVector3(halfSize.x, -halfSize.y, -halfSize.z);
-            points[3] = pos + orientation * new FixedPointVector3(halfSize.x, -halfSize.y, halfSize.z);
-            points[4] = pos + orientation * new FixedPointVector3(-halfSize.x, halfSize.y, halfSize.z);
-            points[5] = pos + orientation * new FixedPointVector3(-halfSize.x, halfSize.y, -halfSize.z);
-            points[6] = pos + orientation * new FixedPointVector3(-halfSize.x, -halfSize.y, -halfSize.z);
-            points[7] = pos + orientation * new FixedPointVector3(-halfSize.x, -halfSize.y, halfSize.z);
-            // 使用第一个角点初始化轴对齐边界。
-            m_min = points[0];
-            m_max = points[0];
-
-            // 合并其余角点得到轴对齐边界。
-            for (var i = 1; i < 8; i++)
-            {
-                m_min = FixedPointVector3.Min(m_min, points[i]);
-                m_max = FixedPointVector3.Max(m_max, points[i]);
-            }
-        }
-
-        /// <summary>
-        /// 将碰撞器从当前八叉树节点的圆柱集合中移除。
-        /// </summary>
-        protected override void RemoveFromImpactNotes()
-        {
-            targetNode?.FpCylinderColliders.Remove(this);
-            targetNode = null;
-        }
-
-        /// <summary>
-        /// 将碰撞器加入指定八叉树节点的圆柱集合。
-        /// </summary>
-        protected override void AddToImpactNote(FPOctreeNode node)
-        {
-            node.FpCylinderColliders ??= new FPOctreeColliderSet<FPCylinderCollider>(node);
-            node.FpCylinderColliders.Add(this);
-            targetNode = node;
+            FPSpatialIndex.ComputeObbWorldBounds(
+                position, halfSize, fpTransform.fixedPointMatrix, out m_min, out m_max);
         }
     }
 }

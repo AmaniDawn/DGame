@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+using System;
 
 namespace GameBattle.FixedPoint
 {
@@ -157,20 +157,32 @@ namespace GameBattle.FixedPoint
             out FixedPointVector3 pointOnBox)
         {
             var direction = end - start;
-            var breakpoints = new List<FixedPoint64>(8)
+            Span<FixedPoint64> breakpoints = stackalloc FixedPoint64[8];
+            breakpoints[0] = FixedPoint64.Zero;
+            breakpoints[1] = FixedPoint64.One;
+            var count = 2;
+            AddSegmentBoxBreakpoints(breakpoints, ref count, start.x, direction.x, min.x, max.x);
+            AddSegmentBoxBreakpoints(breakpoints, ref count, start.y, direction.y, min.y, max.y);
+            AddSegmentBoxBreakpoints(breakpoints, ref count, start.z, direction.z, min.z, max.z);
+
+            // 最多 8 个断点，栈上插入排序零分配且远快于 List.Sort。
+            for (var i = 1; i < count; i++)
             {
-                FixedPoint64.Zero,
-                FixedPoint64.One
-            };
-            AddSegmentBoxBreakpoints(breakpoints, start.x, direction.x, min.x, max.x);
-            AddSegmentBoxBreakpoints(breakpoints, start.y, direction.y, min.y, max.y);
-            AddSegmentBoxBreakpoints(breakpoints, start.z, direction.z, min.z, max.z);
-            breakpoints.Sort();
+                var key = breakpoints[i];
+                var j = i - 1;
+                while (j >= 0 && breakpoints[j] > key)
+                {
+                    breakpoints[j + 1] = breakpoints[j];
+                    j--;
+                }
+
+                breakpoints[j + 1] = key;
+            }
 
             var bestParameter = FixedPoint64.Zero;
             var bestDistanceSquared = FixedPoint64.MaxValue;
 
-            for (var i = 0; i < breakpoints.Count - 1; i++)
+            for (var i = 0; i < count - 1; i++)
             {
                 var intervalMin = breakpoints[i];
                 var intervalMax = breakpoints[i + 1];
@@ -199,7 +211,8 @@ namespace GameBattle.FixedPoint
         }
 
         private static void AddSegmentBoxBreakpoints(
-            List<FixedPoint64> breakpoints,
+            Span<FixedPoint64> breakpoints,
+            ref int count,
             FixedPoint64 start,
             FixedPoint64 direction,
             FixedPoint64 min,
@@ -215,12 +228,12 @@ namespace GameBattle.FixedPoint
 
             if (minParameter > FixedPoint64.Zero && minParameter < FixedPoint64.One)
             {
-                breakpoints.Add(minParameter);
+                breakpoints[count++] = minParameter;
             }
 
             if (maxParameter > FixedPoint64.Zero && maxParameter < FixedPoint64.One)
             {
-                breakpoints.Add(maxParameter);
+                breakpoints[count++] = maxParameter;
             }
         }
 
