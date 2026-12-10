@@ -727,7 +727,7 @@ namespace GameLogic
             {
                 ModuleSystem.GetModule<IGameTimerModule>().DestroyGameTimer(HideTimer);
             }
-            HideTimer = null;
+            HideTimer = GameTimer.None;
         }
 
         /// <summary>
