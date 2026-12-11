@@ -501,7 +501,7 @@ namespace SuperScrollView
 
         public void UpdateListViewPart1(float distanceForRecycle0, float distanceForRecycle1, float distanceForNew0, float distanceForNew1)
         {
-            if (mSupportScrollBar)
+            if (mSupportScrollBar && mItemPosMgr.IsDirty)
             {
                 mItemPosMgr.Update(false);
             }

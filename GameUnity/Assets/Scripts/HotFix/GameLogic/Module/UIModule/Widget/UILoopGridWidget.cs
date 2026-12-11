@@ -46,6 +46,8 @@ namespace GameLogic
         protected override void OnDestroy()
         {
             base.OnDestroy();
+            m_tpFuncItem = null;
+            m_items.Clear();
             m_itemCache.Clear();
         }
 
@@ -55,6 +57,15 @@ namespace GameLogic
         protected Action<TItem, int> m_tpFuncItem;
 
         /// <summary>
+        /// 统一刷新入口：无论数量是否变化，均保证可见项恰好重新绑定一次。
+        /// </summary>
+        public void ReloadData(int count, bool resetPos = true)
+        {
+            m_num = Mathf.Max(0, count);
+            LoopRectView.ReloadData(m_num, resetPos);
+        }
+
+        /// <summary>
         /// 设置显示数据
         /// </summary>
         /// <param name="n"></param>
@@ -62,11 +73,11 @@ namespace GameLogic
         /// <param name="funcItem"></param>
         protected override void AdjustItemNum(int n, List<TData> datas = null, Action<TItem, int> funcItem = null)
         {
+            // 与原 SetListItemCount 行为一致：数量变化才回到顶部，同数量刷新保留当前滚动位置。
+            var resetPos = n != LoopRectView.ItemTotalCount;
             base.AdjustItemNum(n, datas, funcItem);
             m_tpFuncItem = funcItem;
-            LoopRectView.SetListItemCount(n);
-            LoopRectView.RefreshAllShownItem();
-            m_tpFuncItem = null;
+            LoopRectView.ReloadData(n, resetPos);
         }
 
         /// <summary>
@@ -84,6 +95,7 @@ namespace GameLogic
             if (item == null) return null;
             item.SetItemIndex(itemIndex);
             UpdateListItem(item, itemIndex, m_tpFuncItem);
+            item.SetSelected(itemIndex == m_selectIndex);
             return item.LoopItem;
         }
 
@@ -153,13 +165,24 @@ namespace GameLogic
         }
 
         /// <summary>
-        /// 获取item
+        /// 获取当前可见索引对应的item
         /// </summary>
         /// <param name="i"></param>
         /// <returns></returns>
         public override TItem GetItem(int i)
         {
-            return i >= 0 && i < m_items.Count ? m_items[i] : null;
+            if (LoopRectView == null || i < 0 || i >= Num)
+            {
+                return null;
+            }
+
+            var loopItem = LoopRectView.GetShownItemByItemIndex(i);
+            if (loopItem == null)
+            {
+                return null;
+            }
+
+            return m_itemCache.TryGetValue(loopItem.GoId, out var widget) ? widget : null;
         }
 
         /// <summary>

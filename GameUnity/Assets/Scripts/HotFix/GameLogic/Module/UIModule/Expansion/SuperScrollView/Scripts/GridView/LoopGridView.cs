@@ -63,7 +63,8 @@ namespace SuperScrollView
             public Vector2 mCheckedPosition;
         }
 
-        Dictionary<string, GridItemPool> mItemPoolDict = new Dictionary<string, GridItemPool>();
+        Dictionary<int, GridItemPool> mItemPoolDict = new Dictionary<int, GridItemPool>();
+        Dictionary<string, int> mItemPoolNameToIdDict = new Dictionary<string, int>();
         List<GridItemPool> mItemPoolList = new List<GridItemPool>();
         [SerializeField]
         List<GridViewItemPrefabConfData> mItemPrefabDataList = new List<GridViewItemPrefabConfData>();
@@ -358,21 +359,57 @@ namespace SuperScrollView
                 ClearAllTmpRecycledItem();
                 return;
             }
-            VaildAndSetContainerPos();
-            UpdateGridViewContent();
-            ClearAllTmpRecycledItem();
             if (resetPos)
             {
-                MovePanelToItemByRowColumn(0,0);
+                MovePanelToItemByRowColumn(0, 0);
+            }
+            else
+            {
+                VaildAndSetContainerPos();
+            }
+            UpdateGridViewContent();
+            ClearAllTmpRecycledItem();
+        }
+
+        /// <summary>
+        /// 统一刷新入口：无论数量是否变化，均保证可见项恰好重新绑定一次，无需先 SetListItemCount(0)。
+        /// </summary>
+        public void ReloadData(int itemCount, bool resetPos = true)
+        {
+            if (mListViewInited == false || itemCount < 0)
+            {
                 return;
             }
+            mCurSnapData.Clear();
+            mItemTotalCount = itemCount;
+            UpdateColumnRowCount();
+            UpdateContentSize();
+            ForceToCheckContentPos();
+            if (mItemTotalCount == 0)
+            {
+                RecycleAllItem();
+                ClearAllTmpRecycledItem();
+                return;
+            }
+            if (resetPos)
+            {
+                MovePanelToItemByRowColumn(0, 0);
+            }
+            else
+            {
+                VaildAndSetContainerPos();
+            }
+            RecycleAllItem();
+            UpdateGridViewContent();
+            ClearAllTmpRecycledItem();
         }
 
        //fetch or create a new item form the item pool.
         public LoopGridViewItem NewListViewItem(string itemPrefabName)
         {
             GridItemPool pool = null;
-            if (mItemPoolDict.TryGetValue(itemPrefabName, out pool) == false)
+            if (mItemPoolNameToIdDict.TryGetValue(itemPrefabName, out int prefabId) == false ||
+                mItemPoolDict.TryGetValue(prefabId, out pool) == false)
             {
                 pool = TryCreateItemPool(itemPrefabName);
                 if (pool == null)
@@ -381,8 +418,11 @@ namespace SuperScrollView
                 }
             }
             LoopGridViewItem item = pool.GetItem(mCurCreatingItemIndex);
-            RectTransform rf = item.GetComponent<RectTransform>();
-            rf.SetParent(mContainerTrans);
+            RectTransform rf = item.CachedRectTransform;
+            if (rf.parent != mContainerTrans)
+            {
+                rf.SetParent(mContainerTrans);
+            }
             rf.localScale = Vector3.one;
             rf.anchoredPosition3D = Vector3.zero;
             rf.localEulerAngles = Vector3.zero;
@@ -392,8 +432,13 @@ namespace SuperScrollView
         
         public LoopGridViewItem NewListViewItem(GameObject prefabGo)
         {
+            if (prefabGo == null)
+            {
+                return null;
+            }
             GridItemPool pool = null;
-            if (mItemPoolDict.TryGetValue(prefabGo.name, out pool) == false)
+            int prefabId = prefabGo.GetInstanceID();
+            if (mItemPoolDict.TryGetValue(prefabId, out pool) == false)
             {
                 pool = TryCreateItemPool(prefabGo);
                 if (pool == null)
@@ -402,8 +447,11 @@ namespace SuperScrollView
                 }
             }
             LoopGridViewItem item = pool.GetItem(mCurCreatingItemIndex);
-            RectTransform rf = item.GetComponent<RectTransform>();
-            rf.SetParent(mContainerTrans);
+            RectTransform rf = item.CachedRectTransform;
+            if (rf.parent != mContainerTrans)
+            {
+                rf.SetParent(mContainerTrans);
+            }
             rf.localScale = Vector3.one;
             rf.anchoredPosition3D = Vector3.zero;
             rf.localEulerAngles = Vector3.zero;
@@ -419,11 +467,25 @@ namespace SuperScrollView
             GameObject go = GameLogic.GameModule.ResourceModule.LoadGameObject(resPath, parent: mContainerTrans);
             if (go != null)
             {
+                RectTransform rtf = go.GetComponent<RectTransform>();
+                if (rtf == null)
+                {
+                    Debug.LogError("RectTransform component is not found in the prefab " + itemPrefabName);
+                    UnityEngine.Object.Destroy(go);
+                    return null;
+                }
+                AdjustItemAnchorAndPivot(rtf);
+                if (go.GetComponent<LoopGridViewItem>() == null)
+                {
+                    go.AddComponent<LoopGridViewItem>();
+                }
                 go.SetActive(false);
                 go.name = itemPrefabName;
+                int prefabId = go.GetInstanceID();
                 GridItemPool pool = new GridItemPool();
                 pool.Init(go, 0, mContainerTrans);
-                mItemPoolDict.Add(itemPrefabName, pool);
+                mItemPoolDict[prefabId] = pool;
+                mItemPoolNameToIdDict[itemPrefabName] = prefabId;
                 mItemPoolList.Add(pool);
                 return pool;
             }
@@ -435,10 +497,27 @@ namespace SuperScrollView
         {
             if (itemPrefab != null)
             {
+                RectTransform rtf = itemPrefab.GetComponent<RectTransform>();
+                if (rtf == null)
+                {
+                    Debug.LogError("RectTransform component is not found in the prefab " + itemPrefab.name);
+                    return null;
+                }
+                AdjustItemAnchorAndPivot(rtf);
+                if (itemPrefab.GetComponent<LoopGridViewItem>() == null)
+                {
+                    itemPrefab.AddComponent<LoopGridViewItem>();
+                }
                 itemPrefab.SetActive(false);
+                int prefabId = itemPrefab.GetInstanceID();
                 GridItemPool pool = new GridItemPool();
                 pool.Init(itemPrefab, 0, mContainerTrans);
-                mItemPoolDict.Add(itemPrefab.name, pool);
+                mItemPoolDict[prefabId] = pool;
+                string prefabName = itemPrefab.name;
+                if (!mItemPoolNameToIdDict.ContainsKey(prefabName))
+                {
+                    mItemPoolNameToIdDict.Add(prefabName, prefabId);
+                }
                 mItemPoolList.Add(pool);
                 return pool;
             }
@@ -1174,16 +1253,21 @@ namespace SuperScrollView
             {
                 return;
             }
+            GridItemPool pool = null;
+            if (item.ItemPrefabId != 0 && mItemPoolDict.TryGetValue(item.ItemPrefabId, out pool))
+            {
+                pool.RecycleItem(item);
+                return;
+            }
             if (string.IsNullOrEmpty(item.ItemPrefabName))
             {
                 return;
             }
-            GridItemPool pool = null;
-            if (mItemPoolDict.TryGetValue(item.ItemPrefabName, out pool) == false)
+            if (mItemPoolNameToIdDict.TryGetValue(item.ItemPrefabName, out int prefabId) &&
+                mItemPoolDict.TryGetValue(prefabId, out pool))
             {
-                return;
+                pool.RecycleItem(item);
             }
-            pool.RecycleItem(item);
 
         }
 
@@ -1281,7 +1365,8 @@ namespace SuperScrollView
                     continue;
                 }
                 string prefabName = data.mItemPrefab.name;
-                if (mItemPoolDict.ContainsKey(prefabName))
+                int prefabId = data.mItemPrefab.GetInstanceID();
+                if (mItemPoolDict.ContainsKey(prefabId) || mItemPoolNameToIdDict.ContainsKey(prefabName))
                 {
                     Debug.LogError("A item prefab with name " + prefabName + " has existed!");
                     continue;
@@ -1300,7 +1385,8 @@ namespace SuperScrollView
                 }
                 GridItemPool pool = new GridItemPool();
                 pool.Init(data.mItemPrefab,data.mInitCreateCount, mContainerTrans);
-                mItemPoolDict.Add(prefabName, pool);
+                mItemPoolDict.Add(prefabId, pool);
+                mItemPoolNameToIdDict.Add(prefabName, prefabId);
                 mItemPoolList.Add(pool);
             }
         }
@@ -1558,6 +1644,29 @@ namespace SuperScrollView
                 listener.SetPointerUpHandler(OnPointerUpInHorizontalScrollBar);
                 listener.SetPointerDownHandler(OnPointerDownInHorizontalScrollBar);
             }
+        }
+
+
+
+        void OnDestroy()
+        {
+            if (mScrollBarClickEventListener1 != null)
+            {
+                mScrollBarClickEventListener1.SetPointerUpHandler(null);
+                mScrollBarClickEventListener1.SetPointerDownHandler(null);
+                mScrollBarClickEventListener1 = null;
+            }
+            if (mScrollBarClickEventListener2 != null)
+            {
+                mScrollBarClickEventListener2.SetPointerUpHandler(null);
+                mScrollBarClickEventListener2.SetPointerDownHandler(null);
+                mScrollBarClickEventListener2 = null;
+            }
+            mOnSnapItemFinished = null;
+            mOnSnapNearestChanged = null;
+            mOnBeginDragAction = null;
+            mOnDragingAction = null;
+            mOnEndDragAction = null;
         }
 
 

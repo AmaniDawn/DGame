@@ -10,9 +10,9 @@ namespace GameLogic
         public LoopListViewItem2 LoopItem { set; get; }
 
         /// <summary>
-        /// 索引
+        /// 索引，与 SelectItemBase.m_itemIndex 保持一致
         /// </summary>
-        public int Index { private set; get; }
+        public int Index => GetItemIndex();
 
         /// <summary>
         /// 更新Item数据
@@ -20,7 +20,7 @@ namespace GameLogic
         /// <param name="index">索引</param>
         public virtual void UpdateItem(int index)
         {
-            Index = index;
+            SetItemIndex(index);
         }
     }
 }

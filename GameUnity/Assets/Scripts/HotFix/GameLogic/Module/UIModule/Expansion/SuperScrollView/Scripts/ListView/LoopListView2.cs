@@ -80,7 +80,8 @@ namespace SuperScrollView
             }
         }
 
-        Dictionary<string, ItemPool> mItemPoolDict = new Dictionary<string, ItemPool>();
+        Dictionary<int, ItemPool> mItemPoolDict = new Dictionary<int, ItemPool>();
+        Dictionary<string, int> mItemPoolNameToIdDict = new Dictionary<string, int>();
         List<ItemPool> mItemPoolList = new List<ItemPool>();
         [SerializeField]
         List<ItemPrefabConfData> mItemPrefabDataList = new List<ItemPrefabConfData>();
@@ -101,6 +102,7 @@ namespace SuperScrollView
         System.Func<int, (float, float)> mOnGetItemSizeByIndex;
         Vector3[] mItemWorldCorners = new Vector3[4];
         Vector3[] mViewPortRectLocalCorners = new Vector3[4];
+        Vector3[] mViewPortWorldCorners = new Vector3[4];
         int mCurReadyMinItemIndex = 0;
         int mCurReadyMaxItemIndex = 0;
         bool mNeedCheckNextMinItem = true;
@@ -129,6 +131,8 @@ namespace SuperScrollView
 
 
         Vector3 mLastFrameContainerPos = Vector3.zero;
+        Vector2 mLastFrameViewportSize = Vector2.zero;
+        bool mNeedUpdateListView = true;
         public System.Action<LoopListView2, LoopListViewItem2> mOnSnapItemFinished = null;
         public System.Action<LoopListView2, LoopListViewItem2> mOnSnapNearestChanged = null;
         int mCurSnapNearestItemIndex = -1;
@@ -258,7 +262,8 @@ namespace SuperScrollView
                 return;
             }
             ItemPool pool = null;
-            if (mItemPoolDict.TryGetValue(prefabName, out pool) == false)
+            if (mItemPoolNameToIdDict.TryGetValue(prefabName, out int oldPrefabId) == false ||
+                mItemPoolDict.TryGetValue(oldPrefabId, out pool) == false)
             {
                 return;
             }
@@ -273,6 +278,13 @@ namespace SuperScrollView
             ClearAllTmpRecycledItem();
             pool.DestroyAllItem();
             pool.Init(data.mItemPrefab, data.mPadding, data.mStartPosOffset,data.mInitCreateCount, mContainerTrans);
+            int newPrefabId = data.mItemPrefab.GetInstanceID();
+            if (newPrefabId != oldPrefabId)
+            {
+                mItemPoolDict.Remove(oldPrefabId);
+                mItemPoolDict[newPrefabId] = pool;
+                mItemPoolNameToIdDict[prefabName] = newPrefabId;
+            }
             if(firstItemIndex >= 0)
             {
                 RefreshAllShownItemWithFirstIndexAndPos(firstItemIndex, pos);
@@ -377,7 +389,34 @@ namespace SuperScrollView
             mLeftSnapUpdateExtraCount = 1;
             mNeedCheckNextMaxItem = true;
             mNeedCheckNextMinItem = true;
+            mLastFrameViewportSize = mViewPortRectTransform.rect.size;
+            mLastFrameContainerPos = mContainerTrans.anchoredPosition3D;
+            mNeedUpdateListView = true;
             UpdateContentSize();
+        }
+
+        void OnEnable()
+        {
+            if (mListViewInited)
+            {
+                mNeedUpdateListView = true;
+            }
+        }
+
+        void OnDestroy()
+        {
+            if (mScrollBarClickEventListener != null)
+            {
+                mScrollBarClickEventListener.SetPointerUpHandler(null);
+                mScrollBarClickEventListener.SetPointerDownHandler(null);
+                mScrollBarClickEventListener = null;
+            }
+            mOnSnapItemFinished = null;
+            mOnSnapNearestChanged = null;
+            mOnBeginDragAction = null;
+            mOnDragingAction = null;
+            mOnEndDragAction = null;
+            ClearAutoMoveToItemData();
         }
 
         void Start()
@@ -445,6 +484,7 @@ namespace SuperScrollView
             if(mIsPointerDownInScrollBar)
             {
                 ClearAutoMoveToItemData();
+                mNeedUpdateListView = true;
                 if (mIsVertList)
                 {
                     mScrollRect.verticalNormalizedPosition = value;
@@ -461,10 +501,12 @@ namespace SuperScrollView
         public void ResetListView(bool resetPos = true)
         {
             mViewPortRectTransform.GetLocalCorners(mViewPortRectLocalCorners);
+            mLastFrameViewportSize = mViewPortRectTransform.rect.size;
             if(resetPos)
             {
                 mContainerTrans.anchoredPosition3D = Vector3.zero;
             }
+            mNeedUpdateListView = true;
             ForceSnapUpdateCheck();
         }
 
@@ -482,6 +524,7 @@ namespace SuperScrollView
             {
                 return;
             }
+            mNeedUpdateListView = true;
             mCurSnapData.Clear();
             mItemTotalCount = itemCount;
             if (mItemTotalCount < 0)
@@ -543,6 +586,99 @@ namespace SuperScrollView
             }
             MovePanelToItemIndex(maxItemIndex, 0);
 
+        }
+
+        /// <summary>
+        /// 统一刷新入口：无论数量是否变化，均保证可见项恰好重新绑定一次，无需先 SetListItemCount(0)。
+        /// </summary>
+        public void ReloadData(int itemCount, bool resetPos = true)
+        {
+            if (mListViewInited == false)
+            {
+                return;
+            }
+            ClearAutoMoveToItemData();
+            mCurSnapData.Clear();
+            mItemTotalCount = itemCount;
+            if (mItemTotalCount < 0)
+            {
+                mSupportScrollBar = false;
+            }
+            if (mSupportScrollBar)
+            {
+                mItemPosMgr.SetItemMaxCount(mItemTotalCount);
+            }
+            else
+            {
+                mItemPosMgr.SetItemMaxCount(0);
+            }
+            if (mItemTotalCount == 0)
+            {
+                mCurReadyMaxItemIndex = 0;
+                mCurReadyMinItemIndex = 0;
+                mNeedCheckNextMaxItem = false;
+                mNeedCheckNextMinItem = false;
+                mScrollRect.StopMovement();
+                RecycleAllItem();
+                ClearAllTmpRecycledItem();
+                UpdateContentSize();
+                if (IsVertList)
+                {
+                    SetAnchoredPositionY(mContainerTrans, 0f);
+                }
+                else
+                {
+                    SetAnchoredPositionX(mContainerTrans, 0f);
+                }
+                mLastFrameContainerPos = mContainerTrans.anchoredPosition3D;
+                mLastFrameViewportSize = mViewPortRectTransform.rect.size;
+                mNeedUpdateListView = false;
+                return;
+            }
+            if (mCurReadyMaxItemIndex >= mItemTotalCount)
+            {
+                mCurReadyMaxItemIndex = mItemTotalCount - 1;
+            }
+            mLeftSnapUpdateExtraCount = 1;
+            mNeedCheckNextMaxItem = true;
+            mNeedCheckNextMinItem = true;
+
+            if (resetPos || mItemList.Count == 0)
+            {
+                mScrollRect.StopMovement();
+                RecycleAllItem();
+                if (IsVertList)
+                {
+                    SetAnchoredPositionY(mContainerTrans, 0f);
+                }
+                else
+                {
+                    SetAnchoredPositionX(mContainerTrans, 0f);
+                }
+                UpdateListView(mDistanceForRecycle0, mDistanceForRecycle1, mDistanceForNew0, mDistanceForNew1, false);
+                AdjustPanelPos();
+                ClearAllTmpRecycledItem();
+                ForceSnapUpdateCheck();
+                UpdateSnapMove(true, true);
+            }
+            else
+            {
+                int firstItemIndex = mItemList[0].ItemIndex;
+                if (firstItemIndex >= mItemTotalCount)
+                {
+                    MovePanelToItemIndexImmediately(mItemTotalCount - 1, 0f, false);
+                }
+                else
+                {
+                    RefreshAllShownItemWithFirstIndex(firstItemIndex);
+                    UpdateListView(mDistanceForRecycle0, mDistanceForRecycle1, mDistanceForNew0, mDistanceForNew1, false);
+                    AdjustPanelPos();
+                    ClearAllTmpRecycledItem();
+                }
+            }
+            mLastFrameContainerPos = mContainerTrans.anchoredPosition3D;
+            mLastFrameViewportSize = mViewPortRectTransform.rect.size;
+            mNeedUpdateListView = false;
         }
 
         //To get the visible item by itemIndex. If the item is not visible, then this method return null.
@@ -710,7 +846,8 @@ namespace SuperScrollView
         public LoopListViewItem2 NewListViewItem(string itemPrefabName)
         {
             ItemPool pool = null;
-            if (mItemPoolDict.TryGetValue(itemPrefabName, out pool) == false)
+            if (mItemPoolNameToIdDict.TryGetValue(itemPrefabName, out int prefabId) == false ||
+                mItemPoolDict.TryGetValue(prefabId, out pool) == false)
             {
                 pool = TryCreateItemPool(itemPrefabName);
                 if (pool == null)
@@ -719,8 +856,11 @@ namespace SuperScrollView
                 }
             }
             LoopListViewItem2 item = pool.GetItem(mCurCreatingItemIndex);
-            RectTransform rf = item.GetComponent<RectTransform>();
-            rf.SetParent(mContainerTrans);
+            RectTransform rf = item.CachedRectTransform;
+            if (rf.parent != mContainerTrans)
+            {
+                rf.SetParent(mContainerTrans);
+            }
             rf.localScale = Vector3.one;
             rf.anchoredPosition3D = Vector3.zero;
             rf.localEulerAngles = Vector3.zero;
@@ -730,8 +870,13 @@ namespace SuperScrollView
         
         public LoopListViewItem2 NewListViewItem(GameObject prefabGo)
         {
+            if (prefabGo == null)
+            {
+                return null;
+            }
             ItemPool pool = null;
-            if (mItemPoolDict.TryGetValue(prefabGo.name, out pool) == false)
+            int prefabId = prefabGo.GetInstanceID();
+            if (mItemPoolDict.TryGetValue(prefabId, out pool) == false)
             {
                 pool = TryCreateItemPool(prefabGo);
                 if (pool == null)
@@ -741,8 +886,11 @@ namespace SuperScrollView
             }
                 
             LoopListViewItem2 item = pool.GetItem(mCurCreatingItemIndex);
-            RectTransform rf = item.GetComponent<RectTransform>();
-            rf.SetParent(mContainerTrans);
+            RectTransform rf = item.CachedRectTransform;
+            if (rf.parent != mContainerTrans)
+            {
+                rf.SetParent(mContainerTrans);
+            }
             rf.localScale = Vector3.one;
             rf.anchoredPosition3D = Vector3.zero;
             rf.localEulerAngles = Vector3.zero;
@@ -758,11 +906,26 @@ namespace SuperScrollView
             GameObject go = GameLogic.GameModule.ResourceModule.LoadGameObject(resPath, parent: mContainerTrans);
             if (go != null)
             {
+                RectTransform rtf = go.GetComponent<RectTransform>();
+                if (rtf == null)
+                {
+                    Debug.LogError("RectTransform component is not found in the prefab " + itemPrefabName);
+                    UnityEngine.Object.Destroy(go);
+                    return null;
+                }
+                AdjustAnchor(rtf);
+                AdjustPivot(rtf);
+                if (go.GetComponent<LoopListViewItem2>() == null)
+                {
+                    go.AddComponent<LoopListViewItem2>();
+                }
                 go.SetActive(false);
                 go.name = itemPrefabName;
+                int prefabId = go.GetInstanceID();
                 ItemPool pool = new ItemPool();
                 pool.Init(go, 0, 0, 0, mContainerTrans);
-                mItemPoolDict.Add(itemPrefabName, pool);
+                mItemPoolDict[prefabId] = pool;
+                mItemPoolNameToIdDict[itemPrefabName] = prefabId;
                 mItemPoolList.Add(pool);
                 return pool;
             }
@@ -774,10 +937,28 @@ namespace SuperScrollView
         {
             if (itemPrefab != null)
             {
+                RectTransform rtf = itemPrefab.GetComponent<RectTransform>();
+                if (rtf == null)
+                {
+                    Debug.LogError("RectTransform component is not found in the prefab " + itemPrefab.name);
+                    return null;
+                }
+                AdjustAnchor(rtf);
+                AdjustPivot(rtf);
+                if (itemPrefab.GetComponent<LoopListViewItem2>() == null)
+                {
+                    itemPrefab.AddComponent<LoopListViewItem2>();
+                }
                 itemPrefab.SetActive(false);
+                int prefabId = itemPrefab.GetInstanceID();
                 ItemPool pool = new ItemPool();
                 pool.Init(itemPrefab, 0, 0, 0, mContainerTrans);
-                mItemPoolDict.Add(itemPrefab.name, pool);
+                mItemPoolDict[prefabId] = pool;
+                string prefabName = itemPrefab.name;
+                if (!mItemPoolNameToIdDict.ContainsKey(prefabName))
+                {
+                    mItemPoolNameToIdDict.Add(prefabName, prefabId);
+                }
                 mItemPoolList.Add(pool);
                 return pool;
             }
@@ -825,6 +1006,7 @@ namespace SuperScrollView
             }
             UpdateContentSize();
             UpdateAllShownItemsPos();
+            mNeedUpdateListView = true;
         }
 
 
@@ -879,6 +1061,12 @@ namespace SuperScrollView
         */
         public void MovePanelToItemIndexImmediately(int itemIndex, float offset)
         {
+            MovePanelToItemIndexImmediately(itemIndex, offset, true);
+        }
+
+        private void MovePanelToItemIndexImmediately(int itemIndex, float offset, bool canReuseItemFromTmpPool)
+        {
+            mNeedUpdateListView = true;
             mScrollRect.StopMovement();
             mCurSnapData.Clear();
             if (mItemTotalCount == 0)
@@ -918,7 +1106,7 @@ namespace SuperScrollView
             }
 
             RecycleAllItem();
-            LoopListViewItem2 newItem = GetNewItemByIndex(itemIndex,true);
+            LoopListViewItem2 newItem = GetNewItemByIndex(itemIndex, canReuseItemFromTmpPool);
             if (newItem == null)
             {
                 ClearAllTmpRecycledItem();
@@ -946,7 +1134,7 @@ namespace SuperScrollView
             }
             mItemList.Add(newItem);
             UpdateContentSize();
-            UpdateListView(viewPortSize + 100, viewPortSize + 100, viewPortSize, viewPortSize,true);
+            UpdateListView(viewPortSize + 100, viewPortSize + 100, viewPortSize, viewPortSize, canReuseItemFromTmpPool);
             AdjustPanelPos();
             ClearAllTmpRecycledItem();
             ForceSnapUpdateCheck();
@@ -1006,6 +1194,7 @@ namespace SuperScrollView
                 return;
             }
             RefreshAllShownItemWithFirstIndex(mItemList[0].ItemIndex);
+            mNeedUpdateListView = true;
         }
 
         /*
@@ -1015,6 +1204,7 @@ namespace SuperScrollView
        */
         public void MovePanelByOffset(float offset)
         {
+            mNeedUpdateListView = true;
             int count = mItemList.Count;
             if (count == 0)
             {
@@ -1074,7 +1264,7 @@ namespace SuperScrollView
             {
                 return ret;
             }
-            Vector3[] viewPortWorldCorners = new Vector3[4];
+            Vector3[] viewPortWorldCorners = mViewPortWorldCorners;
             ViewPortTrans.GetWorldCorners(viewPortWorldCorners);
 
             if (ArrangeType == ListItemArrangeType.TopToBottom)
@@ -1123,7 +1313,7 @@ namespace SuperScrollView
             {
                 return 0;
             }
-            Vector3[] viewPortWorldCorners = new Vector3[4];
+            Vector3[] viewPortWorldCorners = mViewPortWorldCorners;
             ViewPortTrans.GetWorldCorners(viewPortWorldCorners);
 
             if (ArrangeType == ListItemArrangeType.TopToBottom)
@@ -1260,18 +1450,28 @@ namespace SuperScrollView
             ClearAllTmpRecycledItem();
         }
 
-        public void RecycleItemImmediately(LoopListViewItem2 item)
+        private bool TryGetItemPool(LoopListViewItem2 item, out ItemPool pool)
         {
+            pool = null;
             if (item == null)
             {
-                return;
+                return false;
             }
-            if (string.IsNullOrEmpty(item.ItemPrefabName))
+            if (item.ItemPrefabId != 0 && mItemPoolDict.TryGetValue(item.ItemPrefabId, out pool))
             {
-                return;
+                return true;
             }
-            ItemPool pool = null;
-            if (mItemPoolDict.TryGetValue(item.ItemPrefabName, out pool) == false)
+            if (!string.IsNullOrEmpty(item.ItemPrefabName) &&
+                mItemPoolNameToIdDict.TryGetValue(item.ItemPrefabName, out int prefabId))
+            {
+                return mItemPoolDict.TryGetValue(prefabId, out pool);
+            }
+            return false;
+        }
+
+        public void RecycleItemImmediately(LoopListViewItem2 item)
+        {
+            if (!TryGetItemPool(item, out ItemPool pool))
             {
                 return;
             }
@@ -1328,16 +1528,7 @@ namespace SuperScrollView
 
         void RecycleItemTmp(LoopListViewItem2 item)
         {
-            if (item == null)
-            {
-                return;
-            }
-            if (string.IsNullOrEmpty(item.ItemPrefabName))
-            {
-                return;
-            }
-            ItemPool pool = null;
-            if (mItemPoolDict.TryGetValue(item.ItemPrefabName, out pool) == false)
+            if (!TryGetItemPool(item, out ItemPool pool))
             {
                 return;
             }
@@ -1479,7 +1670,8 @@ namespace SuperScrollView
                     continue;
                 }
                 string prefabName = data.mItemPrefab.name;
-                if (mItemPoolDict.ContainsKey(prefabName))
+                int prefabId = data.mItemPrefab.GetInstanceID();
+                if (mItemPoolDict.ContainsKey(prefabId) || mItemPoolNameToIdDict.ContainsKey(prefabName))
                 {
                     Debug.LogError("A item prefab with name " + prefabName + " has existed!");
                     continue;
@@ -1499,7 +1691,8 @@ namespace SuperScrollView
                 }
                 ItemPool pool = new ItemPool();
                 pool.Init(data.mItemPrefab, data.mPadding,data.mStartPosOffset, data.mInitCreateCount, mContainerTrans);
-                mItemPoolDict.Add(prefabName, pool);
+                mItemPoolDict.Add(prefabId, pool);
+                mItemPoolNameToIdDict.Add(prefabName, prefabId);
                 mItemPoolList.Add(pool);
             }
         }
@@ -1789,35 +1982,72 @@ namespace SuperScrollView
             if (mListViewAutoMoveToItemData != null)
             {
                 UpdateAutoMoveToItem();
+                mLastFrameContainerPos = mContainerTrans.anchoredPosition3D;
+                mLastFrameViewportSize = mViewPortRectTransform.rect.size;
+                mNeedUpdateListView = false;
+                return;
             }
-            else
+
+            bool needUpdate = mNeedUpdateListView || mIsDraging || mIsPointerDownInScrollBar;
+            if (mNeedAdjustVec)
             {
-                if (mNeedAdjustVec)
+                mNeedAdjustVec = false;
+                needUpdate = true;
+                if (mIsVertList)
                 {
-                    mNeedAdjustVec = false;
-                    if (mIsVertList)
+                    if (mScrollRect.velocity.y * mAdjustedVec.y > 0)
                     {
-                        if (mScrollRect.velocity.y * mAdjustedVec.y > 0)
-                        {
-                            mScrollRect.velocity = mAdjustedVec;
-                        }
-                    }
-                    else
-                    {
-                        if (mScrollRect.velocity.x * mAdjustedVec.x > 0)
-                        {
-                            mScrollRect.velocity = mAdjustedVec;
-                        }
+                        mScrollRect.velocity = mAdjustedVec;
                     }
                 }
-                if (mSupportScrollBar)
+                else
                 {
-                    mItemPosMgr.Update(false);
+                    if (mScrollRect.velocity.x * mAdjustedVec.x > 0)
+                    {
+                        mScrollRect.velocity = mAdjustedVec;
+                    }
                 }
+            }
+            if (mSupportScrollBar && mItemPosMgr.IsDirty)
+            {
+                mItemPosMgr.Update(false);
+            }
+
+            Vector3 curContainerPos = mContainerTrans.anchoredPosition3D;
+            Vector2 curViewportSize = mViewPortRectTransform.rect.size;
+            if (curViewportSize != mLastFrameViewportSize)
+            {
+                mViewPortRectTransform.GetLocalCorners(mViewPortRectLocalCorners);
+                mLastFrameViewportSize = curViewportSize;
+                needUpdate = true;
+            }
+            if (curContainerPos != mLastFrameContainerPos)
+            {
+                needUpdate = true;
+            }
+            if (!needUpdate && mScrollRect.velocity.sqrMagnitude > 0.0001f)
+            {
+                needUpdate = true;
+            }
+            if (!needUpdate && mItemSnapEnable &&
+                (mCurSnapData.mSnapStatus == SnapStatus.TargetHasSet ||
+                 mCurSnapData.mSnapStatus == SnapStatus.SnapMoving ||
+                 mLeftSnapUpdateExtraCount > 0))
+            {
+                needUpdate = true;
+            }
+            if (!needUpdate && mItemTotalCount > 0 && mItemList.Count == 0)
+            {
+                needUpdate = true;
+            }
+
+            if (needUpdate)
+            {
+                mNeedUpdateListView = false;
                 UpdateSnapMove();
                 UpdateListViewContent();
+                mLastFrameContainerPos = mContainerTrans.anchoredPosition3D;
             }
-            mLastFrameContainerPos = mContainerTrans.anchoredPosition3D;
         }
 
         //update snap move. if immediate is set true, then the snap move will finish at once.
