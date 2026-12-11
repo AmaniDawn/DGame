@@ -9,6 +9,7 @@ namespace SuperScrollView
     {
         GameObject mPrefabObj;
         string mPrefabName;
+        int mPrefabId;
         int mInitCreateCount = 1;
         List<LoopGridViewItem> mTmpPooledItemList = new List<LoopGridViewItem>();
         List<LoopGridViewItem> mPooledItemList = new List<LoopGridViewItem>();
@@ -22,6 +23,7 @@ namespace SuperScrollView
         {
             mPrefabObj = prefabObj;
             mPrefabName = mPrefabObj.name;
+            mPrefabId = mPrefabObj.GetInstanceID();
             mInitCreateCount = createCount;
             mItemParent = parent;
             mPrefabObj.SetActive(false);
@@ -52,7 +54,10 @@ namespace SuperScrollView
                     tItem = mTmpPooledItemList[count - 1];
                     mTmpPooledItemList.RemoveAt(count - 1);
                 }
-                tItem.gameObject.SetActive(true);
+                if (!tItem.gameObject.activeSelf)
+                {
+                    tItem.gameObject.SetActive(true);
+                }
             }
             else
             {
@@ -65,7 +70,10 @@ namespace SuperScrollView
                 {
                     tItem = mPooledItemList[count - 1];
                     mPooledItemList.RemoveAt(count - 1);
-                    tItem.gameObject.SetActive(true);
+                    if (!tItem.gameObject.activeSelf)
+                    {
+                        tItem.gameObject.SetActive(true);
+                    }
                 }
             }
             tItem.ItemId = mCurItemIdCount;
@@ -94,6 +102,7 @@ namespace SuperScrollView
             rf.localEulerAngles = Vector3.zero;
             LoopGridViewItem tViewItem = go.GetComponent<LoopGridViewItem>();
             tViewItem.ItemPrefabName = mPrefabName;
+            tViewItem.ItemPrefabId = mPrefabId;
             return tViewItem;
         }
         void RecycleItemReal(LoopGridViewItem item)

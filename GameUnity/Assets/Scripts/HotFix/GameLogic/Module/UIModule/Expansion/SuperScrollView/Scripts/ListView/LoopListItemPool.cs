@@ -8,6 +8,7 @@ namespace SuperScrollView
     {
         GameObject mPrefabObj;
         string mPrefabName;
+        int mPrefabId;
         int mInitCreateCount = 1;
         float mPadding = 0;
         float mStartPosOffset = 0;
@@ -23,6 +24,7 @@ namespace SuperScrollView
         {
             mPrefabObj = prefabObj;
             mPrefabName = mPrefabObj.name;
+            mPrefabId = mPrefabObj.GetInstanceID();
             mInitCreateCount = createCount;
             mPadding = padding;
             mStartPosOffset = startPosOffset;
@@ -55,7 +57,10 @@ namespace SuperScrollView
                     tItem = mTmpPooledItemList[count - 1];
                     mTmpPooledItemList.RemoveAt(count - 1);
                 }
-                tItem.gameObject.SetActive(true);
+                if (!tItem.gameObject.activeSelf)
+                {
+                    tItem.gameObject.SetActive(true);
+                }
             }
             else
             {
@@ -68,7 +73,10 @@ namespace SuperScrollView
                 {
                     tItem = mPooledItemList[count - 1];
                     mPooledItemList.RemoveAt(count - 1);
-                    tItem.gameObject.SetActive(true);
+                    if (!tItem.gameObject.activeSelf)
+                    {
+                        tItem.gameObject.SetActive(true);
+                    }
                 }
             }
             tItem.Padding = mPadding;
@@ -117,6 +125,7 @@ namespace SuperScrollView
             rf.localEulerAngles = Vector3.zero;
             LoopListViewItem2 tViewItem = go.GetComponent<LoopListViewItem2>();
             tViewItem.ItemPrefabName = mPrefabName;
+            tViewItem.ItemPrefabId = mPrefabId;
             tViewItem.StartPosOffset = mStartPosOffset;
             return tViewItem;
         }
