@@ -163,7 +163,11 @@ namespace SuperScrollView
         {
             for (int i = mItemCount; i < ItemPosMgr.mItemMaxCountPerGroup; ++i)
             {
-                mItemSizeArray[i] = 0;
+                mItemSizeArray[i] = mItemDefaultSize;
+            }
+            if (mItemCount < mDirtyBeginIndex)
+            {
+                mDirtyBeginIndex = mItemCount;
             }
         }
     }
@@ -176,6 +180,11 @@ namespace SuperScrollView
         public float mTotalSize = 0;
         public float mItemDefaultSize = 20;
         int mMaxNotEmptyGroupIndex = 0;
+
+        /// <summary>
+        /// 是否存在尚未同步到分组位置的尺寸变更。
+        /// </summary>
+        public bool IsDirty => mDirtyBeginIndex < mItemSizeGroupList.Count;
 
         public ItemPosMgr(float itemDefaultSize)
         {

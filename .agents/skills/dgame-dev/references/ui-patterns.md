@@ -170,7 +170,10 @@ AsyncAdjustItemNum(m_items, data.Count, m_tfContent, m_itemPrefab,
     updateAction: (item, index) => item.Refresh(data[index]));
 ```
 
-SuperScrollView 代码位于 `Assets/Scripts/HotFix/GameLogic/Module/UIModule/Expansion/SuperScrollView`，大量列表优先复用它。
+SuperScrollView 位于 `Assets/Scripts/HotFix/GameLogic/Module/UIModule/Expansion/SuperScrollView`，大量列表优先复用：
+
+- 通用容器直接 `CreateWidget` 创建 `UILoopListViewWidget` / `UILoopListViewWidget<T>` 或 `UILoopGridViewWidget<T>`；数据驱动且需选中态管理用 `UILoopListWidget<TItem, TData>` / `UILoopGridWidget<TItem, TData>`（Item 继承 `UILoopItemWidget` / `UILoopGridItemWidget`）。
+- 刷新优先用 `ReloadData(count, resetPos)`（无需先 `SetListItemCount(0)` 或额外 `RefreshAllShownItem`）；高频遍历缓存项用 `FillItemList(results)` 避免列表分配。
 
 ---
 
