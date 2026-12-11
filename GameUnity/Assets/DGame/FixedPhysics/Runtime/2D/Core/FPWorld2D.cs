@@ -227,6 +227,7 @@ namespace DGame.FixedPhysics
             collider.colliderId = -1;
             collider.world = null;
             collider.spatialDirty = true;
+            collider.inDirtyList = false;
             return true;
         }
 
@@ -330,6 +331,7 @@ namespace DGame.FixedPhysics
                 col.gridItemId = -1;
                 col.world = null;
                 col.spatialDirty = true;
+                col.inDirtyList = false;
             }
 
             m_colliders.Clear();
@@ -378,6 +380,10 @@ namespace DGame.FixedPhysics
             if (collider is FPCircleCollider2D circle)
             {
                 collider.gridItemId = grid.Register(collider, circle.position, circle.scaledRadius);
+            }
+            else if (collider is FPCharacterController2D character && character.shapeType == CharacterShape2D.Circle)
+            {
+                collider.gridItemId = grid.Register(collider, character.position, character.scaledHalfSize.x);
             }
             else
             {
@@ -431,11 +437,12 @@ namespace DGame.FixedPhysics
 
         internal void MarkColliderDirty(FPCollider2D collider)
         {
-            if (!ReferenceEquals(collider.world, this))
+            if (!ReferenceEquals(collider.world, this) || collider.inDirtyList)
             {
                 return;
             }
 
+            collider.inDirtyList = true;
             m_dirtyColliders.Add(collider);
         }
 
@@ -450,6 +457,7 @@ namespace DGame.FixedPhysics
             for (var i = 0; i < m_dirtyColliders.Count; i++)
             {
                 var collider = m_dirtyColliders[i];
+                collider.inDirtyList = false;
                 if (!ReferenceEquals(collider.world, this) || !collider.spatialDirty)
                 {
                     continue;
@@ -469,6 +477,10 @@ namespace DGame.FixedPhysics
             if (collider is FPCircleCollider2D circle)
             {
                 grid.UpdateCircle(collider.gridItemId, circle.position, circle.scaledRadius);
+            }
+            else if (collider is FPCharacterController2D character && character.shapeType == CharacterShape2D.Circle)
+            {
+                grid.UpdateCircle(collider.gridItemId, character.position, character.scaledHalfSize.x);
             }
             else
             {
@@ -1262,7 +1274,7 @@ namespace DGame.FixedPhysics
             return collisions.Count;
         }
 
-        /// <summary>在 XY 平面上发射 2D 射线，返回距离起点最近的命中结果。</summary>
+        /// <summary>在 XY 平面上发射 2D 射线（基于 2D DDA 网格步进，命中后实时收紧步进距离）。</summary>
         public bool Raycast(
             FixedPointVector2 origin,
             FixedPointVector2 direction,
@@ -1286,27 +1298,161 @@ namespace DGame.FixedPhysics
             }
 
             UpdateColliders();
-            var end = origin + unitDir * length;
-            var rayBounds = new FixedPointAABB2D(
-                new FixedPointVector2(FixedPointMath.Min(origin.x, end.x), FixedPointMath.Min(origin.y, end.y)),
-                new FixedPointVector2(FixedPointMath.Max(origin.x, end.x), FixedPointMath.Max(origin.y, end.y)));
-
-            var hasHit = false;
-            var bestDist = length;
+            var visitor = new RaycastGridVisitor
+            {
+                Origin = origin,
+                UnitDir = unitDir,
+                LayerMask = layerMask,
+                IncludeTrigger = includeTrigger,
+                IgnoreCollider = ignoreCollider,
+                HasHit = false,
+                BestDistance = length,
+                BestHit = default
+            };
 
             if (scope != FPSpatialQueryScope.DynamicOnly)
             {
-                RaycastInGrid(m_staticGrid, origin, unitDir, rayBounds, layerMask, includeTrigger, ignoreCollider,
-                    ref hasHit, ref bestDist, ref hit);
+                m_staticGrid.TraverseRay(origin, unitDir, visitor.BestDistance, ref visitor);
             }
 
             if (scope != FPSpatialQueryScope.StaticOnly)
             {
-                RaycastInGrid(m_dynamicGrid, origin, unitDir, rayBounds, layerMask, includeTrigger, ignoreCollider,
-                    ref hasHit, ref bestDist, ref hit);
+                m_dynamicGrid.TraverseRay(origin, unitDir, visitor.BestDistance, ref visitor);
             }
 
-            return hasHit;
+            if (visitor.HasHit)
+            {
+                hit = visitor.BestHit;
+                return true;
+            }
+
+            return false;
+        }
+
+        /// <summary>查找与指定圆形区域重叠的首个 2D 碰撞器，命中后立即早退（零堆分配，适合弹幕/技能首命中）。</summary>
+        public bool QueryFirstCircle(
+            FixedPointVector2 center,
+            FixedPoint64 radius,
+            out FPCollider2D result,
+            int layerMask = -1,
+            bool includeTrigger = false,
+            FPCollider2D ignoreCollider = null,
+            FPSpatialQueryScope scope = FPSpatialQueryScope.All)
+        {
+            result = null;
+            if (radius.RawValue < 0)
+            {
+                return false;
+            }
+
+            UpdateColliders();
+            var circle = new FixedPointCircle2D(center, radius);
+            var filter = new FirstCircleFilter(circle, layerMask, includeTrigger, ignoreCollider);
+
+            if (scope != FPSpatialQueryScope.DynamicOnly &&
+                m_staticGrid.QueryFirstCircle(center, radius, ref filter, out result))
+            {
+                return true;
+            }
+
+            if (scope != FPSpatialQueryScope.StaticOnly &&
+                m_dynamicGrid.QueryFirstCircle(center, radius, ref filter, out result))
+            {
+                return true;
+            }
+
+            return false;
+        }
+
+        /// <summary>查找与指定 2D 胶囊体重叠的首个碰撞器，命中后立即早退（零堆分配，适合高速弹道连续检测）。</summary>
+        public bool QueryFirstCapsule(
+            FixedPointCapsule2D capsule,
+            out FPCollider2D result,
+            int layerMask = -1,
+            bool includeTrigger = false,
+            FPCollider2D ignoreCollider = null,
+            FPSpatialQueryScope scope = FPSpatialQueryScope.All)
+        {
+            result = null;
+            if (capsule.radius.RawValue < 0)
+            {
+                return false;
+            }
+
+            UpdateColliders();
+            var filter = new FirstCapsuleFilter(capsule, layerMask, includeTrigger, ignoreCollider);
+
+            if (scope != FPSpatialQueryScope.DynamicOnly &&
+                m_staticGrid.QueryFirstCapsule(capsule, ref filter, out result))
+            {
+                return true;
+            }
+
+            if (scope != FPSpatialQueryScope.StaticOnly &&
+                m_dynamicGrid.QueryFirstCapsule(capsule, ref filter, out result))
+            {
+                return true;
+            }
+
+            return false;
+        }
+
+        /// <summary>在最大半径内使用螺旋扩格查找距离最近的 2D 碰撞器（零堆分配，适合大视野索敌）。</summary>
+        public bool QueryNearestCircle(
+            FixedPointVector2 center,
+            FixedPoint64 maxRadius,
+            out FPCollider2D result,
+            out FixedPoint64 distanceSqr,
+            int layerMask = -1,
+            bool includeTrigger = false,
+            FPCollider2D ignoreCollider = null,
+            FPSpatialQueryScope scope = FPSpatialQueryScope.All)
+        {
+            result = null;
+            distanceSqr = FixedPoint64.MaxValue;
+            if (maxRadius.RawValue < 0)
+            {
+                return false;
+            }
+
+            UpdateColliders();
+            var filter = new ColliderQueryFilter(layerMask, includeTrigger, ignoreCollider);
+            var found = false;
+            var bestDistSqr = FixedPoint64.MaxValue;
+            var searchRadius = maxRadius;
+
+            if (scope != FPSpatialQueryScope.DynamicOnly &&
+                m_staticGrid.QueryNearestCircle(center, searchRadius, ref filter, out var staticCol, out var staticDistSqr))
+            {
+                found = true;
+                result = staticCol;
+                bestDistSqr = staticDistSqr;
+                var shrunk = FixedPointMath.Sqrt(staticDistSqr);
+                if (shrunk < searchRadius)
+                {
+                    searchRadius = shrunk;
+                }
+            }
+
+            if (scope != FPSpatialQueryScope.StaticOnly &&
+                m_dynamicGrid.QueryNearestCircle(center, searchRadius, ref filter, out var dynCol, out var dynDistSqr))
+            {
+                if (!found ||
+                    dynDistSqr.RawValue < bestDistSqr.RawValue ||
+                    (dynDistSqr.RawValue == bestDistSqr.RawValue && dynCol.colliderId < result.colliderId))
+                {
+                    found = true;
+                    result = dynCol;
+                    bestDistSqr = dynDistSqr;
+                }
+            }
+
+            if (found)
+            {
+                distanceSqr = bestDistSqr;
+            }
+
+            return found;
         }
 
         /// <summary>在 XY 平面上扫掠圆形，返回距离起点最近的命中结果。</summary>
@@ -1474,103 +1620,200 @@ namespace DGame.FixedPhysics
             return results.Count;
         }
 
-        /// <summary>面向俯视角群体/割草场景的动态圆形 2D 轻量软分离。</summary>
+        /// <summary>面向俯视角群体/割草场景的动态圆形 2D 轻量软分离（复用底层半邻域配对访客，零列表分配）。</summary>
         public int ResolveDynamicCircleSeparation(int maxNeighborsPerUnit = 8, FixedPoint64 pushStrength = default)
         {
             UpdateColliders();
             var strength = pushStrength == default ? FixedPoint64.Half : pushStrength;
-            var resolvedPairs = 0;
-
-            for (var i = 0; i < m_colliders.Count; i++)
+            var visitor = new DynamicCircleSeparationVisitor
             {
-                var self = m_colliders[i];
-                if (!self.isDynamic || !self.enabled || self.isTrigger || self.fpTransform == null)
+                Grid = m_dynamicGrid,
+                Strength = strength,
+                ResolvedPairs = 0
+            };
+            m_dynamicGrid.ForEachSelfCirclePair(ref visitor, maxNeighborsPerUnit);
+            return visitor.ResolvedPairs;
+        }
+
+        private struct DynamicCircleSeparationVisitor : ICirclePairVisitor2D
+        {
+            public FPFlatHashGrid2D<FPCollider2D> Grid;
+            public FixedPoint64 Strength;
+            public int ResolvedPairs;
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void OnPair(
+                int entityA,
+                int entityB,
+                FixedPointVector2 delta,
+                FixedPoint64 distanceSqr,
+                FixedPoint64 radiusSum)
+            {
+                var colA = Grid.GetItem(entityA);
+                var colB = Grid.GetItem(entityB);
+                if (colA == null || colB == null || !colA.enabled || !colB.enabled ||
+                    colA.isTrigger || colB.isTrigger || colA.layer != colB.layer ||
+                    colA.fpTransform == null || colB.fpTransform == null)
                 {
-                    continue;
+                    return;
                 }
 
-                FixedPoint64 radiusA;
-                if (self is FPCircleCollider2D circleA)
+                // ForEachSelfCirclePair 允许相切（<=），严格重叠才推离
+                if (distanceSqr >= radiusSum * radiusSum)
                 {
-                    radiusA = circleA.scaledRadius;
+                    return;
                 }
-                else if (self is FPCharacterController2D charA)
+
+                FixedPointVector2 push;
+                if (distanceSqr.RawValue > FixedPointMath.Epsilon.RawValue)
                 {
-                    radiusA = charA.scaledHalfSize.x;
+                    var dist = FixedPointMath.Sqrt(distanceSqr);
+                    var scale = (radiusSum - dist) * Strength / dist;
+                    push = new FixedPointVector2(delta.x * scale, delta.y * scale);
                 }
                 else
                 {
-                    continue;
+                    push = new FixedPointVector2(radiusSum * Strength, FixedPoint64.Zero);
                 }
 
-                m_candidateBuffer.Clear();
-                m_dynamicGrid.QueryAABB(self.bounds, m_candidateBuffer);
+                // delta 由 A 指向 B，因此 A 沿 -push 退离，B 沿 +push 退离
+                colA.fpTransform.position -= push;
+                colB.fpTransform.position += push;
+                ResolvedPairs++;
+            }
+        }
 
-                var posA = self.position;
-                var handled = 0;
-                for (var j = 0; j < m_candidateBuffer.Count; j++)
+        private struct RaycastGridVisitor : IRayVisitor2D<FPCollider2D>
+        {
+            public FixedPointVector2 Origin;
+            public FixedPointVector2 UnitDir;
+            public int LayerMask;
+            public bool IncludeTrigger;
+            public FPCollider2D IgnoreCollider;
+            public bool HasHit;
+            public FixedPoint64 BestDistance;
+            public FPRaycastHit2D BestHit;
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public FixedPoint64 Visit(FPCollider2D col, FixedPoint64 currentMaxDistance)
+            {
+                if (ReferenceEquals(col, IgnoreCollider) || !MatchQueryFilter(col, LayerMask, IncludeTrigger))
                 {
-                    var other = m_candidateBuffer[j];
-                    if (other.colliderId <= self.colliderId || !other.enabled || other.isTrigger ||
-                        other.layer != self.layer || other.fpTransform == null)
-                    {
-                        continue;
-                    }
-
-                    FixedPoint64 radiusB;
-                    if (other is FPCircleCollider2D circleB)
-                    {
-                        radiusB = circleB.scaledRadius;
-                    }
-                    else if (other is FPCharacterController2D charB)
-                    {
-                        radiusB = charB.scaledHalfSize.x;
-                    }
-                    else
-                    {
-                        continue;
-                    }
-
-                    var posB = other.position;
-                    var dx = posA.x - posB.x;
-                    var dy = posA.y - posB.y;
-                    var rSum = radiusA + radiusB;
-                    if (FixedPointMath.Abs(dx) >= rSum || FixedPointMath.Abs(dy) >= rSum)
-                    {
-                        continue;
-                    }
-
-                    var sqrDist = dx * dx + dy * dy;
-                    if (sqrDist >= rSum * rSum)
-                    {
-                        continue;
-                    }
-
-                    FixedPointVector2 push;
-                    if (sqrDist.RawValue > FixedPointMath.Epsilon.RawValue)
-                    {
-                        var dist = FixedPointMath.Sqrt(sqrDist);
-                        var scale = (rSum - dist) * strength / dist;
-                        push = new FixedPointVector2(dx * scale, dy * scale);
-                    }
-                    else
-                    {
-                        push = new FixedPointVector2(rSum * strength, FixedPoint64.Zero);
-                    }
-
-                    self.fpTransform.position += push;
-                    other.fpTransform.position -= push;
-                    posA += push;
-                    handled++;
-                    resolvedPairs++;
-                    if (handled >= maxNeighborsPerUnit)
-                    {
-                        break;
-                    }
+                    return currentMaxDistance;
                 }
+
+                if (!RaycastCollider(Origin, UnitDir, currentMaxDistance, col, out var raw))
+                {
+                    return currentMaxDistance;
+                }
+
+                if (!HasHit || raw.t < BestDistance)
+                {
+                    HasHit = true;
+                    BestDistance = raw.t;
+                    BestHit = new FPRaycastHit2D(col, raw.point, raw.normal, raw.t);
+                    return raw.t;
+                }
+
+                return currentMaxDistance;
+            }
+        }
+
+        private readonly struct ColliderQueryFilter : IItemFilter2D<FPCollider2D>
+        {
+            private readonly int m_layerMask;
+            private readonly bool m_includeTrigger;
+            private readonly FPCollider2D m_ignore;
+
+            public ColliderQueryFilter(int layerMask, bool includeTrigger, FPCollider2D ignore)
+            {
+                m_layerMask = layerMask;
+                m_includeTrigger = includeTrigger;
+                m_ignore = ignore;
             }
 
-            return resolvedPairs;
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public bool Match(FPCollider2D col)
+            {
+                return !ReferenceEquals(col, m_ignore) && MatchQueryFilter(col, m_layerMask, m_includeTrigger);
+            }
+        }
+
+        private readonly struct FirstCircleFilter : IItemFilter2D<FPCollider2D>
+        {
+            private readonly FixedPointCircle2D m_circle;
+            private readonly int m_layerMask;
+            private readonly bool m_includeTrigger;
+            private readonly FPCollider2D m_ignore;
+
+            public FirstCircleFilter(FixedPointCircle2D circle, int layerMask, bool includeTrigger, FPCollider2D ignore)
+            {
+                m_circle = circle;
+                m_layerMask = layerMask;
+                m_includeTrigger = includeTrigger;
+                m_ignore = ignore;
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public bool Match(FPCollider2D col)
+            {
+                if (ReferenceEquals(col, m_ignore) || !MatchQueryFilter(col, m_layerMask, m_includeTrigger))
+                {
+                    return false;
+                }
+
+                // 圆形和 AABB 由底层网格直接完成精确检测；OBB 和胶囊在此执行精确窄相过滤
+                var shape = ResolveEffectiveShapeType(col);
+                if (shape == ColliderType2D.OBB)
+                {
+                    return FixedPointIntersection2D.OverlapsCircleAndOBB(m_circle, ((FPBoxCollider2D)col).ToOBB());
+                }
+
+                if (shape == ColliderType2D.Capsule)
+                {
+                    return FixedPointIntersection2D.OverlapsCapsuleAndCircle(ExtractCapsule(col), m_circle);
+                }
+
+                return true;
+            }
+        }
+
+        private readonly struct FirstCapsuleFilter : IItemFilter2D<FPCollider2D>
+        {
+            private readonly FixedPointCapsule2D m_capsule;
+            private readonly int m_layerMask;
+            private readonly bool m_includeTrigger;
+            private readonly FPCollider2D m_ignore;
+
+            public FirstCapsuleFilter(FixedPointCapsule2D capsule, int layerMask, bool includeTrigger, FPCollider2D ignore)
+            {
+                m_capsule = capsule;
+                m_layerMask = layerMask;
+                m_includeTrigger = includeTrigger;
+                m_ignore = ignore;
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public bool Match(FPCollider2D col)
+            {
+                if (ReferenceEquals(col, m_ignore) || !MatchQueryFilter(col, m_layerMask, m_includeTrigger))
+                {
+                    return false;
+                }
+
+                var shape = ResolveEffectiveShapeType(col);
+                if (shape == ColliderType2D.OBB)
+                {
+                    return FixedPointIntersection2D.OverlapsCapsuleAndOBB(m_capsule, ((FPBoxCollider2D)col).ToOBB());
+                }
+
+                if (shape == ColliderType2D.Capsule)
+                {
+                    return FixedPointIntersection2D.OverlapsCapsuleAndCapsule(m_capsule, ExtractCapsule(col));
+                }
+
+                return true;
+            }
         }
 
         #endregion
@@ -1751,43 +1994,6 @@ namespace DGame.FixedPhysics
                 if (TestColliderPair(queryCollider, other, out var collision))
                 {
                     collisions.Add(collision);
-                }
-            }
-        }
-
-        private void RaycastInGrid(
-            FPFlatHashGrid2D<FPCollider2D> grid,
-            FixedPointVector2 origin,
-            FixedPointVector2 unitDir,
-            FixedPointAABB2D rayBounds,
-            int layerMask,
-            bool includeTrigger,
-            FPCollider2D ignoreCollider,
-            ref bool hasHit,
-            ref FixedPoint64 bestDist,
-            ref FPRaycastHit2D bestHit)
-        {
-            m_auxCandidateBuffer.Clear();
-            grid.QueryAABB(rayBounds, m_auxCandidateBuffer);
-
-            for (var i = 0; i < m_auxCandidateBuffer.Count; i++)
-            {
-                var col = m_auxCandidateBuffer[i];
-                if (ReferenceEquals(col, ignoreCollider) || !MatchQueryFilter(col, layerMask, includeTrigger))
-                {
-                    continue;
-                }
-
-                if (!RaycastCollider(origin, unitDir, bestDist, col, out var raw))
-                {
-                    continue;
-                }
-
-                if (!hasHit || raw.t < bestDist)
-                {
-                    hasHit = true;
-                    bestDist = raw.t;
-                    bestHit = new FPRaycastHit2D(col, raw.point, raw.normal, raw.t);
                 }
             }
         }

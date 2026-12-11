@@ -884,46 +884,95 @@ namespace DGame.FixedPhysics
             out FixedPointCollision2D collision)
         {
             collision = default;
-            if (capsule.radius.RawValue < 0)
+            if (capsule.radius.RawValue < 0 || !capsule.bounds.Overlaps(box))
             {
                 return false;
             }
 
             // 退化为圆：直接走圆-AABB 求解
-            if (capsule.start == capsule.end)
+            if (capsule.start.x.RawValue == capsule.end.x.RawValue &&
+                capsule.start.y.RawValue == capsule.end.y.RawValue)
             {
                 return CircleAndAABB(new FixedPointCircle2D(capsule.start, capsule.radius), box, out collision);
             }
 
-            // 若脊线段与 AABB 直接相交，取端点与最接近盒心点中穿透最深的接触
+            // 竖直轴对齐胶囊 O(1) 快速路径（横版 2D 角色最常见形态，零线段遍历）
+            if (capsule.start.x.RawValue == capsule.end.x.RawValue)
+            {
+                var sx = capsule.start.x;
+                var minY = capsule.start.y <= capsule.end.y ? capsule.start.y : capsule.end.y;
+                var maxY = capsule.start.y <= capsule.end.y ? capsule.end.y : capsule.start.y;
+
+                if (maxY < box.min.y)
+                {
+                    return CircleAndAABB(new FixedPointCircle2D(new FixedPointVector2(sx, maxY), capsule.radius), box, out collision);
+                }
+
+                if (minY > box.max.y)
+                {
+                    return CircleAndAABB(new FixedPointCircle2D(new FixedPointVector2(sx, minY), capsule.radius), box, out collision);
+                }
+
+                var ovMin = minY >= box.min.y ? minY : box.min.y;
+                var ovMax = maxY <= box.max.y ? maxY : box.max.y;
+                var midY = (ovMin + ovMax) * FixedPoint64.Half;
+
+                if (sx < box.min.x || sx > box.max.x)
+                {
+                    return CircleAndAABB(new FixedPointCircle2D(new FixedPointVector2(sx, midY), capsule.radius), box, out collision);
+                }
+
+                // 脊线已穿入盒内：取两端与重叠中点中穿透最深的接触
+                return PickDeepestCapsuleContact(
+                    new FixedPointVector2(sx, minY),
+                    new FixedPointVector2(sx, maxY),
+                    new FixedPointVector2(sx, midY),
+                    capsule.radius,
+                    box,
+                    out collision);
+            }
+
+            // 水平轴对齐胶囊 O(1) 快速路径
+            if (capsule.start.y.RawValue == capsule.end.y.RawValue)
+            {
+                var sy = capsule.start.y;
+                var minX = capsule.start.x <= capsule.end.x ? capsule.start.x : capsule.end.x;
+                var maxX = capsule.start.x <= capsule.end.x ? capsule.end.x : capsule.start.x;
+
+                if (maxX < box.min.x)
+                {
+                    return CircleAndAABB(new FixedPointCircle2D(new FixedPointVector2(maxX, sy), capsule.radius), box, out collision);
+                }
+
+                if (minX > box.max.x)
+                {
+                    return CircleAndAABB(new FixedPointCircle2D(new FixedPointVector2(minX, sy), capsule.radius), box, out collision);
+                }
+
+                var ovMin = minX >= box.min.x ? minX : box.min.x;
+                var ovMax = maxX <= box.max.x ? maxX : box.max.x;
+                var midX = (ovMin + ovMax) * FixedPoint64.Half;
+
+                if (sy < box.min.y || sy > box.max.y)
+                {
+                    return CircleAndAABB(new FixedPointCircle2D(new FixedPointVector2(midX, sy), capsule.radius), box, out collision);
+                }
+
+                return PickDeepestCapsuleContact(
+                    new FixedPointVector2(minX, sy),
+                    new FixedPointVector2(maxX, sy),
+                    new FixedPointVector2(midX, sy),
+                    capsule.radius,
+                    box,
+                    out collision);
+            }
+
+            // 斜向胶囊：若脊线段与 AABB 直接相交，取端点与最接近盒心点中穿透最深的接触
             if (SegmentAndAABB(new FixedPointSegment2D(capsule.start, capsule.end), box, out _))
             {
-                var found = false;
-                var best = default(FixedPointCollision2D);
-                if (CircleAndAABB(new FixedPointCircle2D(capsule.start, capsule.radius), box, out var cStart))
-                {
-                    best = cStart;
-                    found = true;
-                }
-
-                if (CircleAndAABB(new FixedPointCircle2D(capsule.end, capsule.radius), box, out var cEnd) &&
-                    (!found || cEnd.depth > best.depth))
-                {
-                    best = cEnd;
-                    found = true;
-                }
-
                 var midPoint = ClosestPointOnSegment(capsule.start, capsule.end, box.center);
-                if (CircleAndAABB(new FixedPointCircle2D(midPoint, capsule.radius), box, out var cMid) &&
-                    (!found || cMid.depth > best.depth))
+                if (PickDeepestCapsuleContact(capsule.start, capsule.end, midPoint, capsule.radius, box, out collision))
                 {
-                    best = cMid;
-                    found = true;
-                }
-
-                if (found)
-                {
-                    collision = best;
                     return true;
                 }
             }
@@ -945,12 +994,53 @@ namespace DGame.FixedPhysics
             return CircleAndAABB(new FixedPointCircle2D(bestSegPoint, capsule.radius), box, out collision);
         }
 
+        private static bool PickDeepestCapsuleContact(
+            FixedPointVector2 p0,
+            FixedPointVector2 p1,
+            FixedPointVector2 pMid,
+            FixedPoint64 radius,
+            FixedPointAABB2D box,
+            out FixedPointCollision2D collision)
+        {
+            var found = false;
+            var best = default(FixedPointCollision2D);
+
+            if (CircleAndAABB(new FixedPointCircle2D(p0, radius), box, out var c0))
+            {
+                best = c0;
+                found = true;
+            }
+
+            if (CircleAndAABB(new FixedPointCircle2D(p1, radius), box, out var c1) &&
+                (!found || c1.depth > best.depth))
+            {
+                best = c1;
+                found = true;
+            }
+
+            if (CircleAndAABB(new FixedPointCircle2D(pMid, radius), box, out var cMid) &&
+                (!found || cMid.depth > best.depth))
+            {
+                best = cMid;
+                found = true;
+            }
+
+            collision = best;
+            return found;
+        }
+
         /// <summary>检测胶囊体与有向矩形是否重叠并求解接触信息（normal 由 capsule 指向 obb）。</summary>
         public static bool CapsuleAndOBB(
             FixedPointCapsule2D capsule,
             FixedPointOBB2D obb,
             out FixedPointCollision2D collision)
         {
+            if (capsule.radius.RawValue < 0 || !capsule.bounds.Overlaps(obb.ToAABB()))
+            {
+                collision = default;
+                return false;
+            }
+
             var localStart = obb.WorldToLocal(capsule.start);
             var localEnd = obb.WorldToLocal(capsule.end);
             var localBox = FixedPointAABB2D.FromCenter(s_zero, obb.halfSize);

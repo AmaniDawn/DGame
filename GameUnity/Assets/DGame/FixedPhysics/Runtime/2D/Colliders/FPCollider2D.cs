@@ -21,6 +21,7 @@ namespace DGame.FixedPhysics
         internal int gridItemId = -1;
         internal bool registeredInDynamicGrid;
         internal bool spatialDirty = true;
+        internal bool inDirtyList;
 
         /// <summary>当前所属的 2D 物理世界。</summary>
         public FPWorld2D world { get; internal set; }

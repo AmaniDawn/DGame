@@ -5,6 +5,24 @@ using DGame.FixedPoint;
 namespace DGame.FixedPhysics
 {
     /// <summary>
+    /// 2D 空间网格物品过滤器（值类型实现，零装箱、零委托分配）。
+    /// </summary>
+    public interface IItemFilter2D<T> where T : class
+    {
+        /// <summary>返回 true 表示该物品允许参与当前查询。</summary>
+        bool Match(T item);
+    }
+
+    /// <summary>
+    /// 2D DDA 射线步进访客接口（值类型实现，零装箱、支持命中后实时收紧最大步进距离）。
+    /// </summary>
+    public interface IRayVisitor2D<T> where T : class
+    {
+        /// <summary>访问候选物品，并返回更新后的最大有效距离（单调不增）。</summary>
+        FixedPoint64 Visit(T item, FixedPoint64 currentMaxDistance);
+    }
+
+    /// <summary>
     /// XY 平面上的 2D 空间哈希，使用“两趟计数排序 + 连续数组桶”构建，
     /// 每帧只在数据变化后重建一次，查询阶段零字典、零额外分配。
     /// 适用于纯 2D 游戏的大规模群体移动与邻域查询；不支持并发。
@@ -451,6 +469,14 @@ namespace DGame.FixedPhysics
         /// <summary>查询与指定 2D 胶囊体重叠的首个物品，命中后立即早退。</summary>
         public bool QueryFirstCapsule(FixedPointCapsule2D capsule, out T result, T ignoreItem = null)
         {
+            var filter = new IgnoreItemFilter2D<T>(ignoreItem);
+            return QueryFirstCapsule(capsule, ref filter, out result);
+        }
+
+        /// <summary>查询与指定 2D 胶囊体重叠且满足过滤器的首个物品，命中后立即早退。</summary>
+        public bool QueryFirstCapsule<TFilter>(FixedPointCapsule2D capsule, ref TFilter filter, out T result)
+            where TFilter : struct, IItemFilter2D<T>
+        {
             result = null;
             if (capsule.radius.RawValue < 0 || m_activeCount == 0)
             {
@@ -483,7 +509,7 @@ namespace DGame.FixedPhysics
 
                         m_visitedStamp[id] = m_queryStamp;
                         var candidate = m_items[id];
-                        if (ReferenceEquals(candidate, ignoreItem))
+                        if (!filter.Match(candidate))
                         {
                             continue;
                         }
@@ -511,7 +537,7 @@ namespace DGame.FixedPhysics
 
                 m_visitedStamp[id] = m_queryStamp;
                 var candidate = m_items[id];
-                if (ReferenceEquals(candidate, ignoreItem))
+                if (!filter.Match(candidate))
                 {
                     continue;
                 }
@@ -530,6 +556,87 @@ namespace DGame.FixedPhysics
             return false;
         }
 
+        /// <summary>查询与指定圆形区域重叠且满足过滤器的首个物品，命中后立即早退。</summary>
+        public bool QueryFirstCircle<TFilter>(
+            FixedPointVector2 center,
+            FixedPoint64 radius,
+            ref TFilter filter,
+            out T result)
+            where TFilter : struct, IItemFilter2D<T>
+        {
+            result = null;
+            if (radius.RawValue < 0 || m_activeCount == 0)
+            {
+                return false;
+            }
+
+            EnsureRebuilt();
+            BeginQuery();
+            var radiusSqr = radius * radius;
+            var queryBounds = new FixedPointCircle2D(center, radius).bounds;
+            GetCellRange(queryBounds, out var minX, out var minY, out var maxX, out var maxY);
+            for (var x = minX; x <= maxX; x++)
+            {
+                for (var y = minY; y <= maxY; y++)
+                {
+                    var cellKey = PackCellKey(x, y);
+                    var bucket = HashCell(x, y);
+                    var start = m_bucketStart[bucket];
+                    var end = m_bucketStart[bucket + 1];
+                    for (var i = start; i < end; i++)
+                    {
+                        if (m_entryCellKeys[i] != cellKey)
+                        {
+                            continue;
+                        }
+
+                        var id = m_bucketEntries[i];
+                        if (m_visitedStamp[id] == m_queryStamp)
+                        {
+                            continue;
+                        }
+
+                        m_visitedStamp[id] = m_queryStamp;
+                        var candidate = m_items[id];
+                        if (!filter.Match(candidate))
+                        {
+                            continue;
+                        }
+
+                        if (OverlapsCircle(id, center, radius, radiusSqr))
+                        {
+                            result = candidate;
+                            return true;
+                        }
+                    }
+                }
+            }
+
+            for (var i = 0; i < m_overflowItems.Count; i++)
+            {
+                var id = m_overflowItems[i];
+                if (m_visitedStamp[id] == m_queryStamp)
+                {
+                    continue;
+                }
+
+                m_visitedStamp[id] = m_queryStamp;
+                var candidate = m_items[id];
+                if (!filter.Match(candidate))
+                {
+                    continue;
+                }
+
+                if (OverlapsCircle(id, center, radius, radiusSqr))
+                {
+                    result = candidate;
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
         /// <summary>在最大半径内使用螺旋扩格查找距离最近的物品（等距按 id 较小者胜出）。</summary>
         public bool QueryNearestCircle(
             FixedPointVector2 center,
@@ -537,6 +644,19 @@ namespace DGame.FixedPhysics
             out T result,
             out FixedPoint64 distanceSqr,
             T ignoreItem = null)
+        {
+            var filter = new IgnoreItemFilter2D<T>(ignoreItem);
+            return QueryNearestCircle(center, maxRadius, ref filter, out result, out distanceSqr);
+        }
+
+        /// <summary>在最大半径内使用螺旋扩格查找满足过滤器的最近物品（等距按 id 较小者胜出）。</summary>
+        public bool QueryNearestCircle<TFilter>(
+            FixedPointVector2 center,
+            FixedPoint64 maxRadius,
+            ref TFilter filter,
+            out T result,
+            out FixedPoint64 distanceSqr)
+            where TFilter : struct, IItemFilter2D<T>
         {
             result = null;
             distanceSqr = FixedPoint64.MaxValue;
@@ -561,7 +681,7 @@ namespace DGame.FixedPhysics
                 }
 
                 m_visitedStamp[id] = m_queryStamp;
-                TryRelaxNearest(id, center, maxRadius, ignoreItem, ref found, ref bestId, ref bestDistSqr);
+                TryRelaxNearestFiltered(id, center, maxRadius, ref filter, ref found, ref bestId, ref bestDistSqr);
             }
 
             var cx0 = (int)(center.x.RawValue >> m_rawShift);
@@ -581,7 +701,7 @@ namespace DGame.FixedPhysics
                 var prevBest = bestDistSqr;
                 if (ring == 0)
                 {
-                    ScanCellNearest(cx0, cy0, center, maxRadius, ignoreItem, ref found, ref bestId, ref bestDistSqr);
+                    ScanCellNearestFiltered(cx0, cy0, center, maxRadius, ref filter, ref found, ref bestId, ref bestDistSqr);
                 }
                 else
                 {
@@ -591,14 +711,14 @@ namespace DGame.FixedPhysics
                     var top = cy0 + ring;
                     for (var x = left; x <= right; x++)
                     {
-                        ScanCellNearest(x, bottom, center, maxRadius, ignoreItem, ref found, ref bestId, ref bestDistSqr);
-                        ScanCellNearest(x, top, center, maxRadius, ignoreItem, ref found, ref bestId, ref bestDistSqr);
+                        ScanCellNearestFiltered(x, bottom, center, maxRadius, ref filter, ref found, ref bestId, ref bestDistSqr);
+                        ScanCellNearestFiltered(x, top, center, maxRadius, ref filter, ref found, ref bestId, ref bestDistSqr);
                     }
 
                     for (var y = bottom + 1; y <= top - 1; y++)
                     {
-                        ScanCellNearest(left, y, center, maxRadius, ignoreItem, ref found, ref bestId, ref bestDistSqr);
-                        ScanCellNearest(right, y, center, maxRadius, ignoreItem, ref found, ref bestId, ref bestDistSqr);
+                        ScanCellNearestFiltered(left, y, center, maxRadius, ref filter, ref found, ref bestId, ref bestDistSqr);
+                        ScanCellNearestFiltered(right, y, center, maxRadius, ref filter, ref found, ref bestId, ref bestDistSqr);
                     }
                 }
 
@@ -1005,6 +1125,139 @@ namespace DGame.FixedPhysics
             return hasHit;
         }
 
+        /// <summary>
+        /// 沿单位射线方向执行 2D DDA 网格步进，将沿途每个未访问候选交给值类型访客检测，并在访客收紧最大距离后提前终止。
+        /// </summary>
+        public void TraverseRay<TVisitor>(
+            FixedPointVector2 origin,
+            FixedPointVector2 normalizedDirection,
+            FixedPoint64 maxDistance,
+            ref TVisitor visitor)
+            where TVisitor : struct, IRayVisitor2D<T>
+        {
+            if (maxDistance.RawValue < 0 || m_activeCount == 0 ||
+                (normalizedDirection.x.RawValue == 0 && normalizedDirection.y.RawValue == 0))
+            {
+                return;
+            }
+
+            EnsureRebuilt();
+            BeginQuery();
+
+            var bestDistance = maxDistance;
+
+            // 先检查超大溢出条目，提前收紧最大步进距离
+            for (var i = 0; i < m_overflowItems.Count; i++)
+            {
+                var id = m_overflowItems[i];
+                if (m_visitedStamp[id] == m_queryStamp)
+                {
+                    continue;
+                }
+
+                m_visitedStamp[id] = m_queryStamp;
+                var nextDist = visitor.Visit(m_items[id], bestDistance);
+                if (nextDist < bestDistance)
+                {
+                    bestDistance = nextDist;
+                }
+            }
+
+            var end = new FixedPointVector2(
+                origin.x + normalizedDirection.x * bestDistance,
+                origin.y + normalizedDirection.y * bestDistance);
+            var cx = (int)(origin.x.RawValue >> m_rawShift);
+            var cy = (int)(origin.y.RawValue >> m_rawShift);
+            var endX = (int)(end.x.RawValue >> m_rawShift);
+            var endY = (int)(end.y.RawValue >> m_rawShift);
+
+            var stepX = normalizedDirection.x.RawValue > 0 ? 1 : (normalizedDirection.x.RawValue < 0 ? -1 : 0);
+            var stepY = normalizedDirection.y.RawValue > 0 ? 1 : (normalizedDirection.y.RawValue < 0 ? -1 : 0);
+
+            FixedPoint64 tMaxX;
+            FixedPoint64 tDeltaX;
+            if (stepX != 0)
+            {
+                var nextBoundaryX = FixedPoint64.FromRaw((long)(stepX > 0 ? cx + 1 : cx) << m_rawShift);
+                tMaxX = (nextBoundaryX - origin.x) / normalizedDirection.x;
+                tDeltaX = FixedPointMath.Abs(m_cellSize / normalizedDirection.x);
+            }
+            else
+            {
+                tMaxX = FixedPoint64.MaxValue;
+                tDeltaX = FixedPoint64.MaxValue;
+            }
+
+            FixedPoint64 tMaxY;
+            FixedPoint64 tDeltaY;
+            if (stepY != 0)
+            {
+                var nextBoundaryY = FixedPoint64.FromRaw((long)(stepY > 0 ? cy + 1 : cy) << m_rawShift);
+                tMaxY = (nextBoundaryY - origin.y) / normalizedDirection.y;
+                tDeltaY = FixedPointMath.Abs(m_cellSize / normalizedDirection.y);
+            }
+            else
+            {
+                tMaxY = FixedPoint64.MaxValue;
+                tDeltaY = FixedPoint64.MaxValue;
+            }
+
+            var maxSteps = Math.Abs(endX - cx) + Math.Abs(endY - cy) + 2;
+            for (var step = 0; step < maxSteps; step++)
+            {
+                var cellKey = PackCellKey(cx, cy);
+                var bucket = HashCell(cx, cy);
+                var startIdx = m_bucketStart[bucket];
+                var endIdx = m_bucketStart[bucket + 1];
+                for (var i = startIdx; i < endIdx; i++)
+                {
+                    if (m_entryCellKeys[i] != cellKey)
+                    {
+                        continue;
+                    }
+
+                    var id = m_bucketEntries[i];
+                    if (m_visitedStamp[id] == m_queryStamp)
+                    {
+                        continue;
+                    }
+
+                    m_visitedStamp[id] = m_queryStamp;
+                    var nextDist = visitor.Visit(m_items[id], bestDistance);
+                    if (nextDist < bestDistance)
+                    {
+                        bestDistance = nextDist;
+                    }
+                }
+
+                if (cx == endX && cy == endY)
+                {
+                    break;
+                }
+
+                if (tMaxX < tMaxY)
+                {
+                    if (tMaxX > bestDistance)
+                    {
+                        break;
+                    }
+
+                    cx += stepX;
+                    tMaxX = FixedPoint64.OverflowAdd(tMaxX, tDeltaX);
+                }
+                else
+                {
+                    if (tMaxY > bestDistance)
+                    {
+                        break;
+                    }
+
+                    cy += stepY;
+                    tMaxY = FixedPoint64.OverflowAdd(tMaxY, tDeltaY);
+                }
+            }
+        }
+
         private bool TestRayItem(
             int id,
             FixedPointVector2 origin,
@@ -1273,15 +1526,16 @@ namespace DGame.FixedPhysics
             return rx > ry ? rx : ry;
         }
 
-        private void ScanCellNearest(
+        private void ScanCellNearestFiltered<TFilter>(
             int cx,
             int cy,
             FixedPointVector2 center,
             FixedPoint64 maxRadius,
-            T ignoreItem,
+            ref TFilter filter,
             ref bool found,
             ref int bestId,
             ref FixedPoint64 bestDistSqr)
+            where TFilter : struct, IItemFilter2D<T>
         {
             var cellKey = PackCellKey(cx, cy);
             var bucket = HashCell(cx, cy);
@@ -1301,20 +1555,21 @@ namespace DGame.FixedPhysics
                 }
 
                 m_visitedStamp[id] = m_queryStamp;
-                TryRelaxNearest(id, center, maxRadius, ignoreItem, ref found, ref bestId, ref bestDistSqr);
+                TryRelaxNearestFiltered(id, center, maxRadius, ref filter, ref found, ref bestId, ref bestDistSqr);
             }
         }
 
-        private void TryRelaxNearest(
+        private void TryRelaxNearestFiltered<TFilter>(
             int id,
             FixedPointVector2 center,
             FixedPoint64 maxRadius,
-            T ignoreItem,
+            ref TFilter filter,
             ref bool found,
             ref int bestId,
             ref FixedPoint64 bestDistSqr)
+            where TFilter : struct, IItemFilter2D<T>
         {
-            if (ReferenceEquals(m_items[id], ignoreItem))
+            if (!filter.Match(m_items[id]))
             {
                 return;
             }
@@ -1362,6 +1617,21 @@ namespace DGame.FixedPhysics
                 found = true;
                 bestDistSqr = distSqr;
                 bestId = id;
+            }
+        }
+
+        private readonly struct IgnoreItemFilter2D<TItem> : IItemFilter2D<TItem> where TItem : class
+        {
+            private readonly TItem m_ignore;
+
+            public IgnoreItemFilter2D(TItem ignore)
+            {
+                m_ignore = ignore;
+            }
+
+            public bool Match(TItem item)
+            {
+                return !ReferenceEquals(item, m_ignore);
             }
         }
 
