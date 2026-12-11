@@ -147,8 +147,9 @@ namespace GameBattle.FixedPoint
             out FixedPointVector2 result)
         {
             FixedPoint64 dot = Dot(vector, normal);
-            result.x = vector.x - ((2f * dot) * normal.x);
-            result.y = vector.y - ((2f * dot) * normal.y);
+            FixedPoint64 twoDot = dot + dot;
+            result.x = vector.x - (twoDot * normal.x);
+            result.y = vector.y - (twoDot * normal.y);
         }
 
         /// <summary>
@@ -828,11 +829,23 @@ namespace GameBattle.FixedPoint
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void Normalize(ref FixedPointVector2 value, out FixedPointVector2 result)
         {
-            FixedPoint64 factor;
-            DistanceSquared(ref value, ref zeroVector, out factor);
-            factor = 1f / (FixedPoint64)FixedPoint64.Sqrt(factor);
-            result.x = value.x * factor;
-            result.y = value.y * factor;
+            FixedPoint64 sqrMag;
+            DistanceSquared(ref value, ref zeroVector, out sqrMag);
+            if (sqrMag.RawValue <= 0)
+            {
+                result = zeroVector;
+                return;
+            }
+
+            FixedPoint64 len = FixedPoint64.Sqrt(sqrMag);
+            if (len.RawValue <= 0)
+            {
+                result = zeroVector;
+                return;
+            }
+
+            result.x = value.x / len;
+            result.y = value.y / len;
         }
 
         /// <summary>

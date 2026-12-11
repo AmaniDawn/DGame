@@ -95,8 +95,6 @@ namespace GameBattle.FixedPoint
         /// <param name="position">有向包围盒中心。</param>
         /// <param name="halfSize">有向包围盒在三个局部轴上的半尺寸。</param>
         /// <param name="fixedPointMatrix">包含三个单位局部轴的旋转矩阵。</param>
-        /// <param name="min">有向包围盒的世界坐标 AABB 最小点，仅保留用于兼容现有调用。</param>
-        /// <param name="max">有向包围盒的世界坐标 AABB 最大点，仅保留用于兼容现有调用。</param>
         /// <returns>从有向包围盒指向胶囊体的碰撞法线及表面接触信息。</returns>
         public static FPCollision IntersectWithAACapsuleAndOBB(
             FixedPointVector3 startA,
@@ -104,9 +102,7 @@ namespace GameBattle.FixedPoint
             FixedPoint64 radiusCapsuleA,
             FixedPointVector3 position,
             FixedPointVector3 halfSize,
-            FixedPointMatrix fixedPointMatrix,
-            FixedPointVector3 min,
-            FixedPointVector3 max)
+            FixedPointMatrix fixedPointMatrix)
         {
             var axisX = new FixedPointVector3(fixedPointMatrix.M11, fixedPointMatrix.M12, fixedPointMatrix.M13);
             var axisY = new FixedPointVector3(fixedPointMatrix.M21, fixedPointMatrix.M22, fixedPointMatrix.M23);

@@ -7,6 +7,41 @@ namespace GameBattle.FixedPoint
     {
         private FixedPoint64 m_radius;
 
+        /// <summary>创建一个位于指定位置的球形碰撞器。</summary>
+        /// <param name="position">世界坐标。</param>
+        /// <param name="radius">本地半径。</param>
+        /// <param name="isDynamic">是否参与动态广相与每帧更新。</param>
+        /// <param name="layer">碰撞层。</param>
+        public static FPSphereCollider Create(
+            FixedPointVector3 position,
+            FixedPoint64 radius,
+            bool isDynamic = true,
+            int layer = 0)
+        {
+            var collider = new FPSphereCollider
+            {
+                fpTransform = new FPTransform { position = position },
+                isDynamic = isDynamic,
+                layer = layer
+            };
+            collider.radius = radius;
+            return collider;
+        }
+
+        /// <summary>创建一个位于 XZ 平面指定位置的球形碰撞器。</summary>
+        /// <param name="center">XZ 平面上的圆心。</param>
+        /// <param name="radius">本地半径。</param>
+        /// <param name="isDynamic">是否参与动态广相与每帧更新。</param>
+        /// <param name="layer">碰撞层。</param>
+        public static FPSphereCollider Create2D(
+            FixedPointVector2 center,
+            FixedPoint64 radius,
+            bool isDynamic = true,
+            int layer = 0)
+        {
+            return Create(center.ToXZ(), radius, isDynamic, layer);
+        }
+
         /// <summary>根据外部提供的本地包围盒尺寸初始化形状。</summary>
         public void InitColliderSize(FixedPointVector3 boundsSize)
         {

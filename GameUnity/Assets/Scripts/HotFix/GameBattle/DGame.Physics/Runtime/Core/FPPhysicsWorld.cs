@@ -12,7 +12,7 @@ namespace GameBattle.FixedPoint
     /// 底层采用动静分离空间索引（静态扁平 BVH + 动态 BVH 或 2D 扁平空间哈希网格），
     /// 实例会复用查询缓冲以保持零 GC 分配，因此不支持并发更新或并发查询。
     /// </remarks>
-    public class FPPhysicsWorld
+    public partial class FPPhysicsWorld
     {
         private static readonly List<WeakReference<FPPhysicsWorld>> s_activeWorlds = new();
 
@@ -480,9 +480,9 @@ namespace GameBattle.FixedPoint
                 }
 
                 var count = actor.characterColliderType == CharacterCollider.Sphere
-                    ? spatialIndex.OverlaySphereCollision(
+                    ? spatialIndex.OverlapSphereCollision(
                         actor.position, actor.scaledRadius, ref collisions, -1, true, FPSpatialQueryScope.DynamicOnly)
-                    : spatialIndex.OverlayAACapsuleCollision(
+                    : spatialIndex.OverlapAACapsuleCollision(
                         actor.startPos, actor.endPos, actor.scaledRadius, ref collisions, -1, true, FPSpatialQueryScope.DynamicOnly);
 
                 for (var j = 0; j < count; j++)
@@ -605,9 +605,9 @@ namespace GameBattle.FixedPoint
             }
 
             var count = actor.characterColliderType == CharacterCollider.Sphere
-                ? spatialIndex.OverlaySphereCollision(
+                ? spatialIndex.OverlapSphereCollision(
                     actor.position, actor.scaledRadius, ref collisions, -1, true, FPSpatialQueryScope.StaticOnly)
-                : spatialIndex.OverlayAACapsuleCollision(
+                : spatialIndex.OverlapAACapsuleCollision(
                     actor.startPos, actor.endPos, actor.scaledRadius, ref collisions, -1, true, FPSpatialQueryScope.StaticOnly);
             actor.isGround = false;
 
@@ -847,7 +847,7 @@ namespace GameBattle.FixedPoint
         public int OverlapSphere(
             FixedPointVector3 position,
             FixedPoint64 radius,
-            ref List<FPCollider> colliders,
+            List<FPCollider> colliders,
             int layerMask = -1,
             bool includeTrigger = false)
         {
@@ -865,63 +865,65 @@ namespace GameBattle.FixedPoint
         }
 
         /// <summary>检测指定胶囊体与角色控制器之间的碰撞。</summary>
-        public int OverlayCharacterWithCapsule(
+        public int OverlapCharacterWithCapsule(
             FixedPointVector3 position,
             FixedPoint64 height,
             FixedPointVector3 startPos,
             FixedPointVector3 endPos,
             FixedPoint64 radius,
-            ref List<FPCollision> collisions)
+            List<FPCollision> collisions)
         {
-            return spatialIndex.OverlayCharacterWithCapsule(position, height, startPos, endPos, radius, ref collisions);
+            return spatialIndex.OverlapCharacterWithCapsule(position, height, startPos, endPos, radius, ref collisions);
         }
 
         /// <summary>检测指定有向包围盒与碰撞器之间的碰撞（复用调用方结果列表，零堆分配）。</summary>
-        public int OverlayBoxCollision(
+        public int OverlapBoxCollision(
             FixedPointVector3 position,
             FixedPointVector3 halfSize,
             FixedPointMatrix orientation,
-            ref List<FPCollision> collisions,
+            List<FPCollision> collisions,
             int layerMask = -1,
             bool includeTrigger = false)
         {
-            return spatialIndex.OverlayBoxCollision(
+            return spatialIndex.OverlapBoxCollision(
                 position, halfSize, orientation, ref collisions, layerMask, includeTrigger);
         }
 
         /// <summary>以已有碰撞器作为查询体，通过空间索引粗检测后执行精确碰撞组合。</summary>
-        public int OverlayColliderCollision(
+        public int OverlapColliderCollision(
             FPCollider queryCollider,
-            ref List<FPCollision> collisions,
+            List<FPCollision> collisions,
             int layerMask = -1,
             bool includeTrigger = false)
         {
-            return spatialIndex.OverlayColliderCollision(queryCollider, ref collisions, layerMask, includeTrigger);
+            return spatialIndex.OverlapColliderCollision(queryCollider, ref collisions, layerMask, includeTrigger);
         }
 
         /// <summary>检测指定球体与当前物理世界中碰撞器的精确碰撞，并复用调用方提供的结果列表。</summary>
-        public int OverlaySphereCollision(
+        public int OverlapSphereCollision(
             FixedPointVector3 position,
             FixedPoint64 radius,
-            ref List<FPCollision> collisions,
+            List<FPCollision> collisions,
             int layerMask = -1,
-            bool includeTrigger = false)
+            bool includeTrigger = false,
+            FPSpatialQueryScope scope = FPSpatialQueryScope.All)
         {
-            return spatialIndex.OverlaySphereCollision(
-                position, radius, ref collisions, layerMask, includeTrigger, FPSpatialQueryScope.All);
+            return spatialIndex.OverlapSphereCollision(
+                position, radius, ref collisions, layerMask, includeTrigger, scope);
         }
 
         /// <summary>检测指定轴对齐胶囊体与当前物理世界中碰撞器的精确碰撞。</summary>
-        public int OverlayAACapsuleCollision(
+        public int OverlapAACapsuleCollision(
             FixedPointVector3 startPos,
             FixedPointVector3 endPos,
             FixedPoint64 radius,
-            ref List<FPCollision> collisions,
+            List<FPCollision> collisions,
             int layerMask = -1,
-            bool includeTrigger = false)
+            bool includeTrigger = false,
+            FPSpatialQueryScope scope = FPSpatialQueryScope.All)
         {
-            return spatialIndex.OverlayAACapsuleCollision(
-                startPos, endPos, radius, ref collisions, layerMask, includeTrigger, FPSpatialQueryScope.All);
+            return spatialIndex.OverlapAACapsuleCollision(
+                startPos, endPos, radius, ref collisions, layerMask, includeTrigger, scope);
         }
 
         /// <summary>计算点到无限直线的平方距离。</summary>
@@ -1403,7 +1405,7 @@ namespace GameBattle.FixedPoint
                 return collision;
             }
 
-            FixedPointIntersection.IntersetWithRayAndSphereFixedPoint(
+            FixedPointIntersection.IntersectWithRayAndSphereFixedPoint(
                 origin, direction, length, targetCenter, castRadius + targetRadius, out collision);
             return collision;
         }
@@ -1443,7 +1445,7 @@ namespace GameBattle.FixedPoint
                 case ColliderType.Sphere:
                 {
                     var sphere = (FPSphereCollider)collider;
-                    return FixedPointIntersection.IntersetWithRayAndSphereFixedPoint(
+                    return FixedPointIntersection.IntersectWithRayAndSphereFixedPoint(
                         origin, direction, length, sphere.position, sphere.scaledRadius, out collision);
                 }
                 case ColliderType.OBB:
@@ -1494,7 +1496,7 @@ namespace GameBattle.FixedPoint
                     var character = (FPCharacterController)collider;
                     if (character.characterColliderType == CharacterCollider.Sphere)
                     {
-                        return FixedPointIntersection.IntersetWithRayAndSphereFixedPoint(
+                        return FixedPointIntersection.IntersectWithRayAndSphereFixedPoint(
                             origin, direction, length, character.position, character.scaledRadius, out collision);
                     }
 

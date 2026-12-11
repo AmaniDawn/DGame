@@ -313,7 +313,7 @@ namespace GameBattle.FixedPoint
             }
 
             var scaledRadius = collider.scaledRadius;
-            var count = world.spatialIndex.OverlaySphereCollision(collider.position, scaledRadius, ref collisions,
+            var count = world.spatialIndex.OverlapSphereCollision(collider.position, scaledRadius, ref collisions,
                 targetLayerMask, false, FPSpatialQueryScope.StaticOnly);
             for (var i = 0; i < count; i++)
             {

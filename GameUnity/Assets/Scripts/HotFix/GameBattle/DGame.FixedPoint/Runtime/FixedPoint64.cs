@@ -840,15 +840,32 @@ namespace GameBattle.FixedPoint
             // 这正是该函数在 x86 上性能低下的原因——不过在 x64 上表现良好
             var rawIndex = FastMul(clamped, LutInterval);
             var roundedIndex = Round(rawIndex);
-            var indexError = 0; //FastSub(rawIndex, roundedIndex);
+            var indexError = FastSub(rawIndex, roundedIndex);
 
-            var nearestValue =
-                new FixedPoint64(SinLut[flipHorizontal ? SinLut.Length - 1 - (int)roundedIndex : (int)roundedIndex]);
-            var secondNearestValue =
-                new FixedPoint64(SinLut[
-                    flipHorizontal
-                        ? SinLut.Length - 1 - (int)roundedIndex - Sign(indexError)
-                        : (int)roundedIndex + Sign(indexError)]);
+            var nearestIdx = flipHorizontal ? SinLut.Length - 1 - (int)roundedIndex : (int)roundedIndex;
+            if (nearestIdx < 0)
+            {
+                nearestIdx = 0;
+            }
+            else if (nearestIdx >= SinLut.Length)
+            {
+                nearestIdx = SinLut.Length - 1;
+            }
+
+            var secondIdx = flipHorizontal
+                ? nearestIdx - Sign(indexError)
+                : nearestIdx + Sign(indexError);
+            if (secondIdx < 0)
+            {
+                secondIdx = 0;
+            }
+            else if (secondIdx >= SinLut.Length)
+            {
+                secondIdx = SinLut.Length - 1;
+            }
+
+            var nearestValue = new FixedPoint64(SinLut[nearestIdx]);
+            var secondNearestValue = new FixedPoint64(SinLut[secondIdx]);
 
             var delta = FastMul(indexError, FastAbs(FastSub(nearestValue, secondNearestValue))).rawValue;
             var interpolatedValue = nearestValue.rawValue + (flipHorizontal ? -delta : delta);

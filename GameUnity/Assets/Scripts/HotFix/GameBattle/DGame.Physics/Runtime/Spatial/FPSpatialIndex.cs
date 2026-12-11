@@ -7,7 +7,7 @@ namespace GameBattle.FixedPoint
     /// <summary>
     /// 空间查询的静/动态层过滤范围。
     /// </summary>
-    internal enum FPSpatialQueryScope : byte
+    public enum FPSpatialQueryScope : byte
     {
         All = 0,
         StaticOnly = 1,
@@ -522,7 +522,7 @@ namespace GameBattle.FixedPoint
             }
         }
 
-        private struct OverlaySphereCollisionVisitor : IFPColliderVisitor
+        private struct OverlapSphereCollisionVisitor : IFPColliderVisitor
         {
             public FPSpatialIndex Owner;
             public FixedPointVector3 Center;
@@ -553,7 +553,7 @@ namespace GameBattle.FixedPoint
             }
         }
 
-        private struct OverlayAACapsuleVisitor : IFPColliderVisitor
+        private struct OverlapAACapsuleVisitor : IFPColliderVisitor
         {
             public FPSpatialIndex Owner;
             public FixedPointVector3 StartPos;
@@ -585,7 +585,7 @@ namespace GameBattle.FixedPoint
             }
         }
 
-        private struct OverlayBoxVisitor : IFPColliderVisitor
+        private struct OverlapBoxVisitor : IFPColliderVisitor
         {
             public FPSpatialIndex Owner;
             public FixedPointVector3 Position;
@@ -610,7 +610,7 @@ namespace GameBattle.FixedPoint
             }
         }
 
-        private struct OverlayColliderVisitor : IFPColliderVisitor
+        private struct OverlapColliderVisitor : IFPColliderVisitor
         {
             public FPSpatialIndex Owner;
             public FPCollider QueryCollider;
@@ -641,7 +641,7 @@ namespace GameBattle.FixedPoint
             }
         }
 
-        private struct OverlayCharacterCapsuleVisitor : IFPColliderVisitor
+        private struct OverlapCharacterCapsuleVisitor : IFPColliderVisitor
         {
             public FixedPointVector3 StartPos;
             public FixedPointVector3 EndPos;
@@ -727,7 +727,7 @@ namespace GameBattle.FixedPoint
             return visitor.Count;
         }
 
-        public int OverlaySphereCollision(
+        public int OverlapSphereCollision(
             FixedPointVector3 position,
             FixedPoint64 radius,
             ref List<FPCollision> collisions,
@@ -738,7 +738,7 @@ namespace GameBattle.FixedPoint
             var radiusVec = new FixedPointVector3(radius, radius, radius);
             var qMin = position - radiusVec;
             var qMax = position + radiusVec;
-            var visitor = new OverlaySphereCollisionVisitor
+            var visitor = new OverlapSphereCollisionVisitor
             {
                 Owner = this,
                 Center = position,
@@ -750,7 +750,7 @@ namespace GameBattle.FixedPoint
             return visitor.Count;
         }
 
-        public int OverlayAACapsuleCollision(
+        public int OverlapAACapsuleCollision(
             FixedPointVector3 startPos,
             FixedPointVector3 endPos,
             FixedPoint64 radius,
@@ -762,7 +762,7 @@ namespace GameBattle.FixedPoint
             var radiusVec = new FixedPointVector3(radius, radius, radius);
             var qMin = FixedPointVector3.Min(startPos, endPos) - radiusVec;
             var qMax = FixedPointVector3.Max(startPos, endPos) + radiusVec;
-            var visitor = new OverlayAACapsuleVisitor
+            var visitor = new OverlapAACapsuleVisitor
             {
                 Owner = this,
                 StartPos = startPos,
@@ -775,7 +775,7 @@ namespace GameBattle.FixedPoint
             return visitor.Count;
         }
 
-        public int OverlayBoxCollision(
+        public int OverlapBoxCollision(
             FixedPointVector3 position,
             FixedPointVector3 halfSize,
             FixedPointMatrix orientation,
@@ -785,7 +785,7 @@ namespace GameBattle.FixedPoint
         {
             collisions.Clear();
             ComputeObbWorldBounds(position, halfSize, orientation, out var qMin, out var qMax);
-            var visitor = new OverlayBoxVisitor
+            var visitor = new OverlapBoxVisitor
             {
                 Owner = this,
                 Position = position,
@@ -799,7 +799,7 @@ namespace GameBattle.FixedPoint
             return collisions.Count;
         }
 
-        public int OverlayColliderCollision(
+        public int OverlapColliderCollision(
             FPCollider queryCollider,
             ref List<FPCollision> collisions,
             int layerMask = -1,
@@ -819,7 +819,7 @@ namespace GameBattle.FixedPoint
 
             var qMin = queryCollider.min;
             var qMax = queryCollider.max;
-            var visitor = new OverlayColliderVisitor
+            var visitor = new OverlapColliderVisitor
             {
                 Owner = this,
                 QueryCollider = queryCollider,
@@ -830,7 +830,7 @@ namespace GameBattle.FixedPoint
             return visitor.Count;
         }
 
-        public int OverlayCharacterWithCapsule(
+        public int OverlapCharacterWithCapsule(
             FixedPointVector3 position,
             FixedPoint64 height,
             FixedPointVector3 startPos,
@@ -842,7 +842,7 @@ namespace GameBattle.FixedPoint
             var boundVec = new FixedPointVector3(bound, bound, bound);
             var qMin = position - boundVec;
             var qMax = position + boundVec;
-            var visitor = new OverlayCharacterCapsuleVisitor
+            var visitor = new OverlapCharacterCapsuleVisitor
             {
                 StartPos = startPos,
                 EndPos = endPos,
@@ -1040,7 +1040,7 @@ namespace GameBattle.FixedPoint
                     var obb = (FPBoxCollider)target;
                     collision = FixedPointIntersection.IntersectWithAACapsuleAndOBB(
                         startPos, endPos, radius, obb.position, obb.halfSize,
-                        obb.fpTransform.fixedPointMatrix, obb.min, obb.max);
+                        obb.fpTransform.fixedPointMatrix);
                     return true;
                 }
                 case ColliderType.Capsule:
@@ -1132,7 +1132,7 @@ namespace GameBattle.FixedPoint
                     var cap = (FPAACapsuleCollider)target;
                     collision = FixedPointIntersection.IntersectWithAACapsuleAndOBB(
                         cap.startPos, cap.endPos, cap.scaledRadius,
-                        position, halfSize, orientation, cap.min, cap.max);
+                        position, halfSize, orientation);
                     FlipCollision(ref collision);
                     return true;
                 }
@@ -1144,7 +1144,7 @@ namespace GameBattle.FixedPoint
                             cc.position, cc.scaledRadius, position, halfSize, orientation)
                         : FixedPointIntersection.IntersectWithAACapsuleAndOBB(
                             cc.startPos, cc.endPos, cc.scaledRadius,
-                            position, halfSize, orientation, cc.min, cc.max);
+                            position, halfSize, orientation);
                     FlipCollision(ref collision);
                     return true;
                 }
@@ -1295,8 +1295,7 @@ namespace GameBattle.FixedPoint
             {
                 collision = FixedPointIntersection.IntersectWithAACapsuleAndOBB(
                     activeStart, activeEnd, activeRadius,
-                    targetObb.position, targetObb.halfSize, targetObb.fpTransform.fixedPointMatrix,
-                    targetObb.min, targetObb.max);
+                    targetObb.position, targetObb.halfSize, targetObb.fpTransform.fixedPointMatrix);
                 return true;
             }
 
@@ -1304,8 +1303,7 @@ namespace GameBattle.FixedPoint
             {
                 collision = FixedPointIntersection.IntersectWithAACapsuleAndOBB(
                     targetStart, targetEnd, targetRadius,
-                    activeObb.position, activeObb.halfSize, activeObb.fpTransform.fixedPointMatrix,
-                    activeObb.min, activeObb.max);
+                    activeObb.position, activeObb.halfSize, activeObb.fpTransform.fixedPointMatrix);
                 FlipCollision(ref collision);
                 return true;
             }

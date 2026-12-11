@@ -23,7 +23,22 @@ namespace GameBattle.FixedPoint
             FixedPoint64 radius1)
         {
             var radiusSum = radius + radius1;
-            return (point - point1).sqrMagnitude <= radiusSum * radiusSum;
+            if (radiusSum.RawValue < 0)
+            {
+                return false;
+            }
+
+            var dx = point.x - point1.x;
+            var dy = point.y - point1.y;
+            var dz = point.z - point1.z;
+            if (FixedPointMath.Abs(dx) > radiusSum ||
+                FixedPointMath.Abs(dy) > radiusSum ||
+                FixedPointMath.Abs(dz) > radiusSum)
+            {
+                return false;
+            }
+
+            return dx * dx + dy * dy + dz * dz <= radiusSum * radiusSum;
         }
 
         /// <summary>判断球体是否完全位于轴对齐包围盒内部。</summary>
@@ -56,8 +71,23 @@ namespace GameBattle.FixedPoint
             FixedPointVector3 min,
             FixedPointVector3 max)
         {
+            if (radius.RawValue < 0)
+            {
+                return false;
+            }
+
             var closestPoint = ClosestPointWithPointAndAABB(center, min, max);
-            return (closestPoint - center).sqrMagnitude <= radius * radius;
+            var dx = closestPoint.x - center.x;
+            var dy = closestPoint.y - center.y;
+            var dz = closestPoint.z - center.z;
+            if (FixedPointMath.Abs(dx) > radius ||
+                FixedPointMath.Abs(dy) > radius ||
+                FixedPointMath.Abs(dz) > radius)
+            {
+                return false;
+            }
+
+            return dx * dx + dy * dy + dz * dz <= radius * radius;
         }
 
         /// <summary>检测球体与轴对齐包围盒的重叠并计算接触信息。</summary>
@@ -73,8 +103,20 @@ namespace GameBattle.FixedPoint
             FixedPointVector3 max)
         {
             var collision = new FPCollision();
+            if (radius.RawValue < 0)
+            {
+                return collision;
+            }
+
             var closestPoint = ClosestPointWithPointAndAABB(center, min, max);
             var separation = center - closestPoint;
+            if (FixedPointMath.Abs(separation.x) > radius ||
+                FixedPointMath.Abs(separation.y) > radius ||
+                FixedPointMath.Abs(separation.z) > radius)
+            {
+                return collision;
+            }
+
             var distanceSquared = separation.sqrMagnitude;
             FixedPointVector3 normal;
             FixedPoint64 penetration;
@@ -139,8 +181,20 @@ namespace GameBattle.FixedPoint
             FixedPointMatrix orientation)
         {
             var collision = new FPCollision();
+            if (radius.RawValue < 0)
+            {
+                return collision;
+            }
+
             var closestPoint = ClosestPointWithPointAndOBB(center, position, halfSize, orientation);
             var separation = center - closestPoint;
+            if (FixedPointMath.Abs(separation.x) > radius ||
+                FixedPointMath.Abs(separation.y) > radius ||
+                FixedPointMath.Abs(separation.z) > radius)
+            {
+                return collision;
+            }
+
             var distanceSquared = separation.sqrMagnitude;
             FixedPointVector3 normal;
             FixedPoint64 penetration;
@@ -192,9 +246,21 @@ namespace GameBattle.FixedPoint
             FixedPoint64 targetRadius)
         {
             var collision = new FPCollision();
-            var offset = point - target;
-            var distanceSquared = offset.sqrMagnitude;
             var radiusSum = radius + targetRadius;
+            if (radiusSum.RawValue < 0)
+            {
+                return collision;
+            }
+
+            var offset = point - target;
+            if (FixedPointMath.Abs(offset.x) > radiusSum ||
+                FixedPointMath.Abs(offset.y) > radiusSum ||
+                FixedPointMath.Abs(offset.z) > radiusSum)
+            {
+                return collision;
+            }
+
+            var distanceSquared = offset.sqrMagnitude;
 
             if (distanceSquared > radiusSum * radiusSum)
             {

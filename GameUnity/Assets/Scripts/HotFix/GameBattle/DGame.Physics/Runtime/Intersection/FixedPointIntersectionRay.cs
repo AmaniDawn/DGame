@@ -598,7 +598,15 @@ namespace GameBattle.FixedPoint
             bestNormal = edgeCollision.normal;
         }
 
-        private static bool IntersectRayAndSphereFixedPoint(
+        /// <summary>检测有限射线与球体的相交。</summary>
+        /// <param name="origin">射线起点。</param>
+        /// <param name="direct">射线方向。</param>
+        /// <param name="length">最大检测距离。</param>
+        /// <param name="center">球心。</param>
+        /// <param name="radius">球半径。</param>
+        /// <param name="intersection">命中信息。</param>
+        /// <returns>有限射线从球体外部命中球面时返回 <see langword="true"/>；起点在球内时不命中。</returns>
+        public static bool IntersectWithRayAndSphereFixedPoint(
             FixedPointVector3 origin,
             FixedPointVector3 direct,
             FixedPoint64 length,
@@ -650,32 +658,6 @@ namespace GameBattle.FixedPoint
                 intersection.outsidePoint = origin + normalizedDirection * farDistance;
             }
             return true;
-        }
-
-        /// <summary>检测有限射线与球体的相交。</summary>
-        /// <remarks>方法名中的 <c>Interset</c> 是历史公开 API 拼写，为兼容现有调用而保留。</remarks>
-        /// <param name="origin">射线起点。</param>
-        /// <param name="direct">射线方向。</param>
-        /// <param name="length">最大检测距离。</param>
-        /// <param name="center">球心。</param>
-        /// <param name="radius">球半径。</param>
-        /// <param name="intersection">命中信息。</param>
-        /// <returns>有限射线从球体外部命中球面时返回 <see langword="true"/>；起点在球内时不命中。</returns>
-        public static bool IntersetWithRayAndSphereFixedPoint(
-            FixedPointVector3 origin,
-            FixedPointVector3 direct,
-            FixedPoint64 length,
-            FixedPointVector3 center,
-            FixedPoint64 radius,
-            out FPCollision intersection)
-        {
-            return IntersectRayAndSphereFixedPoint(
-                origin,
-                direct,
-                length,
-                center,
-                radius,
-                out intersection);
         }
 
         /// <summary>使用分离区间算法计算无限直线与轴对齐包围盒的参数区间。</summary>

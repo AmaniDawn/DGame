@@ -238,7 +238,7 @@ namespace GameBattle.FixedPoint
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static FixedPoint64 Ceiling(FixedPoint64 value)
         {
-            return value;
+            return FixedPoint64.Ceiling(value);
         }
 
         /// <summary>
@@ -369,6 +369,56 @@ namespace GameBattle.FixedPoint
         public static FixedPoint64 Lerp(FixedPoint64 value1, FixedPoint64 value2, FixedPoint64 amount)
         {
             return value1 + (value2 - value1) * amount;
+        }
+
+        /// <summary>
+        /// 将数值限制到 [0, 1] 区间。
+        /// </summary>
+        /// <param name="value">待限制的数值。</param>
+        /// <returns>限制后的数值。</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static FixedPoint64 Clamp01(FixedPoint64 value)
+        {
+            return Clamp(value, FixedPoint64.Zero, FixedPoint64.One);
+        }
+
+        /// <summary>
+        /// 以指定最大步长把当前值向目标值移动。
+        /// </summary>
+        /// <param name="current">当前值。</param>
+        /// <param name="target">目标值。</param>
+        /// <param name="maxDelta">单次允许移动的最大距离，取绝对值。</param>
+        /// <returns>移动后的数值。</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static FixedPoint64 MoveTowards(FixedPoint64 current, FixedPoint64 target, FixedPoint64 maxDelta)
+        {
+            var delta = target - current;
+            var distance = delta < FixedPoint64.Zero ? -delta : delta;
+            var step = maxDelta < FixedPoint64.Zero ? -maxDelta : maxDelta;
+            if (distance <= step)
+            {
+                return target;
+            }
+
+            return current + (delta > FixedPoint64.Zero ? step : -step);
+        }
+
+        /// <summary>
+        /// 判断两个数值是否在默认容差内近似相等。
+        /// </summary>
+        /// <param name="value1">第一个数值。</param>
+        /// <param name="value2">第二个数值。</param>
+        /// <returns>差值不超过 <see cref="FixedPoint64.EN3"/> 时返回 true。</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool Approximately(FixedPoint64 value1, FixedPoint64 value2)
+        {
+            var diff = value1 - value2;
+            if (diff < FixedPoint64.Zero)
+            {
+                diff = -diff;
+            }
+
+            return diff <= FixedPoint64.EN3;
         }
 
         /// <summary>
