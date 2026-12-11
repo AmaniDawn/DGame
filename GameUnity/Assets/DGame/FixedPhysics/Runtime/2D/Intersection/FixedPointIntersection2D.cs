@@ -877,6 +877,98 @@ namespace DGame.FixedPhysics
                 out collision);
         }
 
+        /// <summary>检测胶囊体与轴对齐包围盒是否重叠并求解接触信息（normal 由 capsule 指向 box）。</summary>
+        public static bool CapsuleAndAABB(
+            FixedPointCapsule2D capsule,
+            FixedPointAABB2D box,
+            out FixedPointCollision2D collision)
+        {
+            collision = default;
+            if (capsule.radius.RawValue < 0)
+            {
+                return false;
+            }
+
+            // 退化为圆：直接走圆-AABB 求解
+            if (capsule.start == capsule.end)
+            {
+                return CircleAndAABB(new FixedPointCircle2D(capsule.start, capsule.radius), box, out collision);
+            }
+
+            // 若脊线段与 AABB 直接相交，取端点与最接近盒心点中穿透最深的接触
+            if (SegmentAndAABB(new FixedPointSegment2D(capsule.start, capsule.end), box, out _))
+            {
+                var found = false;
+                var best = default(FixedPointCollision2D);
+                if (CircleAndAABB(new FixedPointCircle2D(capsule.start, capsule.radius), box, out var cStart))
+                {
+                    best = cStart;
+                    found = true;
+                }
+
+                if (CircleAndAABB(new FixedPointCircle2D(capsule.end, capsule.radius), box, out var cEnd) &&
+                    (!found || cEnd.depth > best.depth))
+                {
+                    best = cEnd;
+                    found = true;
+                }
+
+                var midPoint = ClosestPointOnSegment(capsule.start, capsule.end, box.center);
+                if (CircleAndAABB(new FixedPointCircle2D(midPoint, capsule.radius), box, out var cMid) &&
+                    (!found || cMid.depth > best.depth))
+                {
+                    best = cMid;
+                    found = true;
+                }
+
+                if (found)
+                {
+                    collision = best;
+                    return true;
+                }
+            }
+
+            // 脊线段位于 AABB 外部：最近点必落在四条盒边之一
+            var v00 = box.min;
+            var v10 = new FixedPointVector2(box.max.x, box.min.y);
+            var v11 = box.max;
+            var v01 = new FixedPointVector2(box.min.x, box.max.y);
+
+            var bestSegPoint = capsule.start;
+            var bestDistSqr = FixedPoint64.MaxValue;
+
+            EvaluateSegmentToEdge(capsule.start, capsule.end, v00, v10, ref bestSegPoint, ref bestDistSqr);
+            EvaluateSegmentToEdge(capsule.start, capsule.end, v10, v11, ref bestSegPoint, ref bestDistSqr);
+            EvaluateSegmentToEdge(capsule.start, capsule.end, v11, v01, ref bestSegPoint, ref bestDistSqr);
+            EvaluateSegmentToEdge(capsule.start, capsule.end, v01, v00, ref bestSegPoint, ref bestDistSqr);
+
+            return CircleAndAABB(new FixedPointCircle2D(bestSegPoint, capsule.radius), box, out collision);
+        }
+
+        /// <summary>检测胶囊体与有向矩形是否重叠并求解接触信息（normal 由 capsule 指向 obb）。</summary>
+        public static bool CapsuleAndOBB(
+            FixedPointCapsule2D capsule,
+            FixedPointOBB2D obb,
+            out FixedPointCollision2D collision)
+        {
+            var localStart = obb.WorldToLocal(capsule.start);
+            var localEnd = obb.WorldToLocal(capsule.end);
+            var localBox = FixedPointAABB2D.FromCenter(s_zero, obb.halfSize);
+            if (!CapsuleAndAABB(new FixedPointCapsule2D(localStart, localEnd, capsule.radius), localBox, out var localCollision))
+            {
+                collision = default;
+                return false;
+            }
+
+            var ax = obb.axisX;
+            collision = localCollision;
+            collision.normal = new FixedPointVector2(
+                ax.x * localCollision.normal.x - ax.y * localCollision.normal.y,
+                ax.y * localCollision.normal.x + ax.x * localCollision.normal.y);
+            collision.point = obb.LocalToWorld(localCollision.point);
+            return true;
+        }
+
         #endregion
 
         #region 射线与线段相交检测（direction 须为单位向量，normal 为表面外法线）
@@ -1300,9 +1392,206 @@ namespace DGame.FixedPhysics
             return true;
         }
 
+        /// <summary>
+        /// 射线与 2D 胶囊体相交检测。
+        /// 约定：<paramref name="direction"/> 须为单位向量且 <paramref name="length"/> &gt;= 0；
+        /// 命中时 <see cref="FixedPointCollision2D.normal"/> 为胶囊表面外法线（起点在胶囊内时为 <c>-direction</c>）。
+        /// </summary>
+        public static bool RayAndCapsule(
+            FixedPointVector2 origin,
+            FixedPointVector2 direction,
+            FixedPoint64 length,
+            FixedPointCapsule2D capsule,
+            out FixedPointCollision2D collision)
+        {
+            collision = default;
+            if (length.RawValue < 0 || capsule.radius.RawValue < 0 ||
+                (direction.x.RawValue == 0 && direction.y.RawValue == 0))
+            {
+                return false;
+            }
+
+            var spine = capsule.end - capsule.start;
+            var axisX = SafeNormalize(spine, out var segLen);
+            if (segLen.RawValue <= 0)
+            {
+                return RayAndCircle(origin, direction, length, new FixedPointCircle2D(capsule.start, capsule.radius), out collision);
+            }
+
+            // 起点在胶囊内部直接命中
+            var closestToOrigin = ClosestPointOnSegment(capsule.start, capsule.end, origin);
+            var odx = origin.x - closestToOrigin.x;
+            var ody = origin.y - closestToOrigin.y;
+            if (FixedPointMath.Abs(odx) <= capsule.radius && FixedPointMath.Abs(ody) <= capsule.radius &&
+                odx * odx + ody * ody <= capsule.radius * capsule.radius)
+            {
+                collision.hit = true;
+                collision.t = FixedPoint64.Zero;
+                collision.point = origin;
+                collision.normal = -direction;
+                return true;
+            }
+
+            var center = (capsule.start + capsule.end) * FixedPoint64.Half;
+            var halfLen = segLen * FixedPoint64.Half;
+
+            // 转换到以胶囊中点为原点、脊线为 +X 轴的局部空间
+            var relX = origin.x - center.x;
+            var relY = origin.y - center.y;
+            var localOrigin = new FixedPointVector2(
+                relX * axisX.x + relY * axisX.y,
+                -relX * axisX.y + relY * axisX.x);
+            var localDir = new FixedPointVector2(
+                direction.x * axisX.x + direction.y * axisX.y,
+                -direction.x * axisX.y + direction.y * axisX.x);
+
+            var hasHit = false;
+            var bestT = length;
+            var bestLocalPoint = s_zero;
+            var bestLocalNormal = s_zero;
+
+            // 1. 两条平行直边（y = ±radius, x ∈ [-halfLen, +halfLen]）
+            if (localDir.y.RawValue != 0)
+            {
+                var sideY = localDir.y.RawValue < 0 ? capsule.radius : -capsule.radius;
+                var tSide = (sideY - localOrigin.y) / localDir.y;
+                if (tSide.RawValue >= 0 && tSide <= bestT)
+                {
+                    var hitX = localOrigin.x + localDir.x * tSide;
+                    if (hitX >= -halfLen && hitX <= halfLen)
+                    {
+                        hasHit = true;
+                        bestT = tSide;
+                        bestLocalPoint = new FixedPointVector2(hitX, sideY);
+                        bestLocalNormal = new FixedPointVector2(
+                            FixedPoint64.Zero,
+                            sideY.RawValue >= 0 ? FixedPoint64.One : -FixedPoint64.One);
+                    }
+                }
+            }
+
+            // 2. 左右两个端帽圆
+            var leftCenter = new FixedPointVector2(-halfLen, FixedPoint64.Zero);
+            if (RayAndCircle(localOrigin, localDir, bestT, new FixedPointCircle2D(leftCenter, capsule.radius), out var leftHit) &&
+                (!hasHit || leftHit.t < bestT))
+            {
+                hasHit = true;
+                bestT = leftHit.t;
+                bestLocalPoint = leftHit.point;
+                bestLocalNormal = leftHit.normal;
+            }
+
+            var rightCenter = new FixedPointVector2(halfLen, FixedPoint64.Zero);
+            if (RayAndCircle(localOrigin, localDir, bestT, new FixedPointCircle2D(rightCenter, capsule.radius), out var rightHit) &&
+                (!hasHit || rightHit.t < bestT))
+            {
+                hasHit = true;
+                bestT = rightHit.t;
+                bestLocalPoint = rightHit.point;
+                bestLocalNormal = rightHit.normal;
+            }
+
+            if (!hasHit)
+            {
+                return false;
+            }
+
+            collision.hit = true;
+            collision.t = bestT;
+            collision.normal = new FixedPointVector2(
+                axisX.x * bestLocalNormal.x - axisX.y * bestLocalNormal.y,
+                axisX.y * bestLocalNormal.x + axisX.x * bestLocalNormal.y);
+            collision.point = new FixedPointVector2(
+                center.x + axisX.x * bestLocalPoint.x - axisX.y * bestLocalPoint.y,
+                center.y + axisX.y * bestLocalPoint.x + axisX.x * bestLocalPoint.y);
+            return true;
+        }
+
+        /// <summary>线段与 2D 胶囊体相交检测。</summary>
+        public static bool SegmentAndCapsule(
+            FixedPointSegment2D segment,
+            FixedPointCapsule2D capsule,
+            out FixedPointCollision2D collision)
+        {
+            var dir = SafeNormalize(segment.end - segment.start, out var length);
+            if (length.RawValue == 0)
+            {
+                var closest = ClosestPointOnSegment(capsule.start, capsule.end, segment.start);
+                var dx = segment.start.x - closest.x;
+                var dy = segment.start.y - closest.y;
+                if (FixedPointMath.Abs(dx) <= capsule.radius && FixedPointMath.Abs(dy) <= capsule.radius &&
+                    dx * dx + dy * dy <= capsule.radius * capsule.radius)
+                {
+                    collision = new FixedPointCollision2D
+                    {
+                        hit = true,
+                        point = segment.start,
+                        normal = SafeNormalize(segment.start - closest, out _),
+                        t = FixedPoint64.Zero
+                    };
+                    return true;
+                }
+
+                collision = default;
+                return false;
+            }
+
+            return RayAndCapsule(segment.start, dir, length, capsule, out collision);
+        }
+
+        /// <summary>
+        /// 圆形扫掠与 2D 胶囊体相交检测（精确 Minkowski 和，等价于射线命中膨胀半径后的胶囊）。
+        /// </summary>
+        public static bool SweepCircleAndCapsule(
+            FixedPointVector2 origin,
+            FixedPoint64 radius,
+            FixedPointVector2 direction,
+            FixedPoint64 length,
+            FixedPointCapsule2D capsule,
+            out FixedPointCollision2D collision)
+        {
+            collision = default;
+            if (radius.RawValue < 0 || capsule.radius.RawValue < 0 || length.RawValue < 0 ||
+                (direction.x.RawValue == 0 && direction.y.RawValue == 0))
+            {
+                return false;
+            }
+
+            var expanded = new FixedPointCapsule2D(capsule.start, capsule.end, capsule.radius + radius);
+            if (!RayAndCapsule(origin, direction, length, expanded, out var hit))
+            {
+                return false;
+            }
+
+            collision.hit = true;
+            collision.t = hit.t;
+            collision.normal = hit.normal;
+            collision.point = hit.point - hit.normal * radius;
+            return true;
+        }
+
         #endregion
 
         #region 内部几何辅助
+
+        private static void EvaluateSegmentToEdge(
+            FixedPointVector2 segStart,
+            FixedPointVector2 segEnd,
+            FixedPointVector2 edgeStart,
+            FixedPointVector2 edgeEnd,
+            ref FixedPointVector2 bestSegPoint,
+            ref FixedPoint64 bestDistSqr)
+        {
+            ClosestPointsBetweenSegments(segStart, segEnd, edgeStart, edgeEnd, out var pSeg, out var pEdge);
+            var dx = pEdge.x - pSeg.x;
+            var dy = pEdge.y - pSeg.y;
+            var distSqr = dx * dx + dy * dy;
+            if (distSqr < bestDistSqr)
+            {
+                bestDistSqr = distSqr;
+                bestSegPoint = pSeg;
+            }
+        }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static bool IsVectorInSectorCone(
