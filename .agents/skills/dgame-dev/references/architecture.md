@@ -42,6 +42,8 @@
 | `DGame.Runtime` | `GameUnity/Assets/DGame/Runtime` | 否 | 框架运行时、模块、通用工具 |
 | `DGame.Editor` | `GameUnity/Assets/DGame/Editor` | 否 | 编辑器工具、打包工具、Inspector |
 | `DGame.AOT` | `GameUnity/Assets/DGame.AOT` | 否 | AOT 流程、资源更新、热更 DLL 加载 |
+| `DGame.FixedPoint` | `GameUnity/Assets/DGame/FixedPoint` | 否 | 纯逻辑定点数学，无引擎依赖 |
+| `DGame.FixedPhysics` | `GameUnity/Assets/DGame/FixedPhysics` | 否 | 纯逻辑 2D/3D 确定性物理，无引擎依赖 |
 | `GameProto` | `GameUnity/Assets/Scripts/HotFix/GameProto` | 是 | Luban 生成代码和 `ConfigSystem` |
 | `GameLogic` | `GameUnity/Assets/Scripts/HotFix/GameLogic` | 是 | 主热更业务、UI、业务模块 |
 | `GameBattle` | `GameUnity/Assets/Scripts/HotFix/GameBattle` | 是 | 战斗域逻辑 |
@@ -49,6 +51,8 @@
 **约束**：
 - `GameLogic` 可依赖 `GameProto` 和 `DGame.Runtime`。
 - `DGame.Runtime` 只提供框架能力，不引用任何热更业务程序集。
+- `DGame.FixedPoint` 无程序集引用；`DGame.FixedPhysics` 只引用 `DGame.FixedPoint`；两者均无引擎依赖。
+- `GameBattle` 只引用 `GameProto`、`DGame.FixedPoint`、`DGame.FixedPhysics`，且无引擎依赖。
 - `DGame.AOT` 通过反射调用热更入口 `GameStart.Entrance`，不直接依赖热更类型。
 
 ---
@@ -65,7 +69,9 @@ DGame/
 └── GameUnity/Assets/
     ├── DGame/                          # DGame 框架封装
     │   ├── Runtime/                    # 运行时核心与模块
-    │   └── Editor/                     # 编辑器工具
+    │   ├── Editor/                     # 编辑器工具
+    │   ├── FixedPoint/                 # 纯逻辑定点数学
+    │   └── FixedPhysics/               # 纯逻辑确定性物理
     ├── DGame.AOT/                      # 主包 AOT 流程
     ├── Scripts/HotFix/                 # 热更代码
     │   ├── GameProto/                  # Luban 生成代码
