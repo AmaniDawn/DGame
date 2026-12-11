@@ -392,6 +392,20 @@ namespace SuperScrollView
         }
 
 
+        void OnDestroy()
+        {
+            if (mScrollBarClickEventListener != null)
+            {
+                mScrollBarClickEventListener.SetPointerUpHandler(null);
+                mScrollBarClickEventListener.SetPointerDownHandler(null);
+                mScrollBarClickEventListener = null;
+            }
+            mOnBeginDragAction = null;
+            mOnDragingAction = null;
+            mOnEndDragAction = null;
+            ClearAutoMoveToItemData();
+        }
+
         void ReplaceScrollbarEventHandlerForSmoothMove()
         {
             mScrollBarClickEventListener = null;

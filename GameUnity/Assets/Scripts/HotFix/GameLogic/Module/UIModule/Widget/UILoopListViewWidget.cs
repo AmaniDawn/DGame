@@ -95,15 +95,39 @@ namespace GameLogic
         public List<TItem> GetItemList<TItem>() where TItem : UILoopItemWidget
         {
             var list = new List<TItem>();
+            FillItemList(list);
+            return list;
+        }
+
+        /// <summary>
+        /// 填充所有Item到已有列表，避免每次刷新分配新列表。
+        /// </summary>
+        public void FillItemList<TItem>(List<TItem> results) where TItem : UILoopItemWidget
+        {
+            results.Clear();
             foreach (var item in m_itemCache.Values)
             {
                 if (item is TItem typedItem)
                 {
-                    list.Add(typedItem);
+                    results.Add(typedItem);
                 }
             }
+        }
 
-            return list;
+        /// <summary>
+        /// 获取Item数量
+        /// </summary>
+        public int GetItemCount()
+        {
+            return m_itemCache.Count;
+        }
+
+        /// <summary>
+        /// 统一刷新入口：无论数量是否变化，均保证可见项恰好重新绑定一次，无需先 SetListItemCount(0)。
+        /// </summary>
+        public void ReloadData(int count, bool resetPos = true)
+        {
+            LoopRectView?.ReloadData(count, resetPos);
         }
 
         /// <summary>
@@ -111,7 +135,7 @@ namespace GameLogic
         /// </summary>
         public TItem GetItem<TItem>(int goID) where TItem : UILoopItemWidget
         {
-            return m_itemCache[goID] as TItem;
+            return m_itemCache.TryGetValue(goID, out var item) ? item as TItem : null;
         }
 
         /// <summary>
