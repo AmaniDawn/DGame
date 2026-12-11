@@ -178,8 +178,6 @@ namespace GameLogic
         /// <param name="assemblies">已加载的热更程序集。编辑器下为空时按热更配置查找。</param>
         public async FTask InitAsync(List<Assembly> assemblies)
         {
-            DLogger.Info($"热更测试");
-            DLogger.Info(TbItemConfig.Instance.dataList.Count);
             await RegisterAssemblies(assemblies);
 
             // 框架日志转给 DLogger，和项目日志共用同一套开关。

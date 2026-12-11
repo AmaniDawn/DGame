@@ -43,7 +43,6 @@ public partial class GameStart
         ILocalizationModule localizationModule = GameModule.LocalizationModule;
         DGameLocalizationHelper localizationHelper = new DGameLocalizationHelper();
         localizationModule.SetLocalizationHelper(localizationHelper);
-        DLogger.Info("LocalizationHelper: {0}", typeof(LocalAreaType));
 
         if (GameModule.ResourceModule.PlayMode == EPlayMode.EditorSimulateMode)
         {
