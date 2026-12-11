@@ -31,6 +31,8 @@ MonoBehaviour:
   tightPackingOverrides:
   - folder: Assets/BundleAssets/FrameSprite
     tightPacking: 0
+  - folder: Assets/BundleAssets/UIRaw/Atlas
+    tightPacking: 0
   alphaDilation: 0
   compressionQuality: 50
   autoGenerate: 1
