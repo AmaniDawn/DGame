@@ -1,7 +1,7 @@
 #if UNITY_EDITOR
 
 using System.Collections.Generic;
-using GameBattle.FixedPoint;
+using DGame.FixedPhysics;
 using UnityEditor;
 using UnityEngine;
 
@@ -159,7 +159,7 @@ namespace GameLogic
         {
             using (new EditorGUILayout.HorizontalScope(EditorStyles.helpBox))
             {
-                EditorGUILayout.LabelField("DGame.Physics", EditorStyles.boldLabel);
+                EditorGUILayout.LabelField("DGame.FixedPhysics", EditorStyles.boldLabel);
                 GUILayout.FlexibleSpace();
 
                 var prevColor = GUI.color;

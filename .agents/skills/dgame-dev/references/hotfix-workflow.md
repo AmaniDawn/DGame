@@ -20,7 +20,7 @@
 | `LogicMainDllName` | `GameLogic.dll` |
 | `AssemblyTextAssetPath` | `BundleAssets/DLL` |
 | `AssemblyTextAssetExtension` | `.bytes` |
-| `AOTMetaAssemblies` | `mscorlib.dll`、`System.dll`、`System.Core.dll`、`DGame.Runtime.dll`、`UniTask.dll`、`YooAsset.dll`、`UnityEngine.CoreModule.dll` |
+| `AOTMetaAssemblies` | `mscorlib.dll`、`System.dll`、`System.Core.dll`、`DGame.Runtime.dll`、`DGame.FixedPoint.dll`、`DGame.FixedPhysics.dll`、`UniTask.dll`、`YooAsset.dll`、`UnityEngine.CoreModule.dll`、`System.Runtime.CompilerServices.Unsafe.dll` |
 
 ---
 

@@ -2,7 +2,8 @@
 
 using System;
 using System.Collections.Generic;
-using GameBattle.FixedPoint;
+using DGame.FixedPhysics;
+using DGame.FixedPoint;
 using UnityEditor;
 using UnityEngine;
 

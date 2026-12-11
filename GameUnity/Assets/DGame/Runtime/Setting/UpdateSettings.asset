@@ -23,6 +23,8 @@ MonoBehaviour:
   - System.dll
   - System.Core.dll
   - DGame.Runtime.dll
+  - DGame.FixedPoint.dll
+  - DGame.FixedPhysics.dll
   - UniTask.dll
   - YooAsset.dll
   - UnityEngine.CoreModule.dll

@@ -1,6 +1,6 @@
 using System;
 using System.Collections.Generic;
-using GameBattle.FixedPoint;
+using DGame.FixedPoint;
 
 namespace GameBattle
 {

@@ -1,4 +1,5 @@
-using GameBattle.FixedPoint;
+using DGame.FixedPhysics;
+using DGame.FixedPoint;
 using UnityEngine;
 
 namespace GameLogic
