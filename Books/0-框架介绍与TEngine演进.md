@@ -63,8 +63,8 @@ public static class RoomActions
 | --- | --- |
 | 客户端与翻译 | [文本处理窗口](3-4-多语言与本地化工具链.md#extract)将代码与 Prefab 静态字分段提取；导表后用 `UITextIDBinder` 预览七语，在真实文本节点校对译文。 |
 | UI 美术与开发 | [UI 生产流程](3-3-UI框架与工业化工作流.md#authoring)连接 PSD、组件往返、自动绑定和生成的 partial 类。 |
-| 玩法与技术美术 | [红点树](3-5-红点系统与可视化编辑器.md#tree)生成路径；[序列帧、Spine、图集与引用分析](3-7-实用模块与美术资产管线.md#art)处理动效素材、合图和查引用。 |
-| 框架开发 | [七套 Roslyn 工具](3-2-事件系统与源生成.md#roslyn)：`DEventInterfaceGenerator`、`UIControllerGenerator`、`DataCenterModuleGenerator`、`GameInputDefineGenerator`、`FrameSpritePoolGenerator` 提供生成代码；`GameEventAnalyzer` 检查监听签名；`BATTLE001` 检查战斗程序集的引擎依赖。 |
+| 玩法与技术美术 | [红点树](3-5-红点系统与源生成.md#tree)在编译期生成路径与静态拓扑表；[序列帧、Spine、图集与引用分析](3-7-实用模块与美术资产管线.md#art)处理动效素材、合图和查引用。 |
+| 框架开发 | [八套 Roslyn 工具](3-2-事件系统与源生成.md#roslyn)：`DEventInterfaceGenerator`、`UIControllerGenerator`、`DataCenterModuleGenerator`、`GameInputDefineGenerator`、`FrameSpritePoolGenerator`、`RedDotTreeGenerator` 提供生成代码；`GameEventAnalyzer` 检查监听签名；`BATTLE001` 检查战斗程序集的引擎依赖。 |
 | 构建与自动化 | [打包窗口与批处理](3-1-资源管理与热更新.md#build)串接 Luban、HybridCLR/Obfuz、YooAsset；[AI 协作](4-AI协作开发工作流.md)记录目标、授权、工程身份与证据。 |
 
 ## 模块分布：先选层，再选工具
@@ -75,7 +75,7 @@ public static class RoomActions
 | [AOT](../GameUnity/Assets/DGame.AOT) | 热更代码尚未可用时就要执行的工作 | 启动 UI、资源模式判断、版本和清单、下载、AOT 元数据及热更装载 |
 | [GameLogic](../GameUnity/Assets/Scripts/HotFix/GameLogic) | 可随业务更新的模块与界面 | 数据中心、客户端存档、输入、红点树、序列帧、GM、引导、文本、UI 扩展和滚动列表的使用 |
 | [Editor](../GameUnity/Assets/DGame/Editor) | 作者操作与资源生产，不进入 Player | 工具栏、图集、Spine 辅助、Luban 入口、HybridCLR 和构建窗口 |
-| [源生成器](../Tools/Generate%20Tools/SourceGenerator) | 把声明变为可编译的注册代码 | 事件代理、UI 控制器、数据中心模块、输入定义及序列帧相关生成器 |
+| [源生成器](../Tools/Generate%20Tools/SourceGenerator) | 把声明变为可编译的注册代码 | 事件代理、UI 控制器、数据中心模块、输入定义、序列帧及红点树相关生成器 |
 
 `GameModule` 是热更侧门面，不是所有系统的容器：计时走 `GameModule.GameTimerModule`，配置走 `ModelConfigMgr.Instance` 等管理器，托管内存复用走静态 `MemoryPool`。模块地址和 API 以[架构专题](2-框架架构与启动流程.md)为索引。
 
