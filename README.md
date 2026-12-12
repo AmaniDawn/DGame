@@ -64,8 +64,8 @@ DGame 保留了上游的模块化和热更思路。评估差异时，可以拿�
 | --- | --- | --- |
 | 本地化 | `TextDefineEditorWindow` 分别处理代码里的 `G.R("…")` 与 Prefab 静态文本；`UITextIDBinder` 可在编辑器预览七种语言，运行时监听切语；动态文字走 `G.R` 与 `ILocalizationModule`。 | [做一次文本提取与绑定](Books/3-4-多语言与本地化工具链.md#extract) |
 | UI 生产 | `PSD2UGUIWindow` 生成/更新层级 → `UIComponentReplacer` 与美术交换原生动画组件 → `UIScriptGenerator` 与 `UIBindComponent` 绑定索引。按钮、图片、文本用 `UIButton/UIImage/UIText`；富文本、页签与安全区用 `RichTextItem / SwitchPageMgr / SetUISafeFitHelper`。 | [从 PSD 到可复用窗口](Books/3-3-UI框架与工业化工作流.md#authoring) |
-| 可视化配置与分析 | `RedDotTreeEditorWindow` 生成路径常量；序列帧导入配置、`SpineModelHelper` 提供动效资产，`AtlasConfigWindow / AtlasRefWindow / ReferenceFinder` 查合图与引用；在 Play 中观察实例池。 | [红点树](Books/3-5-红点系统与可视化编辑器.md#tree) · [美术与性能工具](Books/3-7-实用模块与美术资产管线.md#art) |
-| 编译期生成与诊断 | `DEventInterfaceGenerator` 配 `GameEventAnalyzer` 检查事件签名；`UIControllerGenerator`、`DataCenterModuleGenerator`、`GameInputDefineGenerator`、`FrameSpritePoolGenerator` 分别生成注册、映射或帧池成员；GameBattle 的分析器检查程序集是否引入 Unity 类型。 | [五个生成器与两个分析器](Books/3-2-事件系统与源生成.md#roslyn) |
+| 美术资产与性能分析 | 序列帧导入配置、`SpineModelHelper` 提供动效资产，`AtlasConfigWindow / AtlasRefWindow / ReferenceFinder` 查合图与引用；在 Play 中观察实例池。 | [美术与性能工具](Books/3-7-实用模块与美术资产管线.md#art) |
+| 编译期生成与诊断 | `DEventInterfaceGenerator` 配 `GameEventAnalyzer` 检查事件签名；`RedDotTreeGenerator` 从声明树生成路径与静态拓扑并校验命名；`UIControllerGenerator`、`DataCenterModuleGenerator`、`GameInputDefineGenerator`、`FrameSpritePoolGenerator`、`DGameEntityGenerator` 分别生成注册、映射、帧池或实体系统成员；GameBattle 的分析器检查程序集是否引入 Unity 类型。 | [七个生成器与两个分析器](Books/3-2-事件系统与源生成.md#roslyn) · [红点树](Books/3-5-红点系统与源生成.md#tree) |
 | 构建与 AI 协作 | `BuildPipelineWindow` 对齐 Luban、HybridCLR/Obfuz、AB 和 Player；`Tools/BuildTools` 提供批处理。仓库、Unity、服务端三级 AGENTS、共享 skills 与 Unity CLI 将操作绑定到本工程。 | [构建顺序](Books/3-1-资源管理与热更新.md#build) · [AI 验证入口](Books/4-AI协作开发工作流.md) |
 
 **如何选型：** 上游同样提供 UI 工具、资源管理和热更；不要用是否依赖同一套库作为判断标准。用[四维选型对照](Books/0-框架介绍与TEngine演进.md)核对团队已有代码、资产工作方式以及需要自己维护的差异。
@@ -88,7 +88,7 @@ DGame 保留了上游的模块化和热更思路。评估差异时，可以拿�
 | 输入 | `GameModule.Input` | GameLogic | [输入组件、上下文与改键](Books/3-7-实用模块与美术资产管线.md#services)；需 `ENABLE_INPUT_SYSTEM` |
 | 本地化 | `GameModule.LocalizationModule` | GameLogic | [语言选择和通知](Books/3-4-多语言与本地化工具链.md#language) |
 | UI | `GameModule.UIModule` | GameLogic | [窗口栈、Widget 与控制器](Books/3-3-UI框架与工业化工作流.md#windows) |
-| 红点 | `GameModule.RedDotModule` | GameLogic | [叶子更新、父节点聚合与绑定](Books/3-5-红点系统与可视化编辑器.md#runtime) |
+| 红点 | `GameModule.RedDotModule` | GameLogic | [叶子更新、父节点聚合与绑定](Books/3-5-红点系统与源生成.md#runtime) |
 
 **不经过 GameModule 的常用入口：** [GameEvent](Books/3-2-事件系统与源生成.md) 派发事件；
 [ModelConfigMgr / ClientSaveDataMgr](Books/3-6-配置表与数据存档.md) 管表与存档；
@@ -166,12 +166,13 @@ sequenceDiagram
 
 ![02 运行态：启动日志、资源模式与 MainLoginUI](Books/src/unity-playmode-runtime.png)
 
-| 其余四张实拍 | 用它核对什么 |
+| 其余五张实拍 | 用它核对什么 |
 | --- | --- |
 | [03 · 热更配置](Books/src/unity-module-inspector.png) | 查入口、四个热更 DLL 与八份 AOT 元数据。 |
 | [04 · 本地化](Books/src/unity-localization-tools.png) | 将工具、隔离预览实例的 TextID 与实际译文对在一起。 |
-| [05 · UI 与红点](Books/src/unity-ui-reddot-tools.png) | 从 PSD 窗口读到 Prefab 的绑定索引，再查红点树的五项统计。 |
-| [06 · 构建与启动](Books/src/unity-pipeline-tools.png) | 区分编辑期预处理与 Player 启动时注册的 11 个流程。 |
+| [05 · UI 工具](Books/src/unity-ui-tools.png) | 从 PSD 窗口读到 Prefab 的绑定索引与分部类生命周期。 |
+| [06 · 红点系统](Books/src/unity-reddot-system.png) | 对照声明式红点树、编译期源生成与 RedDotItem 差量呈现。 |
+| [07 · 构建与启动](Books/src/unity-pipeline-tools.png) | 区分编辑期预处理与 Player 启动时注册的 11 个流程。 |
 
 <a id="quick-start"></a>
 
@@ -210,10 +211,10 @@ try { dotnet bin/Debug/net10.0/Main.dll -m Develop } finally { Pop-Location }
 | 基础与架构 | [1 · 快速开始与编辑器工具](Books/1-快速开始与编辑器工具.md) | 五分钟跑通首屏，十分钟验证一次热更侧改动；从真实菜单找到工具。 |
 | 基础与架构 | [2 · 框架架构与启动流程](Books/2-框架架构与启动流程.md) | 给新功能选程序集，跟踪 11 个状态与热更交接。 |
 | 核心与热更 | [3-1 · 资源管理与热更新](Books/3-1-资源管理与热更新.md) | 配对持有与释放，准备同平台的 DLL、AB 和 Player。 |
-| 核心与热更 | [3-2 · 事件系统与源生成](Books/3-2-事件系统与源生成.md) | 对照事件签名、清理监听，识别五个生成器与两个分析器。 |
+| 核心与热更 | [3-2 · 事件系统与源生成](Books/3-2-事件系统与源生成.md) | 对照事件签名、清理监听，识别七个生成器与两个分析器。 |
 | 商业化管线与专题 | [3-3 · UI 框架与工业化工作流](Books/3-3-UI框架与工业化工作流.md) | 从 PSD 层级、动画协作到索引绑定、窗口与 Widget。 |
 | 商业化管线与专题 | [3-4 · 多语言与本地化工具链](Books/3-4-多语言与本地化工具链.md) | 分段提取代码和静态文本，预览并验证运行时切语。 |
-| 商业化管线与专题 | [3-5 · 红点系统与可视化编辑器](Books/3-5-红点系统与可视化编辑器.md) | 配置树、产出路径、让父节点聚合叶子的未读数。 |
+| 商业化管线与专题 | [3-5 · 红点系统与源生成](Books/3-5-红点系统与源生成.md) | 声明红点树、编译期生成路径与静态拓扑、帧末合批聚合未读数。 |
 | 商业化管线与专题 | [3-6 · 配置表与数据存档](Books/3-6-配置表与数据存档.md) | 追踪懒加载、角色 ID 回落与本地数据迁移。 |
 | 商业化管线与专题 | [3-7 · 实用模块与美术资产管线](Books/3-7-实用模块与美术资产管线.md) | 管理 FSM、计时器、池和输入；制作序列帧并查图集引用。 |
 | 双端专题 | [3-8 · Fantasy-Next 服务端与双端协议](Books/3-8-Fantasy-Next服务端与双端协议.md) | 追踪登录、选服、协议导出与建房。 |
