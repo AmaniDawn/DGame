@@ -40,6 +40,9 @@ namespace GameLogic
 
         protected bool m_selected;
 
+        /// <summary>所属页签的稳定 ID，不受其他交互的事件参数影响。</summary>
+        public int TabID { get; internal set; }
+
         /// <summary>当前页签持有的红点控件，随页签的子 Widget 生命周期销毁。</summary>
         private RedDotItem m_redDotItem;
 
@@ -51,6 +54,12 @@ namespace GameLogic
         #endregion
 
         #region 函数
+
+        /// <summary>控制页签按钮交互，不依赖图标、背景等子节点的结构。</summary>
+        public virtual void SetInteractable(bool interactable)
+        {
+            DGame.Utility.UnityUtil.AddMonoBehaviour<UIButton>(gameObject).interactable = interactable;
+        }
 
         /// <summary>
         /// 设置 Tab 图标。
@@ -84,7 +93,7 @@ namespace GameLogic
         /// 更新 Tab 名称。
         /// </summary>
         /// <param name="tabName">Tab 名称</param>
-        public void UpdateTabName(string tabName)
+        public virtual void UpdateTabName(string tabName)
         {
             if (m_textSelectedText != null)
             {
@@ -101,26 +110,21 @@ namespace GameLogic
         /// </summary>
         /// <param name="tabName">Tab 名称</param>
         /// <param name="isChangeSize">是否调整大小</param>
-        public void UpdateTabNameChangeSize(string tabName, bool isChangeSize = true)
+        public virtual void UpdateTabNameChangeSize(string tabName, bool isChangeSize = true)
         {
-            if (m_textSelectedText != null)
+            UpdateTabName(tabName);
+            if (isChangeSize)
             {
-                m_textSelectedText.text = tabName;
-
-                if (isChangeSize)
-                {
-                    m_textSelectedText.rectTransform.sizeDelta = new Vector2(m_textSelectedText.preferredWidth,
-                        m_textSelectedText.rectTransform.sizeDelta.y);
-                }
+                FitTextWidth(m_textSelectedText);
+                FitTextWidth(m_textNoSelectText);
             }
-            if (m_textNoSelectText != null)
+        }
+
+        private static void FitTextWidth(Text text)
+        {
+            if (text != null)
             {
-                m_textNoSelectText.text = tabName;
-                if (isChangeSize)
-                {
-                    m_textNoSelectText.rectTransform.sizeDelta = new Vector2(m_textNoSelectText.preferredWidth,
-                        m_textNoSelectText.rectTransform.sizeDelta.y);
-                }
+                text.rectTransform.sizeDelta = new Vector2(text.preferredWidth, text.rectTransform.sizeDelta.y);
             }
         }
 
