@@ -64,6 +64,7 @@ namespace GameLogic
                 gameObject.SetActive(value);
                 if (value)
                 {
+                    MarkUpdateDirty();
                     OnVisible();
                 }
                 else

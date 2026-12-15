@@ -10,12 +10,27 @@ namespace GameLogic
     /// </summary>
     public sealed class SwitchPageMgr
     {
-        private class TabPageInfo
+        private sealed class TabPageInfo
         {
-            public string TabName { get; set; }
-            public HashSet<Type> PageTypes { get; set; } = new HashSet<Type>(8);
-            public GameObject ExistPage { get; set; }
-            public SwitchTabItem TabItem { get; set; }
+            public readonly int ID;
+            public readonly List<BaseChildPage> Pages = new List<BaseChildPage>(1);
+            public SwitchTabItem TabItem;
+            public string TabName;
+            public bool AutoSize;
+
+            public TabPageInfo(int id) => ID = id;
+
+            public void ApplyName()
+            {
+                if (AutoSize)
+                {
+                    TabItem?.UpdateTabNameChangeSize(TabName);
+                }
+                else
+                {
+                    TabItem?.UpdateTabName(TabName);
+                }
+            }
         }
 
         /// <summary>
@@ -33,25 +48,27 @@ namespace GameLogic
 
         private readonly Dictionary<int, TabPageInfo> m_tabPageInfoDict = new Dictionary<int, TabPageInfo>(8);
         private readonly Dictionary<Type, BaseChildPage> m_childPageDict = new Dictionary<Type, BaseChildPage>(8);
-        private readonly List<int> m_idList = new List<int>(8);
-        private readonly UIWindow m_parentWindow;
-        private int m_curSelectChildID = -100;
+        private readonly List<TabPageInfo> m_tabs = new List<TabPageInfo>(8);
+        private readonly UIBase m_owner;
+        private TabPageInfo m_currentTab;
+        private TabPageInfo m_pendingTab;
+        private readonly HashSet<int> m_switchChain = new HashSet<int>();
         private readonly ChildPageShareData m_shareData = new ChildPageShareData();
 
         /// <summary>
         /// 获取共享数据 1。
         /// </summary>
-        public object ShareData1 => m_shareData?.ShareData1;
+        public object ShareData1 => m_shareData.ShareData1;
 
         /// <summary>
         /// 获取共享数据 2。
         /// </summary>
-        public object ShareData2 => m_shareData?.ShareData2;
+        public object ShareData2 => m_shareData.ShareData2;
 
         /// <summary>
         /// 获取共享数据 3。
         /// </summary>
-        public object ShareData3 => m_shareData?.ShareData3;
+        public object ShareData3 => m_shareData.ShareData3;
 
         /// <summary>
         /// 获取 Tab 总数。
@@ -65,9 +82,17 @@ namespace GameLogic
         /// <param name="tfChildPageParent">子页面的父节点</param>
         /// <param name="parentWindow">父窗口</param>
         public SwitchPageMgr(Transform tfTabParent, Transform tfChildPageParent, UIWindow parentWindow)
+            : this(tfTabParent, tfChildPageParent, (UIBase)parentWindow)
+        {
+        }
+
+        /// <summary>
+        /// 嵌套页签传入所属 Widget，按钮和页面随该 Widget 一起销毁。
+        /// </summary>
+        public SwitchPageMgr(Transform tfTabParent, Transform tfChildPageParent, UIBase owner)
         {
             m_tfTabParent = tfTabParent;
-            m_parentWindow = parentWindow;
+            m_owner = owner;
             TfChildPageParent = tfChildPageParent;
         }
 
@@ -105,37 +130,34 @@ namespace GameLogic
         /// <typeparam name="T">子页面类型</typeparam>
         /// <param name="tabID">Tab ID</param>
         /// <param name="tabName">Tab 名称</param>
-        /// <param name="goPage">已存在的页面 GameObject（可选）</param>
+        /// <param name="goPage">已有页面根节点。同一管理器内，同类型的页面由多个 Tab 共享。</param>
         public void BindChildPage<T>(int tabID, string tabName, GameObject goPage = null) where T : BaseChildPage, new()
         {
-            var pageType = typeof(T);
-
-            if (!m_idList.Contains(tabID))
+            if (!m_childPageDict.TryGetValue(typeof(T), out var page))
             {
-                m_idList.Add(tabID);
+                page = new T();
+                page.Init(m_shareData, this);
+                m_childPageDict.Add(typeof(T), page);
             }
 
-            if (!m_childPageDict.ContainsKey(pageType))
+            if (goPage != null && !page.BindRoot(goPage))
             {
-                m_childPageDict.Add(pageType, new T());
+                DLogger.Error($"{typeof(T).Name} 已绑定其他页面节点，无法重复绑定 Tab {tabID}。");
+                return;
             }
 
             if (!m_tabPageInfoDict.TryGetValue(tabID, out var tabInfo))
             {
-                tabInfo = new TabPageInfo();
-                m_tabPageInfoDict[tabID] = tabInfo;
+                tabInfo = new TabPageInfo(tabID);
+                m_tabPageInfoDict.Add(tabID, tabInfo);
+                m_tabs.Add(tabInfo);
             }
 
-            tabInfo.TabName = tabName;
-            if (!tabInfo.PageTypes.Contains(pageType))
+            if (!tabInfo.Pages.Contains(page))
             {
-                tabInfo.PageTypes.Add(pageType);
+                tabInfo.Pages.Add(page);
             }
-
-            if (goPage != null)
-            {
-                tabInfo.ExistPage = goPage;
-            }
+            SetTabName(tabID, tabName);
         }
 
         /// <summary>
@@ -164,19 +186,7 @@ namespace GameLogic
                 return;
             }
 
-            if (tabInfo.TabItem == null)
-            {
-                T tab = tabTemp != null
-                    ? m_parentWindow.CreateWidgetByPrefab<T>(tabTemp, m_tfTabParent)
-                    : m_parentWindow.CreateWidgetByType<T>(m_tfTabParent);
-
-                tab.UpdateTabName(tabInfo.TabName);
-                tab.BindClickEvent(OnTabClick, tabID);
-                tab.SetSelectedState(m_curSelectChildID == tabID);
-                tabInfo.TabItem = tab;
-            }
-
-            if (needSwitch)
+            if (EnsureTab<T>(tabInfo, tabTemp, false) != null && needSwitch)
             {
                 SwitchPage(tabID);
             }
@@ -194,11 +204,11 @@ namespace GameLogic
         {
             if (tabTemp == null)
             {
-                DLogger.Fatal("CreatTabByPrefab failed, prefab is null: {0}", typeof(T).Name);
+                DLogger.Fatal("CreateTabByPrefab failed, prefab is null: {0}", typeof(T).Name);
                 return;
             }
 
-            InternalCreateTab<T>(tabID, tabTemp, needSwitch, setSizeDelta, false);
+            InternalCreateTab<T>(tabID, tabTemp, needSwitch, setSizeDelta);
         }
 
         /// <summary>
@@ -210,7 +220,7 @@ namespace GameLogic
         /// <param name="setSizeDelta">是否自动调整大小</param>
         public void CreateTabByType<T>(int tabID, bool needSwitch = true, bool setSizeDelta = true) where T : SwitchTabItem, new()
         {
-            InternalCreateTab<T>(tabID, null, needSwitch, setSizeDelta, false);
+            InternalCreateTab<T>(tabID, null, needSwitch, setSizeDelta);
         }
 
         /// <summary>
@@ -218,80 +228,61 @@ namespace GameLogic
         /// </summary>
         /// <typeparam name="T">Tab 类型</typeparam>
         /// <param name="tabID">默认选中的 Tab ID</param>
-        /// <param name="action">创建完成后的回调</param>
+        /// <param name="action">对类型匹配的页签调用，参数是注册顺序索引和页签实例。</param>
         /// <param name="needSwitch">是否切换到指定 Tab</param>
         /// <param name="setSizeDelta">是否自动调整大小</param>
         public void CreateTabByType<T>(int tabID, Action<int, T> action, bool needSwitch = true, bool setSizeDelta = true) where T : SwitchTabItem, new()
         {
-            InternalCreateTab<T>(tabID, null, needSwitch, setSizeDelta, false, action);
+            InternalCreateTab(tabID, null, needSwitch, setSizeDelta, action);
         }
 
-        private void DoCreateTabByType<T>(int tabID, GameObject tabTemp, bool needSwitch = true, bool setSizeDelta = true)
-            where T : SwitchTabItem, new()
+        private SwitchTabItem EnsureTab<T>(TabPageInfo info, GameObject tabTemp, bool autoSize) where T : SwitchTabItem, new()
         {
-            InternalCreateTab<T>(tabID, tabTemp, needSwitch, setSizeDelta, false);
-        }
-
-        private void DoCreateTabByType<T>(int tabID, GameObject tabTemp, Action<int, T> action, bool needSwitch = true, bool setSizeDelta = true)
-            where T : SwitchTabItem, new()
-        {
-            InternalCreateTab<T>(tabID, tabTemp, needSwitch, setSizeDelta, false, action);
-        }
-
-        private void InternalCreateTab<T>(int tabID,
-            GameObject tabTemp = null,
-            bool needSwitch = true,
-            bool setSizeDelta = true,
-            bool setSelectedState = true,
-            Action<int, T> callback = null)
-            where T : SwitchTabItem, new()
-        {
-            for (int i = 0; i < m_idList.Count; i++)
+            if (m_owner.IsDestroyed)
             {
-                var childID = m_idList[i];
-                if (!m_tabPageInfoDict.TryGetValue(childID, out var tabInfo))
+                return null;
+            }
+
+            if (info.TabItem == null || info.TabItem.IsDestroyed)
+            {
+                var tab = tabTemp != null
+                    ? m_owner.CreateWidgetByPrefab<T>(tabTemp, m_tfTabParent)
+                    : m_owner.CreateWidgetByType<T>(m_tfTabParent);
+                if (tab == null)
                 {
-                    continue;
+                    return null;
                 }
 
-                if (tabInfo.TabItem == null)
-                {
-                    T tab = tabTemp != null
-                        ? m_parentWindow.CreateWidgetByPrefab<T>(tabTemp, m_tfTabParent)
-                        : m_parentWindow.CreateWidgetByType<T>(m_tfTabParent);
+                info.TabItem = tab;
+                info.AutoSize = autoSize;
+                tab.TabID = info.ID;
+                tab.BindClickEvent(OnTabClick);
+                info.ApplyName();
+                tab.SetSelectedState(info == m_currentTab);
+            }
+            else if (info.TabItem is T && info.AutoSize != autoSize)
+            {
+                info.AutoSize = autoSize;
+                info.ApplyName();
+            }
 
-                    if (setSizeDelta)
-                    {
-                        tab.UpdateTabNameChangeSize(tabInfo.TabName, true);
-                    }
-                    else
-                    {
-                        tab.UpdateTabName(tabInfo.TabName);
-                    }
-                    tab.BindClickEvent(OnTabClick, childID);
-                    if (setSelectedState)
-                    {
-                        tab.SetSelectedState(m_curSelectChildID == childID);
-                    }
-                    tabInfo.TabItem = tab;
-                }
-                else
+            return info.TabItem;
+        }
+
+        private void InternalCreateTab<T>(int tabID, GameObject tabTemp, bool needSwitch, bool setSizeDelta,
+            Action<int, T> callback = null) where T : SwitchTabItem, new()
+        {
+            for (int i = 0; i < m_tabs.Count; i++)
+            {
+                var tab = EnsureTab<T>(m_tabs[i], tabTemp, setSizeDelta);
+                if (tab == null)
                 {
-                    if (setSizeDelta)
-                    {
-                        tabInfo.TabItem.UpdateTabNameChangeSize(tabInfo.TabName, true);
-                    }
-                    else
-                    {
-                        tabInfo.TabItem.UpdateTabName(tabInfo.TabName);
-                    }
-                    tabInfo.TabItem.BindClickEvent(OnTabClick, childID);
-                    if (setSelectedState)
-                    {
-                        tabInfo.TabItem.SetSelectedState(m_curSelectChildID == childID);
-                    }
+                    return;
                 }
-                callback?.Invoke(i, tabInfo.TabItem as T);
+                if (tab is T typedTab)
+                {
+                    callback?.Invoke(i, typedTab);
+                }
             }
 
             if (needSwitch)
@@ -317,80 +308,92 @@ namespace GameLogic
             }
         }
 
+        /// <summary>恢复已创建页签的默认切页行为。传 null 给自定义绑定则只清空点击。</summary>
+        public void ResetTabClickAction(int tabID) => GetTabByID(tabID)?.BindClickEvent(OnTabClick);
+
+        private void OnTabClick(SwitchTabItem tabItem) => SwitchPage(tabItem.TabID);
+
+        /// <summary>同一页只刷新内容，不重置选中状态、不发切换通知。</summary>
+        public void SwitchOrRefreshPage(int tabID)
+        {
+            if (m_currentTab?.ID == tabID)
+            {
+                RefreshCurrentChildPage();
+                return;
+            }
+            SwitchPage(tabID);
+        }
+
         /// <summary>
-        /// 切换到指定 Tab 对应的页面。
+        /// 仅在目标页全部准备成功后切换。回调里的切页延后处理，保留最后一个有效请求；
+        /// 同一轮不反复进入同一 ID，避免页面相互跳转形成死循环。
         /// </summary>
-        /// <param name="tabID">要切换到的 Tab ID</param>
         public void SwitchPage(int tabID)
         {
-            if (m_curSelectChildID != tabID && m_tabPageInfoDict.TryGetValue(tabID, out var curTabInfo))
+            if (!m_tabPageInfoDict.TryGetValue(tabID, out var target) || target == m_currentTab || m_owner.IsDestroyed)
             {
-                var pages = curTabInfo.PageTypes;
-                if (pages != null)
-                {
-                    foreach (var pageType in pages)
-                    {
-                        var page = GetChildPageByType(pageType);
-                        if (page != null && page.gameObject == null)
-                        {
-                            if (curTabInfo.ExistPage != null)
-                            {
-                                page.Create(m_parentWindow, curTabInfo.ExistPage, TfChildPageParent);
-                                page.Init(m_shareData, this);
-                            }
-                            else
-                            {
-                                page.CreateByPath(pageType.Name, m_parentWindow, TfChildPageParent);
-                                page.Init(m_shareData, this);
-                            }
-                        }
-                    }
-                }
-
-                foreach (var item in m_childPageDict)
-                {
-                    var pageType = item.Key;
-                    var page = item.Value;
-                    bool beShow = curTabInfo.PageTypes.Contains(pageType);
-
-                    if (page != null && page.gameObject != null)
-                    {
-                        page.Show(beShow);
-
-                        if (beShow)
-                        {
-                            page.OnPageShowed(m_curSelectChildID, tabID);
-                        }
-                    }
-                }
-
-
-                // 设置tab的状态
-                for (var index = 0; index < m_idList.Count; index++)
-                {
-                    var childID = m_idList[index];
-
-                    if (m_tabPageInfoDict.TryGetValue(childID, out var tabInfo))
-                    {
-                        tabInfo.TabItem?.SetSelectedState(tabID == childID);
-                    }
-                }
+                return;
             }
 
-            // 如果相同值则不触发切换回调
-            var oldID = m_curSelectChildID;
-            m_curSelectChildID = tabID;
-
-            if (oldID != tabID)
+            if (m_switchChain.Count > 0)
             {
-                m_switchTabAction?.Invoke(oldID, tabID);
+                m_pendingTab = target;
+                return;
+            }
+
+            try
+            {
+                while (target != null && !m_owner.IsDestroyed && m_switchChain.Add(target.ID))
+                {
+                    m_pendingTab = null;
+                    foreach (var page in target.Pages)
+                    {
+                        if (!page.EnsureCreated(m_owner, TfChildPageParent))
+                        {
+                            return;
+                        }
+                    }
+
+                    ShowTab(target);
+                    target = m_pendingTab;
+                }
+            }
+            finally
+            {
+                m_pendingTab = null;
+                m_switchChain.Clear();
             }
         }
 
-        private void OnTabClick(SwitchTabItem tabItem)
+        private void ShowTab(TabPageInfo target)
         {
-            var tabID = (int)tabItem.EventParam1;
-            SwitchPage(tabID);
+            var previous = m_currentTab;
+            int oldID = GetCurrentShowTabID();
+            m_currentTab = target;
+
+            if (previous != null)
+            {
+                previous.TabItem?.SetSelectedState(false);
+                foreach (var page in previous.Pages)
+                {
+                    if (!target.Pages.Contains(page))
+                    {
+                        page.Show(false);
+                    }
+                }
+            }
+            target.TabItem?.SetSelectedState(true);
+            foreach (var page in target.Pages)
+            {
+                page.Show(true);
+            }
+
+            // 共享页面不重复显隐，但仍需用新 ID 切换数据（如多个排行榜）。
+            foreach (var page in target.Pages)
+            {
+                page.OnPageShowed(oldID, target.ID);
+            }
+            m_switchTabAction?.Invoke(oldID, target.ID);
         }
 
         /// <summary>
@@ -406,16 +409,9 @@ namespace GameLogic
         /// </summary>
         public void RefreshCurrentChildPage()
         {
-            if (m_tabPageInfoDict.TryGetValue(m_curSelectChildID, out var curTabInfo))
+            if (m_currentTab != null)
             {
-                foreach (var pageType in curTabInfo.PageTypes)
-                {
-                    var page = GetChildPageByType(pageType);
-                    if (page != null && page.gameObject != null)
-                    {
-                        page.RefreshCurrentChildPage();
-                    }
-                }
+                RefreshChildPage(m_currentTab.ID);
             }
         }
 
@@ -425,15 +421,15 @@ namespace GameLogic
         /// <param name="tabID">Tab ID</param>
         public void RefreshChildPage(int tabID)
         {
-            if (m_tabPageInfoDict.TryGetValue(tabID, out var curTabInfo))
+            if (!m_tabPageInfoDict.TryGetValue(tabID, out var tabInfo))
             {
-                foreach (var pageType in curTabInfo.PageTypes)
+                return;
+            }
+            foreach (var page in tabInfo.Pages)
+            {
+                if (page.gameObject != null)
                 {
-                    var page = GetChildPageByType(pageType);
-                    if (page != null && page.gameObject != null)
-                    {
-                        page.RefreshCurrentChildPage();
-                    }
+                    page.RefreshCurrentChildPage();
                 }
             }
         }
@@ -465,25 +461,25 @@ namespace GameLogic
         /// </summary>
         /// <param name="tabID">Tab ID</param>
         /// <returns>是否包含</returns>
-        public bool ContainsChildPage(int tabID) => m_idList.Contains(tabID);
+        public bool ContainsChildPage(int tabID) => ContainsTab(tabID);
 
         /// <summary>
         /// 判断是否包含指定 Tab ID。
         /// </summary>
         /// <param name="tabID">Tab ID</param>
         /// <returns>是否包含</returns>
-        public bool ContainsTab(int tabID) => m_idList.Contains(tabID);
+        public bool ContainsTab(int tabID) => m_tabPageInfoDict.ContainsKey(tabID);
 
         /// <summary>
         /// 获取当前显示的 Tab ID。
         /// </summary>
-        /// <returns>当前 Tab ID</returns>
-        public int GetCurrentShowTabID() => m_curSelectChildID;
+        /// <returns>当前 Tab ID，未选中时返回 -100。</returns>
+        public int GetCurrentShowTabID() => m_currentTab?.ID ?? -100;
 
         /// <summary>
         /// 设置共享数据。
         /// </summary>
-        /// <param name="shareDataIndex">共享数据索引 (1-3)</param>
+        /// <param name="shareDataIndex">共享数据索引 (0-2)，对应 ShareData1 至 ShareData3</param>
         /// <param name="shareData">共享数据</param>
         public void SetShareData(int shareDataIndex, object shareData)
             => m_shareData.SetShareData(shareDataIndex, shareData);
@@ -498,17 +494,14 @@ namespace GameLogic
         {
             if (m_tabPageInfoDict.TryGetValue(tabID, out var tabInfo))
             {
-                foreach (var pageType in tabInfo.PageTypes)
+                foreach (var page in tabInfo.Pages)
                 {
-                    var page = GetChildPageByType(pageType);
-
-                    if (page != null)
+                    if (page is T result)
                     {
-                        return page as T;
+                        return result;
                     }
                 }
             }
-
             return null;
         }
 
@@ -571,9 +564,7 @@ namespace GameLogic
         /// 获取父窗口。
         /// </summary>
         /// <returns>父窗口实例</returns>
-        public UIWindow GetParentWindow() => m_parentWindow;
-
-        // public void DestroyParentWindow() => m_parentWindow?.Destroy();
+        public UIWindow GetParentWindow() => m_owner as UIWindow ?? (m_owner as UIWidget)?.ParentWindow;
 
         /// <summary>
         /// 设置 Tab 红点显示状态。
@@ -676,9 +667,10 @@ namespace GameLogic
         /// <param name="tabName">Tab 名称</param>
         public void SetTabName(int tabID, string tabName)
         {
-            if (m_tabPageInfoDict.TryGetValue(tabID, out var tabInfo))
+            if (m_tabPageInfoDict.TryGetValue(tabID, out var tabInfo) && tabInfo.TabName != tabName)
             {
-                tabInfo.TabItem?.UpdateTabName(tabName);
+                tabInfo.TabName = tabName;
+                tabInfo.ApplyName();
             }
         }
 
@@ -721,26 +713,25 @@ namespace GameLogic
 
         #region 页签从前到后排序
 
-        private List<int> m_idListTemp = new List<int>();
+        private readonly List<int> m_idListTemp = new List<int>();
 
-        /// <summary>
-        /// 对 Tab 进行排序（按 ID 从小到大）。
-        /// </summary>
+        /// <summary>仅调整已创建按钮的显示顺序，不改变注册顺序或创建回调索引。</summary>
         public void SortTab()
         {
             m_idListTemp.Clear();
-            m_idListTemp.AddRange(m_idList);
-            m_idListTemp.Sort(OnSortTab);
-
-            foreach (var item in m_tabPageInfoDict)
+            foreach (var tab in m_tabs)
             {
-                var tabID = item.Key;
-                var tabItem = item.Value.TabItem;
-                tabItem?.transform?.SetSiblingIndex(m_idListTemp.IndexOf(tabID));
+                if (tab.TabItem?.gameObject != null)
+                {
+                    m_idListTemp.Add(tab.ID);
+                }
+            }
+            m_idListTemp.Sort();
+            for (int i = 0; i < m_idListTemp.Count; i++)
+            {
+                GetTabByID(m_idListTemp[i]).transform.SetSiblingIndex(i);
             }
         }
-
-        private int OnSortTab(int l, int r) => l.CompareTo(r);
 
         #endregion
     }
