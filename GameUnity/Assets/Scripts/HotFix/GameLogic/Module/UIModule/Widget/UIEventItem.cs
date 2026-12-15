@@ -22,7 +22,10 @@ namespace GameLogic
         /// </summary>
         public object EventParam3 => m_eventParam3;
         private Action<T> m_clickAction;
+        private UIButton m_clickButton;
         private Action<T, bool> m_pressAction;
+        private Action<T, bool> m_longPressAction;
+        private bool m_beginDragBound, m_dragBound, m_endDragBound, m_pressBound, m_longPressBound;
         private Action<T, PointerEventData> m_beginDragAction;
         private Action<T, PointerEventData> m_dragAction;
         private Action<T, PointerEventData> m_endDragAction;
@@ -38,11 +41,11 @@ namespace GameLogic
         public void BindClickEventEx(Action<T> clickAction, object eParam1 = null, object eParam2 = null,
             object eParam3 = null, Selectable.Transition transition = Selectable.Transition.None)
         {
-            if (m_clickAction == null)
+            if (m_clickButton == null && clickAction != null)
             {
-                var button = DGame.Utility.UnityUtil.AddMonoBehaviour<UIButton>(gameObject);
-                button.transition = transition;
-                button.onClick.AddListener(() => { m_clickAction?.Invoke(this as T); });
+                m_clickButton = DGame.Utility.UnityUtil.AddMonoBehaviour<UIButton>(gameObject);
+                m_clickButton.transition = transition;
+                m_clickButton.onClick.AddListener(OnTriggerBtnEvent);
             }
 
             m_clickAction = clickAction;
@@ -60,20 +63,11 @@ namespace GameLogic
         public void BindClickEvent(Action<T> clickAction, object eParam1 = null, object eParam2 = null,
             object eParam3 = null, bool needEmptyImg = false)
         {
-            if (m_clickAction == null)
+            BindClickEventEx(clickAction, eParam1, eParam2, eParam3);
+            if (needEmptyImg && clickAction != null)
             {
-                var button = DGame.Utility.UnityUtil.AddMonoBehaviour<UIButton>(gameObject);
-                button.transition = Selectable.Transition.None;
-                button.onClick.AddListener(() => { m_clickAction?.Invoke(this as T); });
-
-                if (needEmptyImg)
-                {
-                    DGame.Utility.UnityUtil.AddMonoBehaviour<EmptyGraph>(gameObject);
-                }
+                DGame.Utility.UnityUtil.AddMonoBehaviour<EmptyGraph>(gameObject);
             }
-
-            m_clickAction = clickAction;
-            SetEventParam(eParam1, eParam2, eParam3);
         }
 
         /// <summary>
@@ -86,7 +80,7 @@ namespace GameLogic
         public void BindBeginDragEvent(Action<T, PointerEventData> dragAction, object eParam1 = null,
             object eParam2 = null, object eParam3 = null)
         {
-            if (m_beginDragAction == null)
+            if (!m_beginDragBound && dragAction != null)
             {
                 var trigger = DGame.Utility.UnityUtil.AddMonoBehaviour<EventTrigger>(gameObject);
                 EventTrigger.Entry entry = new EventTrigger.Entry
@@ -96,6 +90,7 @@ namespace GameLogic
                 };
                 entry.callback.AddListener(data => { m_beginDragAction?.Invoke(this as T, (PointerEventData)data); });
                 trigger.triggers.Add(entry);
+                m_beginDragBound = true;
             }
 
             m_beginDragAction = dragAction;
@@ -112,7 +107,7 @@ namespace GameLogic
         public void BindDragEvent(Action<T, PointerEventData> dragAction, object eParam1 = null, object eParam2 = null,
             object eParam3 = null)
         {
-            if (m_dragAction == null)
+            if (!m_dragBound && dragAction != null)
             {
                 var trigger = DGame.Utility.UnityUtil.AddMonoBehaviour<EventTrigger>(gameObject);
                 EventTrigger.Entry entry = new EventTrigger.Entry();
@@ -120,6 +115,7 @@ namespace GameLogic
                 entry.callback = new EventTrigger.TriggerEvent();
                 entry.callback.AddListener(data => { m_dragAction?.Invoke(this as T, (PointerEventData)data); });
                 trigger.triggers.Add(entry);
+                m_dragBound = true;
             }
 
             m_dragAction = dragAction;
@@ -136,15 +132,15 @@ namespace GameLogic
         public void BindEndDragEvent(Action<T, PointerEventData> dragendAction, object eParam1 = null,
             object eParam2 = null, object eParam3 = null)
         {
-            if (m_endDragAction == null)
+            if (!m_endDragBound && dragendAction != null)
             {
-                m_endDragAction = dragendAction;
                 var trigger = DGame.Utility.UnityUtil.AddMonoBehaviour<EventTrigger>(gameObject);
                 EventTrigger.Entry entry = new EventTrigger.Entry();
                 entry.eventID = EventTriggerType.EndDrag;
                 entry.callback = new EventTrigger.TriggerEvent();
                 entry.callback.AddListener((data) => { m_endDragAction?.Invoke(this as T, (PointerEventData)data); });
                 trigger.triggers.Add(entry);
+                m_endDragBound = true;
             }
 
             m_endDragAction = dragendAction;
@@ -152,7 +148,7 @@ namespace GameLogic
         }
 
         /// <summary>
-        /// 绑定按下事件
+        /// 绑定按下和抬起事件
         /// </summary>
         /// <param name="pressAction">按下回调，参数表示是否按下</param>
         /// <param name="eParam1">事件参数1</param>
@@ -161,7 +157,7 @@ namespace GameLogic
         public void BindPressEvent(Action<T, bool> pressAction, object eParam1 = null, object eParam2 = null,
             object eParam3 = null)
         {
-            if (m_pressAction == null)
+            if (!m_pressBound && pressAction != null)
             {
                 var trigger = DGame.Utility.UnityUtil.AddMonoBehaviour<EventTrigger>(gameObject);
                 EventTrigger.Entry entry = new EventTrigger.Entry();
@@ -174,6 +170,7 @@ namespace GameLogic
                 entry.callback = new EventTrigger.TriggerEvent();
                 entry.callback.AddListener((data) => { m_pressAction?.Invoke(this as T, false); });
                 trigger.triggers.Add(entry);
+                m_pressBound = true;
             }
 
             m_pressAction = pressAction;
@@ -187,17 +184,18 @@ namespace GameLogic
         /// <param name="eParam1">事件参数1</param>
         /// <param name="eParam2">事件参数2</param>
         /// <param name="eParam3">事件参数3</param>
-        /// <param name="durationThreshold">长按触发时间阈值（秒）</param>
-        public void BindPressEvent(Action<T, bool> pressAction, object eParam1 = null, object eParam2 = null,
+        /// <param name="durationThreshold">长按触发时间阈值（秒），仅首次绑定非空回调时生效</param>
+        public void BindLongPressEvent(Action<T, bool> pressAction, object eParam1 = null, object eParam2 = null,
             object eParam3 = null, float durationThreshold = 1)
         {
-            if (m_pressAction == null)
+            if (!m_longPressBound && pressAction != null)
             {
                 var button = DGame.Utility.UnityUtil.AddMonoBehaviour<UIButton>(gameObject);
-                button.AddButtonLongPressListener(() => { m_pressAction?.Invoke(this as T, true); }, durationThreshold);
+                button.AddButtonLongPressListener(() => m_longPressAction?.Invoke(this as T, true), durationThreshold);
+                m_longPressBound = true;
             }
 
-            m_pressAction = pressAction;
+            m_longPressAction = pressAction;
             SetEventParam(eParam1, eParam2, eParam3);
         }
 

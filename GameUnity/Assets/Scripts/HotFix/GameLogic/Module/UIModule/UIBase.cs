@@ -205,7 +205,7 @@ namespace GameLogic
             }
         }
 
-        private void MarkUpdateDirty()
+        protected void MarkUpdateDirty()
         {
             m_updateListDirty = true;
             Parent?.MarkUpdateDirty();
