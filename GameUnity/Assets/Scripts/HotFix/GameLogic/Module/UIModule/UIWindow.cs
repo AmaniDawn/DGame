@@ -1,5 +1,4 @@
-﻿using System.Collections.Generic;
-using System.Threading;
+﻿using System.Threading;
 using Cysharp.Threading.Tasks;
 using DG.Tweening;
 using DGame;
@@ -564,68 +563,7 @@ namespace GameLogic
                 return false;
             }
 
-            List<UIWidget> listNextUpdateChild = null;
-
-            if (ChildList != null && ChildList.Count > 0)
-            {
-                listNextUpdateChild = m_updateChildList;
-                var updateListDirty = m_updateListDirty;
-                List<UIWidget> childList = null;
-                if (updateListDirty)
-                {
-                    if (listNextUpdateChild == null)
-                    {
-                        listNextUpdateChild = new List<UIWidget>();
-                        m_updateChildList = listNextUpdateChild;
-                    }
-                    else
-                    {
-                        listNextUpdateChild.Clear();
-                    }
-                    childList = ChildList;
-                }
-                else
-                {
-                    childList = listNextUpdateChild;
-                }
-
-                for (int i = 0; i < childList.Count; i++)
-                {
-                    var uiWidget = childList[i];
-
-                    if (uiWidget == null)
-                    {
-                        continue;
-                    }
-
-                    var needValid = uiWidget.InternalUpdate();
-
-                    if (updateListDirty && needValid)
-                    {
-                        listNextUpdateChild.Add(uiWidget);
-                    }
-                }
-
-                if (updateListDirty)
-                {
-                    m_updateListDirty = false;
-                }
-            }
-
-            bool needUpdate = false;
-
-            if (listNextUpdateChild == null || listNextUpdateChild.Count <= 0)
-            {
-                m_hasOverrideUpdate = true;
-                OnUpdate();
-                needUpdate = m_hasOverrideUpdate;
-            }
-            else
-            {
-                OnUpdate();
-                needUpdate = true;
-            }
-            return needUpdate;
+            return UpdateChildrenAndSelf();
         }
 
         protected internal void Destroy()

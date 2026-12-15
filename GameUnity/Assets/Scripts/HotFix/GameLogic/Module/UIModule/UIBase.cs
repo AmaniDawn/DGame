@@ -211,6 +211,60 @@ namespace GameLogic
             Parent?.MarkUpdateDirty();
         }
 
+        // 窗口和 Widget 共用同一套子控件更新规则，先更新子控件，再更新自身。
+        internal bool UpdateChildrenAndSelf()
+        {
+            if (ChildList.Count > 0)
+            {
+                if (m_updateListDirty)
+                {
+                    RebuildUpdateList();
+                }
+                else
+                {
+                    for (int i = 0; i < m_updateChildList.Count; i++)
+                    {
+                        m_updateChildList[i].InternalUpdate();
+                    }
+                }
+
+                if (m_updateChildList.Count > 0)
+                {
+                    OnUpdate();
+                    return true;
+                }
+            }
+
+            m_hasOverrideUpdate = true;
+            OnUpdate();
+            return m_hasOverrideUpdate;
+        }
+
+        private void RebuildUpdateList()
+        {
+            m_updateChildList ??= new List<UIWidget>();
+            m_updateChildList.Clear();
+            // 只消费本轮请求，子控件更新过程中新产生的标记留给下一帧。
+            m_updateListDirty = false;
+            try
+            {
+                for (int i = 0; i < ChildList.Count; i++)
+                {
+                    var child = ChildList[i];
+                    if (child != null && child.InternalUpdate())
+                    {
+                        m_updateChildList.Add(child);
+                    }
+                }
+            }
+            catch
+            {
+                // 不能让下一帧复用只构建了一部分的列表。
+                m_updateListDirty = true;
+                throw;
+            }
+        }
+
         #region FindChildComponent
 
         protected Transform FindChild(string path)
