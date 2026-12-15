@@ -1,5 +1,4 @@
-﻿using System.Collections.Generic;
-using DGame;
+﻿using DGame;
 using UnityEngine;
 
 namespace GameLogic
@@ -85,68 +84,7 @@ namespace GameLogic
                 return false;
             }
 
-            List<UIWidget> listNextUpdateChild = null;
-
-            if (ChildList != null && ChildList.Count > 0)
-            {
-                listNextUpdateChild = m_updateChildList;
-                var updateListDirty = m_updateListDirty;
-                List<UIWidget> childList;
-                if (m_updateListDirty)
-                {
-                    if (listNextUpdateChild == null)
-                    {
-                        listNextUpdateChild = new List<UIWidget>();
-                        m_updateChildList = listNextUpdateChild;
-                    }
-                    else
-                    {
-                        listNextUpdateChild.Clear();
-                    }
-                    childList = ChildList;
-                }
-                else
-                {
-                    childList = listNextUpdateChild;
-                }
-
-                for (int i = 0; i < childList.Count; i++)
-                {
-                    var uiWidget = childList[i];
-
-                    if (uiWidget == null)
-                    {
-                        continue;
-                    }
-                    var childNeedUpdate = uiWidget.InternalUpdate();
-
-                    if (updateListDirty && childNeedUpdate)
-                    {
-                        listNextUpdateChild.Add(uiWidget);
-                    }
-                }
-
-                if (updateListDirty)
-                {
-                    m_updateListDirty = false;
-                }
-            }
-
-            bool needUpdate = false;
-
-            if (listNextUpdateChild is null || listNextUpdateChild.Count <= 0)
-            {
-                m_hasOverrideUpdate = true;
-                OnUpdate();
-                needUpdate = m_hasOverrideUpdate;
-            }
-            else
-            {
-                OnUpdate();
-                needUpdate = true;
-            }
-
-            return needUpdate;
+            return UpdateChildrenAndSelf();
         }
 
         #region Create
