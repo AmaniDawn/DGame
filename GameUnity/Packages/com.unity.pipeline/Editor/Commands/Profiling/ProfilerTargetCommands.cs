@@ -1,4 +1,4 @@
-using System.Linq;
+using System;
 using Unity.Pipeline.Commands;
 using Unity.Pipeline.Editor.Commands.Memory;
 using UnityEditor;
@@ -70,7 +70,7 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
             var match = ProfilerTarget.Match(targets, target);
             if (match == null)
             {
-                cmd.Log.Error($"Unknown target '{target}'. Available targets: {string.Join(", ", targets.Select(t => t.Name))}. " +
+                cmd.Log.Error($"Unknown target '{target}'. Available targets: {string.Join(", ", targets.ConvertAll(t => t.Name))}. " +
                     "A Player must be a development build connected to this Editor.");
                 return ExitCode.NotFound;
             }
@@ -95,7 +95,7 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
             }
 
             s_SwitchedAt = EditorApplication.timeSinceStartup;
-            cmd.Log.Info($"Connected. The connection takes about {SwitchSettleSeconds}s to settle; a recording or snapshot started before then waits for it.");
+            cmd.Log.Info(FormattableString.Invariant($"Connected. The connection takes about {SwitchSettleSeconds}s to settle; a recording or snapshot started before then waits for it."));
             cmd.Result.Write(new { target = match.Name, guid = match.Guid, switched = true });
             return ExitCode.Success;
         }

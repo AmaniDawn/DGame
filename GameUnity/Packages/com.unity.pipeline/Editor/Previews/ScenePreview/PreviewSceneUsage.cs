@@ -1,7 +1,6 @@
 #if UNITY_6000_0_OR_NEWER
 using System.Collections.Generic;
 using System.IO;
-using System.Linq;
 using UnityEditor;
 using UnityEditor.AssetImporters;
 using UnityEditor.Build.Content;
@@ -26,21 +25,15 @@ namespace Unity.Pipeline.Editor.Previews
 
         /// <summary>
         /// Sync the settings singletons from disk, register the render pipeline dependencies, and return
-        /// the global usage of the profile's scenes. Null, with an import error logged, when the profile
-        /// cannot be read.
+        /// the global usage of the profile's scenes, as <see cref="ReadProfile"/> returned them.
         /// </summary>
-        internal static BuildUsageTagGlobal? Compute(AssetImportContext ctx, string profilePath)
+        internal static BuildUsageTagGlobal Compute(AssetImportContext ctx, List<string> scenes)
         {
             ctx.DependsOnSourceAsset(k_GraphicsSettingsPath);
             ctx.DependsOnSourceAsset(k_QualitySettingsPath);
             SyncSettingsFromFile(ctx, "GraphicsSettings", k_GraphicsSettingsPath);
             SyncSettingsFromFile(ctx, "QualitySettings", k_QualitySettingsPath);
             DependOnRenderPipelineAssets(ctx);
-
-            ctx.DependsOnSourceAsset(profilePath);
-            var scenes = ReadProfileScenes(ctx, profilePath);
-            if (scenes == null)
-                return null;
 
             foreach (var scene in scenes)
                 DependOnScene(ctx, scene);
@@ -50,18 +43,40 @@ namespace Unity.Pipeline.Editor.Previews
                 : UsageInEditor(scenes);
         }
 
+        /// <summary>
+        /// Read the profile's platform and enabled scenes, and record the profile as a dependency of the
+        /// import. Null, with an import error logged, when the profile cannot be read.
+        /// </summary>
         // Read the profile's file directly, so this import never loads the profile through the AssetDatabase.
-        static List<string> ReadProfileScenes(AssetImportContext ctx, string profilePath)
+        internal static List<string> ReadProfile(AssetImportContext ctx, string profilePath, out BuildTarget buildTarget)
         {
+            buildTarget = BuildTarget.NoTarget;
+            ctx.DependsOnSourceAsset(profilePath);
             var objects = InternalEditorUtility.LoadSerializedFileAndForget(profilePath);
             try
             {
-                var profile = objects.OfType<BuildProfile>().FirstOrDefault();
+                BuildProfile profile = null;
+                foreach (var loaded in objects)
+                {
+                    if (loaded is BuildProfile buildProfile)
+                    {
+                        profile = buildProfile;
+                        break;
+                    }
+                }
                 if (profile == null)
                 {
                     ctx.LogImportError($"No build profile in '{profilePath}'.");
                     return null;
                 }
+
+                var profileTarget = ScenePreviewEngine.GetBuildTarget(profile);
+                if (profileTarget == null)
+                {
+                    ctx.LogImportError("This Unity version has no BuildProfile.buildTarget, so the preview build profile's platform cannot be read.");
+                    return null;
+                }
+                buildTarget = profileTarget.Value;
 
                 var scenes = new List<string>();
                 foreach (var entry in profile.GetScenesForBuild())
@@ -152,8 +167,12 @@ namespace Unity.Pipeline.Editor.Previews
             roots.Add(Unsupported.GetSerializedAssetInterfaceSingleton("GraphicsSettings"));
 
             var visited = new HashSet<string>();
-            foreach (var root in roots.Where(r => r != null).Distinct())
+            var seenRoots = new HashSet<Object>();
+            foreach (var root in roots)
             {
+                if (root == null || !seenRoots.Add(root))
+                    continue;
+
                 var rootPath = AssetDatabase.GetAssetPath(root);
                 if (IsProjectAsset(rootPath) && visited.Add(rootPath))
                     ctx.DependsOnSourceAsset(rootPath);
@@ -194,7 +213,8 @@ namespace Unity.Pipeline.Editor.Previews
                 return;
             }
 
-            var fileSettings = InternalEditorUtility.LoadSerializedFileAndForget(path)?.FirstOrDefault(o => o != null);
+            var fileObjects = InternalEditorUtility.LoadSerializedFileAndForget(path);
+            var fileSettings = fileObjects == null ? null : System.Array.Find(fileObjects, o => o != null);
             if (fileSettings == null)
             {
                 ctx.LogImportError($"Could not load {path}.");

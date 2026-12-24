@@ -6,9 +6,7 @@ using UnityEngine;
 namespace Unity.Pipeline.Editor.Commands.ProjectSettings
 {
     /// <summary>
-    /// Get/set the project Audio settings (CLI-202). The AudioManager has no scripting API, so this
-    /// reads/writes its serialized properties (global volume, rolloff scale, doppler factor) via
-    /// <see cref="ProjectSettingsAsset"/>. Properties absent in a given Unity version are skipped.
+    /// The AudioManager has no scripting API, so its serialized properties are edited directly.
     /// </summary>
     static class AudioSettingsCommands
     {
@@ -24,7 +22,7 @@ namespace Unity.Pipeline.Editor.Commands.ProjectSettings
         [CliGroupCommand(Group, "Read project Audio settings (volume, rolloff scale, doppler factor).", MainThreadRequired = true, Tags = new[] { "settings/audio" }, Effect = CommandEffect.ReadOnly)]
         internal static ExitCode Get(CommandContext cmd) => ProjectSettingsCommand.Get(cmd, Domain, Read);
 
-        [CliGroupCommand(Group, "Change project Audio settings. Requires confirm=true; use dry-run to preview. Not undoable via Ctrl+Z.", MainThreadRequired = true, Tags = new[] { "settings/audio" }, Effect = CommandEffect.Destructive)]
+        [CliGroupCommand(Group, "Change project Audio settings. Requires confirm=true; use dry-run to preview. Not undoable via Ctrl+Z. Not saved to disk until the project is saved.", MainThreadRequired = true, Tags = new[] { "settings/audio" }, Effect = CommandEffect.Destructive)]
         internal static ExitCode Set(CommandContext cmd,
             [CliArg("settings", "Fields to change; omitted fields are left unchanged.")] AudioSettingsInput settings = null,
             [CliArg("confirm", "Apply the change. Without it the call is refused.")] bool confirm = false,
@@ -42,8 +40,6 @@ namespace Unity.Pipeline.Editor.Commands.ProjectSettings
             if (changes.Count == 0)
                 return ProjectSettingsCommand.NoChanges(cmd, Domain, Read);
 
-            var planText = "Set audio settings: " + string.Join("; ", changes);
-
             void Apply()
             {
                 var obj = ProjectSettingsAsset.Load(AssetPath);
@@ -51,10 +47,9 @@ namespace Unity.Pipeline.Editor.Commands.ProjectSettings
                 SetFloat(obj, RolloffProp, settings.RolloffScale);
                 SetFloat(obj, DopplerProp, settings.DopplerFactor);
                 obj.ApplyModifiedProperties();
-                AssetDatabase.SaveAssets();
             }
 
-            return ProjectSettingsCommand.Apply(cmd, Domain, confirm, dryRun, settings, () => planText, Apply, Read);
+            return ProjectSettingsCommand.Apply(cmd, Domain, confirm, dryRun, settings, "Set audio settings", changes, Apply, Read);
         }
 
         static Dictionary<string, object> Read()

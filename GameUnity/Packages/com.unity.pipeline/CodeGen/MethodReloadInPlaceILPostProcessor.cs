@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Linq;
 using Mono.Cecil;
 using Mono.Cecil.Cil;
 using Mono.Cecil.Rocks;
@@ -47,7 +46,7 @@ namespace Unity.Pipeline.CodeGen
             // Only assemblies that reference the runtime assembly can use [MethodReload] or call
             // the registry. This naturally excludes the runtime assembly itself (it does not
             // reference itself) and the CodeGen assembly (no runtime reference).
-            return compiledAssembly.References.Any(
+            return Array.Exists(compiledAssembly.References,
                 r => Path.GetFileNameWithoutExtension(r) == RuntimeAssemblyName);
         }
 
@@ -63,10 +62,15 @@ namespace Unity.Pipeline.CodeGen
             {
                 var module = assembly.MainModule;
 
-                var targets = module.GetTypes()
-                    .SelectMany(t => t.Methods)
-                    .Where(m => m.HasBody && m.CustomAttributes.Any(a => a.AttributeType.FullName == AttributeFullName))
-                    .ToList();
+                var targets = new List<MethodDefinition>();
+                foreach (var type in module.GetTypes())
+                {
+                    foreach (var m in type.Methods)
+                    {
+                        if (m.HasBody && FindAttribute(m, a => a.AttributeType.FullName == AttributeFullName) != null)
+                            targets.Add(m);
+                    }
+                }
 
                 // A user attribute merely NAMED MethodReloadAttribute never weaves (full-name match
                 // above) — say so, or the author of a [MethodReload] imported from the wrong
@@ -82,7 +86,7 @@ namespace Unity.Pipeline.CodeGen
                 // uses [MethodReload] (which lives in Unity.Pipeline.Attributes) hits this, and the woven
                 // prologue below needs the reference to call into MethodReloadRegistry. WillProcess already
                 // confirmed Unity.Pipeline is among the compilation references, so resolve it and add it.
-                if (module.AssemblyReferences.All(a => a.Name != RuntimeAssemblyName))
+                if (FindRuntimeReference(module) == null)
                 {
                     var probe = new AssemblyNameReference(RuntimeAssemblyName, new Version(0, 0, 0, 0));
                     var runtime = resolver.Resolve(probe);
@@ -152,17 +156,40 @@ namespace Unity.Pipeline.CodeGen
         /// </summary>
         private static void WarnForeignMethodReloadAttributes(ModuleDefinition module, List<DiagnosticMessage> diagnostics)
         {
-            foreach (var method in module.GetTypes().SelectMany(t => t.Methods))
+            foreach (var type in module.GetTypes())
             {
-                if (!method.HasCustomAttributes)
-                    continue;
-                var impostor = method.CustomAttributes.FirstOrDefault(a =>
-                    a.AttributeType.Name == "MethodReloadAttribute" &&
-                    a.AttributeType.FullName != AttributeFullName);
-                if (impostor != null)
-                    diagnostics.Add(Warn($"'{method.FullName}' is tagged [{impostor.AttributeType.FullName}], " +
-                        $"which is not {AttributeFullName} — no dispatch prologue was woven, method reload will not apply to it."));
+                foreach (var method in type.Methods)
+                {
+                    if (!method.HasCustomAttributes)
+                        continue;
+                    var impostor = FindAttribute(method, a =>
+                        a.AttributeType.Name == "MethodReloadAttribute" &&
+                        a.AttributeType.FullName != AttributeFullName);
+                    if (impostor != null)
+                        diagnostics.Add(Warn($"'{method.FullName}' is tagged [{impostor.AttributeType.FullName}], " +
+                            $"which is not {AttributeFullName} — no dispatch prologue was woven, method reload will not apply to it."));
+                }
             }
+        }
+
+        private static CustomAttribute FindAttribute(MethodDefinition method, Func<CustomAttribute, bool> match)
+        {
+            foreach (var attribute in method.CustomAttributes)
+            {
+                if (match(attribute))
+                    return attribute;
+            }
+            return null;
+        }
+
+        private static AssemblyNameReference FindRuntimeReference(ModuleDefinition module)
+        {
+            foreach (var reference in module.AssemblyReferences)
+            {
+                if (reference.Name == RuntimeAssemblyName)
+                    return reference;
+            }
+            return null;
         }
 
         /// <summary>True for System.Nullable`1, whose unbox.any accepts null (empty Nullable).</summary>
@@ -291,7 +318,7 @@ namespace Unity.Pipeline.CodeGen
             ModuleDefinition module, PostProcessorAssemblyResolver resolver, List<DiagnosticMessage> diagnostics,
             Func<MethodDefinition, bool> match, string missingMessage)
         {
-            var runtimeRef = module.AssemblyReferences.FirstOrDefault(a => a.Name == RuntimeAssemblyName);
+            var runtimeRef = FindRuntimeReference(module);
             if (runtimeRef == null)
             {
                 if (missingMessage != null)
@@ -308,7 +335,15 @@ namespace Unity.Pipeline.CodeGen
                 return null;
             }
 
-            var method = registry.Methods.FirstOrDefault(m => m.IsStatic && !m.HasGenericParameters && match(m));
+            MethodDefinition method = null;
+            foreach (var m in registry.Methods)
+            {
+                if (m.IsStatic && !m.HasGenericParameters && match(m))
+                {
+                    method = m;
+                    break;
+                }
+            }
             if (method == null)
             {
                 if (missingMessage != null)
@@ -448,7 +483,7 @@ namespace Unity.Pipeline.CodeGen
                 if (_cache.TryGetValue(name.Name, out var cached))
                     return cached;
 
-                var path = _referencePaths.FirstOrDefault(
+                var path = Array.Find(_referencePaths,
                     r => Path.GetFileNameWithoutExtension(r) == name.Name);
                 if (path == null || !File.Exists(path))
                     return null;

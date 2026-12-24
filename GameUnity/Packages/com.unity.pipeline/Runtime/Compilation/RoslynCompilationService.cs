@@ -1,38 +1,33 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Linq;
 using System.Reflection;
 using System.Text;
 using System.Threading.Tasks;
 // Roslyn — the bundled UnityPipeline.Microsoft.CodeAnalysis* plugins — ships only to the Editor and
-// desktop players (Runtime/Plugins/CodeAnalysis/*.dll.meta); mobile/console players get the
+// Mono desktop players (Runtime/Plugins/CodeAnalysis/*.dll.meta); mobile, console and IL2CPP players get the
 // Roslyn-free stubs below.
-#if UNITY_EDITOR || UNITY_STANDALONE
+#if UNITY_EDITOR || (UNITY_STANDALONE && !ENABLE_IL2CPP)
 using UnityPipeline.Microsoft.CodeAnalysis;
 using UnityPipeline.Microsoft.CodeAnalysis.CSharp;
+using UnityPipeline.Microsoft.CodeAnalysis.CSharp.Syntax;
 using UnityPipeline.Microsoft.CodeAnalysis.Emit;
 using UnityPipeline.Microsoft.CodeAnalysis.Text;
 #endif
 using Unity.Pipeline.Models;
-using UnityEngine;
 #if UNITY_6000_5_OR_NEWER
 using Unity.Scripting.LifecycleManagement;
 #endif
 
 namespace Unity.Pipeline.Compilation
 {
-    /// <summary>
-    /// Shared Roslyn compilation service for both code evaluation and method reload systems.
-    /// Eliminates code duplication by providing common compilation infrastructure.
-    /// Compile on the main thread; CompileAsync is the off-thread entry point (see Compile).
-    /// </summary>
+    /// <summary>Roslyn compilation for eval and method reload; Compile runs on the main thread, CompileAsync off it.</summary>
 #if UNITY_6000_5_OR_NEWER
     [NoAutoStaticsCleanup]
 #endif
     static class RoslynCompilationService
     {
-#if UNITY_EDITOR || (UNITY_STANDALONE && DEBUG)
+#if UNITY_EDITOR || (UNITY_STANDALONE && (DEBUG || UNITY_INCLUDE_INSTRUMENTATION || ENABLE_PROFILER) && !ENABLE_IL2CPP)
 
         /// <summary>
         /// Compile source code to assembly with customizable options.
@@ -70,8 +65,7 @@ namespace Unity.Pipeline.Compilation
                         path: request.DocumentPath ?? request.AssemblyName + ".cs")
                     : CSharpSyntaxTree.ParseText(request.SourceCode, parseOptions);
 
-                // Get metadata references with optional additional prefixes
-                references = references ?? GetMetadataReferences(request.AdditionalAssemblyPrefixes);
+                references = references ?? GetMetadataReferences();
 
                 // Create compilation. Disable optimizations when emitting debug info so the JIT
                 // keeps full sequence points (otherwise breakpoints can't bind).
@@ -102,14 +96,20 @@ namespace Unity.Pipeline.Compilation
                         references,
                         options);
 
-                // Get diagnostics
                 var diagnostics = compilation.GetDiagnostics();
-                var diagnosticInfos = ConvertDiagnostics(diagnostics, request.LineNumberOffset);
+                var diagnosticInfos = ConvertDiagnostics(diagnostics, request.LineNumberOffset, compilation);
                 Func<IReadOnlyList<string>> listUnityApis = () => UnityApiCollector.Collect(compilation, syntaxTree);
 
-                // Check for compilation errors
-                var errors = diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).ToList();
-                if (errors.Any())
+                var hasErrors = false;
+                foreach (var d in diagnostics)
+                {
+                    if (d.Severity == DiagnosticSeverity.Error)
+                    {
+                        hasErrors = true;
+                        break;
+                    }
+                }
+                if (hasErrors)
                 {
                     return new CompilationResult
                     {
@@ -155,10 +155,13 @@ namespace Unity.Pipeline.Compilation
                     if (!emitResult.Success)
                     {
                         var emitDiagnostics = ConvertDiagnostics(emitResult.Diagnostics, request.LineNumberOffset);
+                        var allDiagnostics = new List<DiagnosticInfo>(diagnosticInfos.Count + emitDiagnostics.Count);
+                        allDiagnostics.AddRange(diagnosticInfos);
+                        allDiagnostics.AddRange(emitDiagnostics);
                         return new CompilationResult
                         {
                             Success = false,
-                            Diagnostics = diagnosticInfos.Concat(emitDiagnostics).ToList(),
+                            Diagnostics = allDiagnostics,
                             ListUnityApis = listUnityApis
                         };
                     }
@@ -232,7 +235,7 @@ namespace Unity.Pipeline.Compilation
             List<MetadataReference> references;
             try
             {
-                references = GetMetadataReferences(request.AdditionalAssemblyPrefixes);
+                references = GetMetadataReferences();
             }
             catch (Exception ex)
             {
@@ -278,7 +281,7 @@ namespace Unity.Pipeline.Compilation
                 }
                 catch (Exception ex)
                 {
-                    Debug.LogWarning($"Pipeline: could not resolve IgnoreAccessibility binder flag; method-reload " +
+                    PipelineLog.Warning($"could not resolve IgnoreAccessibility binder flag; method-reload " +
                         $"overrides touching non-public members may fail to compile. {ex.Message}");
                 }
             }
@@ -289,66 +292,31 @@ namespace Unity.Pipeline.Compilation
         }
 
         /// <summary>
-        /// Get metadata references for compilation with optional additional assembly prefixes.
-        /// Handles both Editor and Runtime scenarios with appropriate filtering. Reference instances
-        /// are cached by path (see <see cref="s_ReferenceCache"/>) so repeated compilations are cheap.
+        /// Metadata references for a compilation: every loaded assembly that has a file, in the
+        /// Editor and in players alike, so code can use the project's own assemblies and its
+        /// packages. Reference instances are cached by path (see <see cref="s_ReferenceCache"/>) so
+        /// repeated compilations are cheap.
         /// </summary>
-        /// <param name="additionalPrefixes">Extra assembly name prefixes to include as references.</param>
         /// <returns>The metadata references to compile against.</returns>
-        public static List<MetadataReference> GetMetadataReferences(string[] additionalPrefixes = null)
+        public static List<MetadataReference> GetMetadataReferences()
         {
             var references = new List<MetadataReference>();
-            var assemblies = PipelineUtils.GetLoadedAssemblies()
-                .Where(a => !a.IsDynamic && !string.IsNullOrEmpty(PipelineUtils.GetLoadedAssemblyPath(a)));
-
-            if (Application.isEditor)
+            var assemblies = new List<Assembly>();
+            foreach (var a in PipelineUtils.GetLoadedAssemblies())
             {
-                // Editor: Include all loaded assemblies for maximum compatibility
-                foreach (var assembly in assemblies)
-                {
-                    try
-                    {
-                        references.Add(GetCachedReference(PipelineUtils.GetLoadedAssemblyPath(assembly)));
-                    }
-                    catch
-                    {
-                        // Skip problematic assemblies
-                    }
-                }
+                if (!a.IsDynamic && !string.IsNullOrEmpty(PipelineUtils.GetLoadedAssemblyPath(a)))
+                    assemblies.Add(a);
             }
-            else
+
+            foreach (var assembly in assemblies)
             {
-                // Runtime: Use curated filtering for Unity + user assemblies
-                var allowedPrefixes = new List<string>
+                try
                 {
-                    "UnityEngine",
-                    "Assembly-CSharp",
-                    "netstandard",
-                    "mscorlib",
-                    "System.",
-                    "Unity.Pipeline"
-                };
-
-                // Add any additional prefixes (e.g., for method reload: "UnityPipeline.Microsoft.CodeAnalysis")
-                if (additionalPrefixes != null)
-                {
-                    allowedPrefixes.AddRange(additionalPrefixes);
+                    references.Add(GetCachedReference(PipelineUtils.GetLoadedAssemblyPath(assembly)));
                 }
-
-                foreach (var assembly in assemblies)
+                catch
                 {
-                    try
-                    {
-                        var assemblyName = assembly.GetName().Name;
-                        if (allowedPrefixes.Any(prefix => assemblyName.StartsWith(prefix)))
-                        {
-                            references.Add(GetCachedReference(PipelineUtils.GetLoadedAssemblyPath(assembly)));
-                        }
-                    }
-                    catch
-                    {
-                        // Skip problematic assemblies
-                    }
+                    // Skip problematic assemblies
                 }
             }
 
@@ -359,12 +327,15 @@ namespace Unity.Pipeline.Compilation
         /// Convert Roslyn diagnostics to DiagnosticInfo list with optional line number adjustment.
         /// Handles line number offset for wrapped code scenarios.
         /// </summary>
-        private static List<DiagnosticInfo> ConvertDiagnostics(IEnumerable<Diagnostic> diagnostics, int lineOffset = 0)
+        private static List<DiagnosticInfo> ConvertDiagnostics(IEnumerable<Diagnostic> diagnostics, int lineOffset = 0, CSharpCompilation compilation = null)
         {
             var result = new List<DiagnosticInfo>();
 
-            foreach (var diagnostic in diagnostics.Where(d => d.Severity >= DiagnosticSeverity.Warning))
+            foreach (var diagnostic in diagnostics)
             {
+                if (diagnostic.Severity < DiagnosticSeverity.Warning)
+                    continue;
+
                 var location = diagnostic.Location.GetLineSpan();
                 var line = Math.Max(0, location.StartLinePosition.Line - lineOffset);
                 var column = location.StartLinePosition.Character;
@@ -392,11 +363,93 @@ namespace Unity.Pipeline.Compilation
                     info.Source = text.Lines[rawLine].ToString().Trim();
                 if (text != null && diagnostic.Location.IsInSource && diagnostic.Location.SourceSpan.End <= text.Length)
                     info.SpanText = text.ToString(diagnostic.Location.SourceSpan);
+                if (compilation != null && diagnostic.Id == "CS1061")
+                    info.ExtensionApplies = ExtensionApplies(compilation, diagnostic.Location);
 
                 result.Add(info);
             }
 
             return result;
+        }
+
+        /// <summary>
+        /// For a member access whose name is at <paramref name="location"/>, whether the static class
+        /// with a given metadata name declares an accessible extension method the access can bind to;
+        /// null for any other location.
+        /// </summary>
+        static Func<string, bool> ExtensionApplies(CSharpCompilation compilation, Location location)
+        {
+            var tree = location.SourceTree;
+            if (tree == null)
+                return null;
+
+            var node = tree.GetRoot().FindNode(location.SourceSpan);
+            var receiver = ReceiverOf(node, out var name);
+            if (receiver == null)
+                return null;
+            var model = compilation.GetSemanticModel(tree);
+            var type = model.GetTypeInfo(receiver).Type;
+            if (type == null)
+                return null;
+
+            // ?. binds a nullable value's members to the value itself.
+            if (node is MemberBindingExpressionSyntax && type.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T)
+                type = ((INamedTypeSymbol)type).TypeArguments[0];
+
+            ITypeSymbol[] typeArguments = null;
+            if (name is GenericNameSyntax generic)
+            {
+                typeArguments = new ITypeSymbol[generic.TypeArgumentList.Arguments.Count];
+                for (var i = 0; i < typeArguments.Length; i++)
+                    typeArguments[i] = model.GetTypeInfo(generic.TypeArgumentList.Arguments[i]).Type;
+            }
+
+            var methodName = name.Identifier.ValueText;
+            return className =>
+            {
+                var declaring = compilation.GetTypeByMetadataName(className);
+                if (declaring == null)
+                    return false;
+                foreach (var member in declaring.GetMembers(methodName))
+                {
+                    if (!(member is IMethodSymbol method) || !method.IsExtensionMethod
+                        || !compilation.IsSymbolAccessibleWithin(method, compilation.Assembly))
+                        continue;
+                    // Type arguments written in the call take the place of those inferred from the receiver.
+                    if (typeArguments != null)
+                    {
+                        if (method.Arity != typeArguments.Length || Array.IndexOf(typeArguments, null) >= 0)
+                            continue;
+                        method = method.Construct(typeArguments);
+                    }
+                    if (method.ReduceExtensionMethod(type) != null)
+                        return true;
+                }
+                return false;
+            };
+        }
+
+        static ExpressionSyntax ReceiverOf(SyntaxNode node, out SimpleNameSyntax name)
+        {
+            if (node is SimpleNameSyntax simple && node.Parent is MemberAccessExpressionSyntax access && access.Name == node)
+            {
+                name = simple;
+                return access.Expression;
+            }
+            // Through ?., the diagnostic spans the whole .Name binding.
+            if (node is MemberBindingExpressionSyntax binding)
+            {
+                for (var parent = binding.Parent; parent != null; parent = parent.Parent)
+                {
+                    if (parent is ConditionalAccessExpressionSyntax conditional && conditional.WhenNotNull.Span.Contains(binding.Span))
+                    {
+                        name = binding.Name;
+                        return conditional.Expression;
+                    }
+                }
+            }
+            name = null;
+            return null;
         }
 
 #else
@@ -435,15 +488,14 @@ namespace Unity.Pipeline.Compilation
             return Task.FromResult(Compile(request));
         }
 
-#if UNITY_STANDALONE
-        // Release desktop player: Roslyn is present (the parse sites in InPlaceReloadProcessor and
+#if UNITY_STANDALONE && !ENABLE_IL2CPP
+        // Release Mono desktop player: Roslyn is present (the parse sites in InPlaceReloadProcessor and
         // SourceCodeTransformer still compile) but compilation is stubbed out, so hand them no references.
         /// <summary>
         /// Runtime compilation not supported on this platform.
         /// </summary>
-        /// <param name="additionalPrefixes">Unused on this build.</param>
         /// <returns>An empty list.</returns>
-        public static List<MetadataReference> GetMetadataReferences(string[] additionalPrefixes = null)
+        public static List<MetadataReference> GetMetadataReferences()
         {
             return new List<MetadataReference>();
         }
@@ -479,7 +531,7 @@ namespace Unity.Pipeline.Compilation
         /// </summary>
         internal static void SnapshotProjectDefines() => ProjectDefines();
 
-#if UNITY_EDITOR || UNITY_STANDALONE
+#if UNITY_EDITOR || (UNITY_STANDALONE && !ENABLE_IL2CPP)
         /// <summary>Parse options carrying <paramref name="preprocessorSymbols"/>, or the project's
         /// define set (see <see cref="ProjectDefines"/>) when null. Every parse of user source in the
         /// reload/eval pipeline should use this so #if regions match the running assemblies.
@@ -548,13 +600,7 @@ namespace Unity.Pipeline.Compilation
         public string DocumentPath { get; set; }
 
         /// <summary>
-        /// When true, compile and collect diagnostics but do NOT load the emitted assembly into
-        /// the domain: <see cref="CompilationResult.Assembly"/> stays null;
-        /// <see cref="CompilationResult.AssemblyBytes"/> is still returned. Two callers need this:
-        /// compile-only paths such as <c>run_script</c>'s <c>dry-run</c> (in-memory assemblies are
-        /// not unloadable under Mono, so loading would leak one per compile), and the IL2CPP-safe
-        /// interpreter path, which runs the raw bytes directly — <c>Assembly.Load</c> is
-        /// unavailable under IL2CPP. Default false — existing callers keep the load behavior.
+        /// Emit without loading the assembly: Mono cannot unload it, and IL2CPP has no Assembly.Load.
         /// </summary>
         public bool SkipLoad { get; set; }
 

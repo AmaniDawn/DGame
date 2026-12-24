@@ -4,10 +4,6 @@ using Newtonsoft.Json;
 
 namespace Unity.Pipeline.Editor.Commands.PackageManager
 {
-    /// <summary>
-    /// One package in a list/search/add result — a JSON-friendly projection of
-    /// <c>UnityEditor.PackageManager.PackageInfo</c> (CLI-203).
-    /// </summary>
     [Serializable]
     class PackageSummary
     {
@@ -28,12 +24,6 @@ namespace Unity.Pipeline.Editor.Commands.PackageManager
         [JsonProperty("isInstalled")] public bool IsInstalled { get; set; }
     }
 
-    /// <summary>
-    /// Persisted status of the last async mutating operation (add / remove / resolve), written to a Temp
-    /// status file that survives the domain reload an add/remove/resolve triggers (CLI-203). Read back
-    /// verbatim by <c>package_status</c> so a caller can poll an async op — or validate one whose
-    /// synchronous reply was lost to the reload.
-    /// </summary>
     [Serializable]
     class PackageStatus
     {
@@ -65,16 +55,6 @@ namespace Unity.Pipeline.Editor.Commands.PackageManager
         [JsonProperty("completedAt")] public string CompletedAt { get; set; }
     }
 
-    /// <summary>
-    /// Result of a mutating package command — <c>package_add</c> / <c>package_remove</c> /
-    /// <c>package_resolve</c> (CLI-203). These are dual-mode: by default the call returns
-    /// <c>in_progress</c> immediately (poll <c>package_status</c>); with <c>wait=true</c> it blocks and
-    /// this carries the final <c>completed</c> outcome. A refused, busy or failed operation writes none
-    /// and exits non-zero, with the reason on the command's log. It reports the <c>confirm</c>/<c>dry-run</c>
-    /// gate via <see cref="DryRun"/> / <see cref="Applied"/>. A successful add/remove
-    /// leaves a recompile/domain reload in flight (<see cref="RequiresRecompile"/>) — poll
-    /// <c>recompile_status</c> to wait for the editor to be ready.
-    /// </summary>
     [Serializable]
     class PackageMutationResponse
     {

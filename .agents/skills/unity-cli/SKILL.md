@@ -18,6 +18,7 @@ MCP 工具由客户端配置的 `unity mcp` 服务提供，Pipeline 为原生命
 | 操作 | CLI 命令 | MCP 工具 |
 |---|---|---|
 | 工程与场景查询 | `editor status`、`scene list_open` | `editor_status`、`scene_list_open` |
+| 已安装包与解析状态 | `package list --scope installed`、`package status` | `package_list`、`package_status` |
 | 脚本编译 | `test status` → `script recompile` → `script recompile_status` | `test_status` → `script_recompile` → `script_recompile_status` |
 | 测试 | `test list` → `test status` → `test run` → `test status` | `test_list` → `test_status` → `test_run` → `test_status` |
 
@@ -28,6 +29,7 @@ MCP 工具由客户端配置的 `unity mcp` 服务提供，Pipeline 为原生命
 - 普通操作按用户任务及已有授权执行；先明确目标和影响范围，支持 `dry_run` 时直接预览，不支持时读取目标并说明变更。删除、覆盖、依赖、设置、平台和真实构建按仓库授权边界处理，`confirm` 不代替用户授权。
 - 按命令真实实现核对副作用、`dry_run`/`confirm` 与 Undo 能力，执行后回读目标。超时先检查状态，禁止换入口自动重放写入。
 - 编译或测试启动前查询 `test_status`；已有测试运行时等待，不依赖 `editor_status=ready` 判断测试空闲，不取消或覆盖已有测试。
+- Pipeline 1.2 的异步回执含 `operation` 时，按本次 `operation.id` 查询对应状态。遇到 `superseded` 或 ID 不符即停止，不能把其他操作的结果记为成功。
 - 异步命令检查触发响应，在调用方设定的总体期限内轮询终态；编译/测试默认每阶段 300 秒，超期报告 blocked/结果未知并保留现场，不自动取消或重放。测试先发现用例，按任务选择模式和筛选器，核对执行数与结果。零用例、全跳过、失败、取消或旧结果不能通过。
 - 连接、命令或必需依赖缺失时报告具体 blocked 原因；任务需要项目 CLI 且副本缺失时先按安装验收流程准备，准备失败后再 blocked。不自动升级全局 CLI、启动 Editor、修改用户配置或借用其他工程。Pipeline 鉴权信息不得输出。
 
@@ -38,8 +40,9 @@ MCP 工具由客户端配置的 `unity mcp` 服务提供，Pipeline 为原生命
 | 场景 | 包内文档 |
 |---|---|
 | 连接、鉴权、Player | `connectivity.md`、`runtime-setup.md` |
+| 包查询、解析和依赖变更 | `commands/package-manager.md` |
 | 路径、预览、Undo | `safety-and-mutations.md`、`authoring-commands.md` |
-| 编译、测试、构建 | `commands/build-and-compilation.md` |
+| 编译、测试、构建与跨域重载等待 | `commands/build-and-compilation.md`、`commands/wait.md` |
 | 资源、对象、Prefab | `commands/assets-and-files.md`、`commands/gameobjects-and-components.md`、`commands/prefabs.md` |
 | 截图、场景、设置 | `commands/capture.md`、`commands/scenes.md`、`commands/project-settings.md` |
 | 新增项目命令 | `creating-commands.md` |

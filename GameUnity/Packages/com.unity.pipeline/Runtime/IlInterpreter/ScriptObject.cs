@@ -162,10 +162,7 @@ internal sealed class ScriptObject
     }
 }
 
-// A script-created array of FLAT structs: one byte[] backing for all elements instead of one
-// ScriptObject (3+ allocations) per element. Elements are memcpy'd in/out of Vt frame slots by
-// ldelem_vt/stelem_vt. Host-ABI note: like the old object?[] representation, this cannot be
-// passed to a host T[] parameter — unchanged limitation.
+// One byte[] backing for a script array of flat structs; it cannot be passed to a host T[] parameter.
 internal sealed class ScriptVtArray
 {
     public HostBinding.StructLayout Layout = null!;

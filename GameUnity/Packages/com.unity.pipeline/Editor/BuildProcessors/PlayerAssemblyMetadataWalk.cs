@@ -125,7 +125,7 @@ namespace Unity.Pipeline.Editor.BuildProcessors
             var clrName = linkName.Replace('/', '+');
             foreach (var asm in PipelineUtils.GetLoadedAssemblies())
             {
-                var n = asm.GetName().Name;
+                var n = PipelineUtils.GetAssemblyName(asm);
                 if (n == null || !n.StartsWith("UnityEngine.", StringComparison.Ordinal)) continue;
                 Type t = null;
                 try { t = asm.GetType(clrName, throwOnError: false); } catch { }

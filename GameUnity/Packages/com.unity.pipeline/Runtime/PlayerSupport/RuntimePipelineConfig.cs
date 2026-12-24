@@ -41,12 +41,6 @@ namespace Unity.Pipeline.Config
         [Range(1, 50)]
         public int maxWorkItemsPerFrame = 10;
 
-        /// <summary>Format of the authored settings file; every Save writes the current one.</summary>
-        internal const int CurrentSettingsVersion = 2;
-
-        [SerializeField, HideInInspector]
-        internal int settingsVersion = CurrentSettingsVersion;
-
         // Plain int field (not [Range]) so the Inspector shows a text field rather than an
         // unusable 0-65535 slider; the bound is still enforced here, same pattern as
         // EditorPipelineConfig.OnValidate's m_WatchdogIntervalSeconds clamp.
@@ -83,7 +77,7 @@ namespace Unity.Pipeline.Config
             }
             catch (Exception ex)
             {
-                Debug.LogWarning($"Pipeline: could not read runtime settings at '{path}' ({ex.Message}); using no config. Delete the file to reset.");
+                PipelineLog.Warning($"could not read runtime settings at '{path}' ({ex.Message}); using no config. Delete the file to reset.");
                 DestroyImmediate(config);
                 return null;
             }
@@ -103,7 +97,7 @@ namespace Unity.Pipeline.Config
         // mtime at whole-second (or coarser) resolution, so nudging the stamp forward by a
         // millisecond can round right back to the same value Save() started from. The counter is
         // exact regardless of the filesystem, and covers every in-process writer (the settings
-        // page, the inspector, and remote set_runtime_pipeline_settings calls all run in this
+        // page, the inspector, and remote `settings.runtime_pipeline set` calls all run in this
         // process). The file-time check stays alongside it to still pick up a settings file
         // replaced by something outside this process.
         private static int s_SaveGeneration;
@@ -126,22 +120,13 @@ namespace Unity.Pipeline.Config
         private const int LiveFileCheckIntervalMs = 500;
 
         /// <summary>
-        /// Cheap, per-frame-callable read of just maxWorkItemsPerFrame from the authored settings
-        /// file, for RuntimePipelineDriver.Update() to poll without paying Load()'s full
-        /// CreateInstance+JSON-parse cost every frame. Re-parses only when Save() has run
-        /// in-process since the last poll, so a Project Settings edit (including while in Play
-        /// Mode) takes effect on the very next frame; a file whose last-write time moved for some
-        /// other reason — replaced by a process other than this one — is picked up at the next
-        /// filesystem check, within <see cref="LiveFileCheckIntervalMs"/>. An idle frame costs two
-        /// integer compares and nothing else — no
-        /// allocation and no filesystem call: this runs inside MonoBehaviour.Update, where it was
-        /// the package's only source of per-frame managed garbage. Editor-only: a Player's config
-        /// is frozen at build time, so there is nothing to poll for.
+        /// Per-frame read of maxWorkItemsPerFrame. It re-parses only after an in-process Save() or an external
+        /// file change, checked every <see cref="LiveFileCheckIntervalMs"/>. Editor-only.
         /// </summary>
         public static int GetLiveMaxWorkItemsPerFrame(int fallback)
         {
             // Idle fast path. Every in-process writer (the settings page, the inspector, remote
-            // set_runtime_pipeline_settings, and the test-only file helpers) bumps s_SaveGeneration,
+            // `settings.runtime_pipeline set`, and the test-only file helpers) bumps s_SaveGeneration,
             // so all of them are still picked up on the very next call. Only a settings file
             // replaced by something outside this process has to wait for the re-check interval.
             if (s_HasCheckedLiveSettingsFile &&
@@ -202,8 +187,8 @@ namespace Unity.Pipeline.Config
         /// <summary>
         /// Last-write-time of the authored settings file (UTC), or DateTime.MinValue if it doesn't
         /// exist yet. Lets a long-lived caller (the Project Settings page) detect that the file
-        /// changed underneath it — e.g. a build's "Disable Pipeline" security-dialog choice, or a
-        /// set_runtime_pipeline_settings CLI call — without reloading from disk on every frame.
+        /// changed underneath it — e.g. a `settings.runtime_pipeline set` call or a hand edit — without
+        /// reloading from disk on every frame.
         /// </summary>
         public static DateTime GetSettingsFileWriteTimeUtc()
         {
@@ -251,7 +236,7 @@ namespace Unity.Pipeline.Config
                 {
                     var rescued = $"{backupPath}-{DateTime.UtcNow:yyyyMMddHHmmssfff}";
                     File.Move(backupPath, rescued);
-                    Debug.LogWarning(
+                    PipelineLog.Warning(
                         $"Runtime Pipeline: an interrupted test run had left settings at " +
                         $"'{backupPath}'. Preserved as '{rescued}' rather than overwritten.");
                 }
@@ -329,11 +314,7 @@ namespace Unity.Pipeline.Config
 
         internal static string GetAbsoluteSettingsPath()
         {
-            // Application.dataPath is ".../Assets"; ProjectSettings is a sibling directory. Both are
-            // fixed for the lifetime of the process, so the combined path is built once and reused.
-            // It used to be rebuilt per call, which cost three string allocations —
-            // Application.dataPath itself, GetDirectoryName, Combine — on a path that
-            // GetLiveMaxWorkItemsPerFrame asks for on every frame.
+            // Cached by GetRealSettingsPath: GetLiveMaxWorkItemsPerFrame asks for it every frame.
             return s_TestSettingsPath ?? GetRealSettingsPath();
         }
 
@@ -349,7 +330,6 @@ namespace Unity.Pipeline.Config
         /// <returns>The validation result.</returns>
         public ValidationResult Validate()
         {
-            // Port validation
             if (port != 0 && (port < 7900 || port > 7999))
             {
                 return ValidationResult.Warning(

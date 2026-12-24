@@ -104,8 +104,9 @@ namespace Unity.Pipeline.Editor.Console
         /// </summary>
         /// <param name="max">Maximum number of entries to read, taken from the end of the console.</param>
         /// <param name="into">Receives the entries read.</param>
+        /// <param name="everyRow">Fail the read when a row cannot be read, instead of skipping that row.</param>
         /// <returns>True when entries were read.</returns>
-        internal static bool TryReadRecent(int max, List<Entry> into)
+        internal static bool TryReadRecent(int max, List<Entry> into, bool everyRow = false)
         {
             if (!Available || max <= 0)
                 return false;
@@ -148,6 +149,7 @@ namespace Unity.Pipeline.Editor.Console
                 // StartGettingEntries returns the row count and pins it for the duration; GetCount
                 // would report that same pinned value, so there is no reason to ask twice.
                 var total = (int)k_StartGettingEntries.Invoke(null, null);
+                var read = new List<Entry>(Math.Min(total, max));
                 try
                 {
                     var entry = Activator.CreateInstance(k_LogEntryType);
@@ -157,9 +159,13 @@ namespace Unity.Pipeline.Editor.Console
                         args[0] = row;
                         args[1] = entry;
                         if (!(bool)k_GetEntryInternal.Invoke(null, args))
+                        {
+                            if (everyRow)
+                                return false;
                             continue;
+                        }
 
-                        into.Add(ToEntry(entry));
+                        read.Add(ToEntry(entry));
                     }
                 }
                 finally
@@ -169,12 +175,13 @@ namespace Unity.Pipeline.Editor.Console
                     k_EndGettingEntries.Invoke(null, null);
                 }
 
+                into.AddRange(read);
                 return true;
             }
             catch (Exception ex)
             {
                 s_Disabled = true;
-                Debug.LogWarning($"[Pipeline] Cannot read the Editor console store; console entries logged before capture started will not be reported: {ex.Message}");
+                PipelineLog.Warning($"Cannot read the Editor console store; console entries logged before capture started will not be reported: {ex.Message}");
                 return false;
             }
             finally
@@ -223,7 +230,7 @@ namespace Unity.Pipeline.Editor.Console
             }
             catch (Exception ex)
             {
-                Debug.LogWarning($"[Pipeline] Failed to restore Editor console filtering state: {ex.Message}");
+                PipelineLog.Warning($"Failed to restore Editor console filtering state: {ex.Message}");
             }
         }
     }

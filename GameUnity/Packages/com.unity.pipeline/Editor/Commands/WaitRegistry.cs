@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Threading.Tasks;
 using Unity.Pipeline;
 using Unity.Pipeline.Commands;
@@ -13,14 +12,7 @@ using Unity.Scripting.LifecycleManagement;
 namespace Unity.Pipeline.Editor.Commands
 {
     /// <summary>
-    /// One active or completed wait tracked by <see cref="WaitRegistry"/> (AUTHAPI-25).
-    ///
-    /// The condition is evaluated by <see cref="PollOnce"/>, which MUST run on the main thread: the
-    /// synchronous <c>wait_for</c> path marshals it there via the server dispatcher between sleeps
-    /// (so the main thread is never held hostage), while an <c>async=true</c> wait is polled by
-    /// <see cref="WaitRegistry.Tick"/> on <c>EditorApplication.update</c>. Any follow-up action
-    /// (<c>on-met.capture</c>/<c>pause</c>) runs inside the same <see cref="PollOnce"/> call that
-    /// first observes the condition true, so it acts in that same editor frame.
+    /// <see cref="PollOnce"/> must run on the main thread.
     /// </summary>
     internal sealed class WaitJob
     {
@@ -386,25 +378,8 @@ namespace Unity.Pipeline.Editor.Commands
     }
 
     /// <summary>
-    /// Process-wide registry of <see cref="WaitJob"/>s (AUTHAPI-25). Async waits are polled here on
-    /// <c>EditorApplication.update</c>; synchronous waits register too (so the concurrency cap and
-    /// interruption hooks cover them) but are driven by their own command loop. A domain reload or
-    /// exiting play mode interrupts every active wait so it resolves to a structured
-    /// <c>interrupted</c> result rather than hanging or leaking. ENTERING play mode does not
-    /// interrupt: with domain reload disabled a wait survives into play mode; with reload enabled,
-    /// <c>beforeAssemblyReload</c> interrupts it anyway.
-    ///
-    /// PROCESS-WIDE by design — deliberately unlike a server's detached jobs, which are
-    /// per-server so one server's command results never cross into another. A wait has no
-    /// per-server state to isolate: it observes process-global editor state, is polled by the
-    /// single <c>EditorApplication.update</c> pump, and is interrupted by process-level events
-    /// (domain reload, play-mode exit). Ids are GUIDs, so waits from different servers cannot
-    /// collide, and <see cref="MaxConcurrentWaits"/> intentionally bounds the shared update pump
-    /// rather than acting as a per-server quota. If true per-server isolation ever becomes a
-    /// requirement, scope this like the server's jobs at that point.
-    ///
-    /// In-memory: a domain reload discards pending waits the same way it discards every other
-    /// static — a poller then gets a clear "not found / does not survive domain reloads" result.
+    /// Process-wide by design: a wait observes Editor-global state. A domain reload or exiting Play mode
+    /// interrupts every active wait.
     /// </summary>
 #if UNITY_6000_5_OR_NEWER
     [NoAutoStaticsCleanup]
@@ -430,7 +405,7 @@ namespace Unity.Pipeline.Editor.Commands
             {
                 PruneTerminal();
 
-                var active = s_Jobs.Values.Count(j => !j.IsTerminal);
+                var active = CountActive();
                 if (active >= MaxConcurrentWaits)
                 {
                     error = $"Too many concurrent waits: {active} active (max {MaxConcurrentWaits}). Cancel one with {CommandNames.JobWaitCancel} or wait for one to complete.";
@@ -480,9 +455,20 @@ namespace Unity.Pipeline.Editor.Commands
             {
                 lock (s_Gate)
                 {
-                    return s_Jobs.Values.Count(j => !j.IsTerminal);
+                    return CountActive();
                 }
             }
+        }
+
+        private static int CountActive()
+        {
+            var active = 0;
+            foreach (var job in s_Jobs.Values)
+            {
+                if (!job.IsTerminal)
+                    active++;
+            }
+            return active;
         }
 
         /// <summary>
@@ -564,7 +550,12 @@ namespace Unity.Pipeline.Editor.Commands
             List<WaitJob> active;
             lock (s_Gate)
             {
-                active = s_Jobs.Values.Where(j => !j.IsTerminal).ToList();
+                active = new List<WaitJob>();
+                foreach (var j in s_Jobs.Values)
+                {
+                    if (!j.IsTerminal)
+                        active.Add(j);
+                }
             }
             foreach (var job in active)
                 job.MarkInterrupted();
@@ -576,14 +567,21 @@ namespace Unity.Pipeline.Editor.Commands
             // earliest StartedAt of any job in the registry yet be the most recently finished, and
             // sorting by StartedAt would evict it the instant it resolves while far-shorter waits
             // that finished long ago (but were submitted later) survive.
-            var terminal = s_Jobs.Values
-                .Where(j => j.IsTerminal)
-                .OrderBy(j => j.TerminalAtUtc)
-                .ToList();
+            var terminal = new List<(WaitJob job, DateTime? at)>();
+            foreach (var j in s_Jobs.Values)
+            {
+                if (!j.IsTerminal)
+                    continue;
+                var at = j.TerminalAtUtc;
+                var pos = terminal.Count;
+                while (pos > 0 && Nullable.Compare(terminal[pos - 1].at, at) > 0)
+                    pos--;
+                terminal.Insert(pos, (j, at));
+            }
 
             var excess = terminal.Count - MaxRetainedTerminal;
             for (var i = 0; i < excess; i++)
-                s_Jobs.Remove(terminal[i].Id);
+                s_Jobs.Remove(terminal[i].job.Id);
         }
 
         /// <summary>Test hook: forget every tracked wait (main thread). The editor hooks installed

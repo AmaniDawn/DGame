@@ -11,20 +11,7 @@ using static Unity.Pipeline.Editor.Commands.CommandFailure;
 namespace Unity.Pipeline.Editor.Commands.Scripts
 {
     /// <summary>
-    /// Authoring command that writes a new C# MonoBehaviour (or other base-class) script from a
-    /// template into the project under the authoring root (CLI-195).
-    ///
-    /// IMPORTANT — the compile/domain-reload boundary:
-    /// Writing a .cs file does NOT make the type available. Unity must import and compile the new
-    /// file, which triggers a domain reload, before the type exists and can be attached. The agent
-    /// workflow is therefore:
-    ///   1. create_script         (this command — writes the file)
-    ///   2. recompile             (triggers compilation; see <see cref="RecompileCommand"/>)
-    ///   3. poll recompile_status (wait until "completed" / "up_to_date")
-    ///   4. attach_script         (now the type exists; see <see cref="AttachScriptCommand"/>)
-    /// This command intentionally does its part only: it creates the file and returns the asset
-    /// identity. It does not trigger a recompile itself — the agent owns that step so it can batch
-    /// multiple authoring writes before paying the domain-reload cost once.
+    /// Doesn't trigger a recompile, so the agent can batch writes before paying one domain reload.
     /// </summary>
     static class CreateScriptCommand
     {

@@ -6,13 +6,6 @@ using UnityEngine;
 
 namespace Unity.Pipeline.Editor.Commands.PackageManager
 {
-    /// <summary>
-    /// Reads the project's UPM manifest (<c>Packages/manifest.json</c>) <c>dependencies</c> as a flat
-    /// name → version map, satisfying CLI-203's "return manifest state". The JSON parsing is split into
-    /// a pure <see cref="ReadDependencies(string)"/> seam so it is unit-testable without a live project;
-    /// <see cref="TryRead"/> resolves the project path and is main-thread only (it reads
-    /// <see cref="Application.dataPath"/>).
-    /// </summary>
     static class PackageManifest
     {
         /// <summary>Project-relative path to the UPM manifest.</summary>

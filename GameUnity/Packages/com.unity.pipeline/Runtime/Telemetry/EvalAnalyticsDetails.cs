@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Reflection;
 using Unity.Pipeline.Compilation;
 
@@ -47,18 +46,22 @@ namespace Unity.Pipeline.Telemetry
         {
             try
             {
-                CompileErrorCodes = compilation.Diagnostics
-                    .Where(d => d.Severity == "error")
-                    .Select(d => d.Id)
-                    .Distinct()
-                    .OrderBy(id => id, StringComparer.Ordinal)
-                    .ToArray();
+                var errorCodes = new HashSet<string>();
+                foreach (var d in compilation.Diagnostics)
+                {
+                    if (d.Severity == "error")
+                        errorCodes.Add(d.Id);
+                }
+                var sortedCodes = new string[errorCodes.Count];
+                errorCodes.CopyTo(sortedCodes);
+                Array.Sort(sortedCodes, StringComparer.Ordinal);
+                CompileErrorCodes = sortedCodes;
                 UnityApisUsed = compilation.ListUnityApis?.Invoke() ?? Array.Empty<string>();
             }
             catch (Exception ex)
             {
                 // Reporting must never break the eval.
-                UnityEngine.Debug.LogWarning($"Pipeline analytics failed to record an eval's compile: {ex.Message}");
+                PipelineLog.Warning($"Pipeline analytics failed to record an eval's compile: {ex.Message}");
             }
         }
 
@@ -71,7 +74,7 @@ namespace Unity.Pipeline.Telemetry
             }
             catch (Exception ex)
             {
-                UnityEngine.Debug.LogWarning($"Pipeline analytics failed to record an eval's exception: {ex.Message}");
+                PipelineLog.Warning($"Pipeline analytics failed to record an eval's exception: {ex.Message}");
             }
         }
 
@@ -84,7 +87,7 @@ namespace Unity.Pipeline.Telemetry
         internal static string ExceptionTypeName(Type type, Assembly evalAssembly)
         {
             var assembly = type.Assembly;
-            var name = assembly.GetName().Name;
+            var name = PipelineUtils.GetAssemblyName(assembly);
             var known = name == "mscorlib" || name == "netstandard" || name == "System"
                 || name.StartsWith("System.", StringComparison.Ordinal) || IsUnityAssembly(name);
             return known && assembly != evalAssembly ? type.FullName : UserDefinedExceptionType;
@@ -128,7 +131,7 @@ namespace Unity.Pipeline.Telemetry
             {
                 if (assembly.IsDynamic)
                     continue;
-                var name = assembly.GetName().Name;
+                var name = PipelineUtils.GetAssemblyName(assembly);
                 // An assembly loaded from bytes, such as an internals eval's, which takes a Unity test
                 // assembly's name, has no file, so it is neither shipped with the Editor nor in a package.
                 var path = PipelineUtils.GetLoadedAssemblyPath(assembly);
@@ -144,8 +147,15 @@ namespace Unity.Pipeline.Telemetry
             return System.IO.Path.GetFullPath(path).StartsWith(folder, StringComparison.OrdinalIgnoreCase);
         }
 
-        static bool IsFromUnityPackage(Assembly assembly)
+        /// <summary>
+        /// Whether the assembly's file belongs to a built-in package or one from Unity's registry.
+        /// False for an assembly loaded from bytes, which has no file to look up.
+        /// </summary>
+        internal static bool IsFromUnityPackage(Assembly assembly)
         {
+            if (string.IsNullOrEmpty(PipelineUtils.GetLoadedAssemblyPath(assembly)))
+                return false;
+
             var package = UnityEditor.PackageManager.PackageInfo.FindForAssembly(assembly);
             return package != null
                 && (package.source == UnityEditor.PackageManager.PackageSource.BuiltIn

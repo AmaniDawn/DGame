@@ -3,12 +3,8 @@ using System.IO;
 namespace Unity.Pipeline
 {
     /// <summary>
-    /// The one piece of "rotate a log file" that <c>PipelineTransactionLog</c> (a whole-file JSON
-    /// array, rotated once per Unity session) and <c>EvalUsageTelemetry</c> (true JSONL, rotated on
-    /// a byte-size cap) actually share verbatim: swapping the active file for a backup. Everything
-    /// else — the append shape, the lock, and what triggers a rotation — differs enough between the
-    /// two that forcing them into one bigger "rotating append log" abstraction would cost more
-    /// clarity than the duplication it removes, so only this file-swap step is factored out.
+    /// Swaps a log file for its backup: the previous backup is replaced, and the active file is
+    /// moved aside so the next write starts it fresh.
     /// </summary>
     static class RotatingFileBackup
     {

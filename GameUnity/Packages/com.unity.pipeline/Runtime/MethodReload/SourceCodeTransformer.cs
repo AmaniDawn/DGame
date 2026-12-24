@@ -1,11 +1,10 @@
 // The package bundles Roslyn renamed with a "UnityPipeline." prefix (Runtime/Plugins/CodeAnalysis);
 // the dotnet test projects reference the same DLLs (IlInterpreter/BundledRoslyn.props). Those plugins
-// ship only to the Editor and desktop players, so mobile/console players compile this file out; the
+// ship only to the Editor and Mono desktop players, so mobile, console and IL2CPP players compile this file out; the
 // dotnet harnesses define PIPELINE_HAS_ROSLYN.
-#if UNITY_EDITOR || UNITY_STANDALONE || PIPELINE_HAS_ROSLYN
+#if UNITY_EDITOR || (UNITY_STANDALONE && !ENABLE_IL2CPP) || PIPELINE_HAS_ROSLYN
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Text;
 using UnityPipeline.Microsoft.CodeAnalysis;
 using UnityPipeline.Microsoft.CodeAnalysis.CSharp;
@@ -105,9 +104,15 @@ namespace Unity.Pipeline.MethodReload
                 new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
                     .WithMetadataImportOptions(MetadataImportOptions.All));
             var model = compilation.GetSemanticModel(tree);
-            classDecl = tree.GetRoot().DescendantNodes()
-                .OfType<ClassDeclarationSyntax>()
-                .FirstOrDefault(c => c.Identifier.ValueText == typeName && c.Arity == typeArity);
+            classDecl = null;
+            foreach (var node in tree.GetRoot().DescendantNodes())
+            {
+                if (node is ClassDeclarationSyntax c && c.Identifier.ValueText == typeName && c.Arity == typeArity)
+                {
+                    classDecl = c;
+                    break;
+                }
+            }
             return model;
         }
 
@@ -139,22 +144,34 @@ namespace Unity.Pipeline.MethodReload
                 var wholeTypeIsNew = compiledTwin == null && classSymbol?.ContainingType == null;
                 // A partial type's methods are spread over its parts; read them all.
                 var parts = TypeParts(classDecl);
-                var methods = parts.SelectMany(p => p.Members.OfType<MethodDeclarationSyntax>()).ToList();
+                var methods = new List<MethodDeclarationSyntax>();
+                foreach (var part in parts)
+                {
+                    foreach (var member in part.Members)
+                    {
+                        if (member is MethodDeclarationSyntax m)
+                            methods.Add(m);
+                    }
+                }
                 var newMethods = ComputeNewMethodNames(methods, compiledTwin, wholeTypeIsNew);
                 // A static type can't appear as a parameter (CS0721), so its receiver slot — always
                 // dispatched null anyway — degrades to object. Check the compiled twin too: the
                 // source may have dropped the static keyword while the running build still has it.
-                var typeIsStatic = parts.Any(p => p.Modifiers.Any(SyntaxKind.StaticKeyword))
+                var typeIsStatic = parts.Exists(p => p.Modifiers.Any(SyntaxKind.StaticKeyword))
                     || (compiledTwin?.IsStatic ?? false);
                 var instanceTypeName = wholeTypeIsNew || typeIsStatic ? "object" : originalTypeName;
+                // The override lives in another assembly, where a non-public type cannot appear in a
+                // signature (CS0051) even with access checks off: such a receiver, parameter or
+                // return is declared object, and the body casts it back (see ErasedParameter).
+                var receiverErased = instanceTypeName == originalTypeName && !IsVisibleOutsideAssembly(classSymbol);
                 var rewriter = new ImplicitScopeQualifier(model, classSymbol, newMethods,
                     new HashSet<string>(methodBodies.Keys));
 
                 var sb = new StringBuilder();
                 var emittedUsings = new HashSet<string>();
-                foreach (var u in root.DescendantNodes().OfType<UsingDirectiveSyntax>())
+                foreach (var node in root.DescendantNodes())
                 {
-                    if (emittedUsings.Add(u.Name?.ToString() ?? u.ToString()))
+                    if (node is UsingDirectiveSyntax u && emittedUsings.Add(u.Name?.ToString() ?? u.ToString()))
                         sb.AppendLine(u.ToString());
                 }
                 if (emittedUsings.Add("Unity.Pipeline.MethodReload"))
@@ -165,7 +182,7 @@ namespace Unity.Pipeline.MethodReload
                     sb.AppendLine($"using {namespaceName};");
                 sb.AppendLine();
 
-                sb.AppendLine($"public static class {originalTypeName}MethodReloadOverrides");
+                sb.AppendLine($"internal static class {originalTypeName}MethodReloadOverrides");
                 sb.AppendLine("{");
 
                 var overrides = new HashSet<MethodDeclarationSyntax>(
@@ -193,22 +210,65 @@ namespace Unity.Pipeline.MethodReload
                         : rewriter.Visit(method.ExpressionBody);
                     if (rewriteInterpolations)
                         rewrittenBody = new InterpolationToFormatRewriter().Visit(rewrittenBody);
-                    var bodySuffix = method.Body != null ? "" : ";";
-                    var returnType = method.ReturnType.ToString();
+                    var returnType = QualifiedTypeName(model, method.ReturnType);
+                    if (isOverride && returnType != "void"
+                        && !IsVisibleOutsideAssembly(model.GetTypeInfo(method.ReturnType).Type))
+                        returnType = "object";
 
                     // Overrides always take the receiver first (the dispatch passes null for
                     // statics); a new STATIC method has no receiver at all — call sites stay bare.
                     var parameters = new List<string>();
+                    var casts = new List<string>();
+                    var takenNames = new HashSet<string>();
+                    foreach (var t in method.DescendantTokens())
+                    {
+                        if (t.IsKind(SyntaxKind.IdentifierToken))
+                            takenNames.Add(t.ValueText);
+                    }
                     if (isOverride || !method.Modifiers.Any(SyntaxKind.StaticKeyword))
-                        parameters.Add($"{instanceTypeName} instance");
-                    parameters.AddRange(isOverride
-                        ? method.ParameterList.Parameters.Select(p => $"{p.Type} {p.Identifier.ValueText}")
+                    {
+                        parameters.Add(receiverErased
+                            ? ErasedParameter(originalTypeName, "instance", casts, takenNames)
+                            : $"{instanceTypeName} instance");
+                    }
+                    if (isOverride)
+                    {
+                        foreach (var p in method.ParameterList.Parameters)
+                        {
+                            var name = p.Identifier.ValueText;
+                            parameters.Add(IsVisibleOutsideAssembly(model.GetTypeInfo(p.Type).Type)
+                                ? $"{QualifiedTypeName(model, p.Type)} {name}"
+                                : ErasedParameter(QualifiedTypeName(model, p.Type), name, casts, takenNames));
+                        }
+                    }
+                    else
+                    {
                         // New methods keep their parameter list verbatim (modifiers, defaults).
-                        : method.ParameterList.Parameters.Select(p => p.ToString()));
+                        foreach (var p in method.ParameterList.Parameters)
+                            parameters.Add(p.ToString());
+                    }
+
+                    if (casts.Count > 0 && rewrittenBody is ArrowExpressionClauseSyntax arrow)
+                    {
+                        var expression = arrow.Expression.WithLeadingTrivia(SyntaxFactory.Space);
+                        rewrittenBody = SyntaxFactory.Block(expression is ThrowExpressionSyntax thrown
+                            ? SyntaxFactory.ThrowStatement(thrown.Expression.WithLeadingTrivia(SyntaxFactory.Space))
+                            : method.ReturnType.ToString() == "void"
+                                ? (StatementSyntax)SyntaxFactory.ExpressionStatement(expression)
+                                : SyntaxFactory.ReturnStatement(expression));
+                    }
+                    var bodySuffix = rewrittenBody is ArrowExpressionClauseSyntax ? ";" : "";
 
                     if (isOverride)
                         sb.AppendLine($"    [MethodReloadOverrideMethod(\"{originalTypeName}.{methodName}\")]");
-                    sb.AppendLine($"    public static {returnType} {methodName}({string.Join(", ", parameters)})");
+                    var asyncModifier = method.Modifiers.Any(SyntaxKind.AsyncKeyword) ? "async " : "";
+                    sb.AppendLine($"    internal static {asyncModifier}{returnType} {methodName}({string.Join(", ", parameters)})");
+                    if (casts.Count > 0)
+                    {
+                        sb.AppendLine("    {");
+                        foreach (var cast in casts)
+                            sb.AppendLine("        " + cast);
+                    }
 
                     if (emitLineDirectives && !string.IsNullOrEmpty(originalFilePath))
                     {
@@ -227,21 +287,75 @@ namespace Unity.Pipeline.MethodReload
                     {
                         sb.AppendLine("    " + rewrittenBody.NormalizeWhitespace().ToString() + bodySuffix);
                     }
+                    if (casts.Count > 0)
+                        sb.AppendLine("    }");
                     sb.AppendLine();
                 }
 
                 sb.AppendLine("}");
 
                 var result = sb.ToString();
-                Debug.Log($"MethodReload: Transformed {methodBodies.Count} in-place method(s) for {originalTypeName}");
                 return result;
             }
             catch (Exception ex)
             {
-                Debug.LogError($"MethodReload: Error transforming in-place methods for {originalTypeName}: {ex.Message}");
                 throw new InvalidOperationException(
                     $"Failed to transform in-place methods for {originalTypeName}: {ex.Message}", ex);
             }
+        }
+
+        /// <summary>
+        /// Whether <paramref name="type"/> can appear in the signature of a member of another
+        /// assembly: it and every enclosing type are public, and so are its type arguments.
+        /// Unresolved types count as visible, so their real compile error surfaces unchanged.
+        /// </summary>
+        internal static bool IsVisibleOutsideAssembly(ITypeSymbol type)
+        {
+            switch (type)
+            {
+                case null:
+                    return true;
+                case IArrayTypeSymbol array:
+                    return IsVisibleOutsideAssembly(array.ElementType);
+                case INamedTypeSymbol named when named.TypeKind != TypeKind.Error:
+                    for (var t = named; t != null; t = t.ContainingType)
+                    {
+                        if (t.DeclaredAccessibility != Accessibility.Public)
+                            return false;
+                    }
+                    foreach (var typeArgument in named.TypeArguments)
+                    {
+                        if (!IsVisibleOutsideAssembly(typeArgument))
+                            return false;
+                    }
+                    return true;
+                default:
+                    return true;
+            }
+        }
+
+        /// <summary>
+        /// <paramref name="type"/> spelled fully qualified, since the override class is top-level and
+        /// outside the scope that names a nested type; as written when it does not resolve.
+        /// </summary>
+        private static string QualifiedTypeName(SemanticModel model, TypeSyntax type) =>
+            model.GetTypeInfo(type).Type is { TypeKind: not TypeKind.Error } symbol
+                ? symbol.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)
+                : type.ToString();
+
+        /// <summary>
+        /// An <c>object</c> parameter standing in for <paramref name="name"/>, with the cast that
+        /// restores the typed local of that name added to <paramref name="casts"/>. The parameter
+        /// gets a name absent from <paramref name="takenNames"/>, which then records it.
+        /// </summary>
+        private static string ErasedParameter(string typeName, string name, List<string> casts,
+            HashSet<string> takenNames)
+        {
+            var erasedName = "__" + name;
+            for (var i = 1; !takenNames.Add(erasedName); i++)
+                erasedName = $"__{name}{i}";
+            casts.Add($"{typeName} {name} = ({typeName}){erasedName};");
+            return $"object {erasedName}";
         }
 
         /// <summary>
@@ -255,11 +369,15 @@ namespace Unity.Pipeline.MethodReload
         internal static List<ClassDeclarationSyntax> TypeParts(ClassDeclarationSyntax decl)
         {
             var container = ContainerPath(decl);
-            return decl.SyntaxTree.GetRoot().DescendantNodes()
-                .OfType<ClassDeclarationSyntax>()
-                .Where(c => c.Identifier.ValueText == decl.Identifier.ValueText && c.Arity == decl.Arity
+            var parts = new List<ClassDeclarationSyntax>();
+            foreach (var node in decl.SyntaxTree.GetRoot().DescendantNodes())
+            {
+                if (node is ClassDeclarationSyntax c
+                    && c.Identifier.ValueText == decl.Identifier.ValueText && c.Arity == decl.Arity
                     && ContainerPath(c) == container)
-                .ToList();
+                    parts.Add(c);
+            }
+            return parts;
         }
 
         // Arity is part of a type's identity: Probe and Probe<T> are distinct types.
@@ -286,16 +404,18 @@ namespace Unity.Pipeline.MethodReload
         internal static List<MethodDeclarationSyntax> OverrideDeclarations(
             IEnumerable<MethodDeclarationSyntax> methods, ICollection<string> names)
         {
-            var candidates = methods
-                .Where(m => m.Body != null && names.Contains(m.Identifier.ValueText))
-                .ToList();
-            var taggedNames = new HashSet<string>(candidates
-                .Where(HasMethodReloadAttribute)
-                .Select(m => m.Identifier.ValueText));
-            return candidates
-                .Where(m => !taggedNames.Contains(m.Identifier.ValueText)
-                    || HasMethodReloadAttribute(m))
-                .ToList();
+            var candidates = new List<MethodDeclarationSyntax>();
+            var taggedNames = new HashSet<string>();
+            foreach (var m in methods)
+            {
+                if ((m.Body == null && m.ExpressionBody == null) || !names.Contains(m.Identifier.ValueText))
+                    continue;
+                candidates.Add(m);
+                if (HasMethodReloadAttribute(m))
+                    taggedNames.Add(m.Identifier.ValueText);
+            }
+            return candidates.FindAll(m => !taggedNames.Contains(m.Identifier.ValueText)
+                || HasMethodReloadAttribute(m));
         }
 
         /// <summary>
@@ -307,9 +427,15 @@ namespace Unity.Pipeline.MethodReload
         /// </summary>
         internal static bool HasMethodReloadAttribute(MethodDeclarationSyntax method)
         {
-            return method.AttributeLists
-                .SelectMany(al => al.Attributes)
-                .Any(a => UnqualifiedAttributeName(a) == "MethodReload");
+            foreach (var list in method.AttributeLists)
+            {
+                foreach (var a in list.Attributes)
+                {
+                    if (UnqualifiedAttributeName(a) == "MethodReload")
+                        return true;
+                }
+            }
+            return false;
         }
 
         /// <summary>

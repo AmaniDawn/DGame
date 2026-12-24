@@ -4,20 +4,6 @@ using Unity.Pipeline.Commands;
 
 namespace Unity.Pipeline.Editor.Commands.ProjectSettings
 {
-    /// <summary>
-    /// Shared plumbing the per-group project-settings commands (CLI-202) wrap, so each group's
-    /// <c>get</c>/<c>set</c> handler stays thin and the policy is applied uniformly:
-    /// <list type="bullet">
-    /// <item><description><see cref="Get"/> — write a group's values as a <see cref="ProjectSettingsResponse"/>.</description></item>
-    /// <item><description><see cref="Apply"/> — gate a write with the <c>confirm</c>/<c>dry-run</c> convention and
-    /// apply it (project-settings writes are not part of Unity's Undo), then re-read the group so the result
-    /// reflects the post-change state, and surface domain-reload / reimport signals.</description></item>
-    /// </list>
-    ///
-    /// Group handlers supply two callbacks: <c>readValues</c> (snapshot the group's current values)
-    /// and, for writes, <c>apply</c> (perform the mutation) plus a <c>plan</c> describing the intended
-    /// effect. All run on the main thread (these commands are <c>MainThreadRequired = true</c>).
-    /// </summary>
     static class ProjectSettingsCommand
     {
         /// <summary>
@@ -26,7 +12,7 @@ namespace Unity.Pipeline.Editor.Commands.ProjectSettings
         public static ExitCode Get(CommandContext cmd, string group, Func<Dictionary<string, object>> readValues)
         {
             if (readValues == null)
-                throw new ArgumentNullException(nameof(readValues));
+                throw new InvalidOperationException("ProjectSettingsCommand needs readValues, which every settings command passes.");
 
             if (!TryReadValues(readValues, out var values, out var readError))
             {
@@ -53,13 +39,8 @@ namespace Unity.Pipeline.Editor.Commands.ProjectSettings
             => CommandFailure.Fail(cmd, code, message);
 
         /// <summary>
-        /// Write path: gate the change with the <c>confirm</c>/<c>dry-run</c> convention and apply it
-        /// (project-settings writes are not undoable via Ctrl+Z), then re-read the
-        /// group. <paramref name="requiresDomainReload"/> / <paramref name="requiresReimport"/> declare
-        /// side effects of this specific change (Unity defers them, so the result returns first);
-        /// they are reported for an applied change and for a dry-run preview alike. A refused change
-        /// exits <see cref="ExitCode.InvalidUsage"/> and a failed one <see cref="ExitCode.Failed"/>,
-        /// both with the reason logged and no result written.
+        /// Doesn't save by default: a global save would also write unrelated unsaved assets, and
+        /// ProjectSettings files can't be saved on their own.
         /// </summary>
         public static ExitCode Apply(
             CommandContext cmd,
@@ -67,36 +48,31 @@ namespace Unity.Pipeline.Editor.Commands.ProjectSettings
             bool confirm,
             bool dryRun,
             object auditParams,
-            Func<string> plan,
+            string action,
+            IReadOnlyList<string> changes,
             Action apply,
             Func<Dictionary<string, object>> readValues,
             bool requiresDomainReload = false,
-            bool requiresReimport = false)
+            bool requiresReimport = false,
+            bool saved = false,
+            string notSavedWarning = null)
         {
-            if (plan == null)
-                throw new ArgumentNullException(nameof(plan));
+            if (changes == null)
+                throw new InvalidOperationException("ProjectSettingsCommand needs changes, which every settings command passes.");
             if (apply == null)
-                throw new ArgumentNullException(nameof(apply));
+                throw new InvalidOperationException("ProjectSettingsCommand needs apply, which every settings command passes.");
             if (readValues == null)
-                throw new ArgumentNullException(nameof(readValues));
+                throw new InvalidOperationException("ProjectSettingsCommand needs readValues, which every settings command passes.");
 
-            string planText;
-            try
-            {
-                planText = plan();
-            }
-            catch (Exception ex)
-            {
-                cmd.Log.Error($"Failed to compute the operation preview: {ex.Message}");
-                return ExitCode.Failed;
-            }
+            var planText = $"{action}: {string.Join("; ", changes)}";
 
             // Inline confirm / dry-run gate (the codebase-wide mutating convention).
             var response = new ProjectSettingsResponse
             {
                 Group = group,
                 RequiresDomainReload = requiresDomainReload,
-                RequiresReimport = requiresReimport
+                RequiresReimport = requiresReimport,
+                Changes = new List<string>(changes)
             };
             if (dryRun)
             {
@@ -121,7 +97,11 @@ namespace Unity.Pipeline.Editor.Commands.ProjectSettings
                     return ExitCode.Failed;
                 }
                 response.Applied = true;
+                response.Saved = saved;
                 cmd.Log.Info(planText);
+                if (!saved)
+                    cmd.Log.Warning(notSavedWarning ?? "Not saved to disk: the change is written by the next project save " +
+                        $"({CommandNames.EditorSaveProject}, File > Save Project, or quitting the Editor).");
             }
 
             // Re-read so the caller sees the resulting (or, for a dry run, the unchanged) state. A

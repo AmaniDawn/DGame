@@ -1,4 +1,9 @@
+---
+uid: batch
+---
 # Batch command
+
+Explore how to run several commands in one transactional request, with cross-operation result references, atomic Undo, and dry-run validation.
 
 The `job batch` command runs several existing pipeline commands in a single request, with cross-operation result references, atomic Undo, and dry-run validation. It exists to collapse the round-trips of a "create → add components → wire fields" job (otherwise 10–90 sequential calls) into one request, and to add what `eval` structurally lacks: **transactionality and rollback**, so a failure mid-way never leaves partial state on a user-owned scene.
 
@@ -7,21 +12,21 @@ The `job batch` command runs several existing pipeline commands in a single requ
 ### `job batch`
 Run multiple registered commands in one transactional request.
 
-| Parameter | Required | Default | Description |
-|-----------|----------|---------|-------------|
-| `operations` | yes | – | Ordered list of operations, each `{ id?, command, params }`. Max 200. |
-| `transactional` | no | `true` | Group every op into one Editor Undo step and revert all applied ops if any op fails. Forced `false` when `on-error=continue`. Rejects commands whose mutations Undo cannot revert (see [Transactional restrictions](#transactional-restrictions)). |
-| `on-error` | no | `abort` | `abort`: stop at the first failing op. `continue`: run every op, collecting per-op errors (forces `transactional=false`). |
-| `dry-run` | no | `false` | Validate command names, parameters, reference topology, and excluded/non-batchable commands without mutating anything. |
-| `result-fields` | no | – | Optional per-op result projection: a map of op id-or-index → array of result field paths to keep (context economy). |
+| **Parameter** | **Required** | **Default** | **Description** |
+| :--- | :--- | :--- | :--- |
+| `operations` | Yes | None | Ordered list of operations, each `{ id?, command, params }`. Max 200. |
+| `transactional` | No | `true` | Group every op into one Editor Undo step and revert all applied ops if any op fails. Forced `false` when `on-error=continue`. Rejects commands whose mutations Undo cannot revert (refer to [Transactional restrictions](#transactional-restrictions)). |
+| `on-error` | No | `abort` | `abort`: stop at the first failing op. `continue`: run every op, collecting per-op errors (forces `transactional=false`). |
+| `dry-run` | No | `false` | Validate command names, parameters, reference topology, and excluded/non-batchable commands without mutating anything. |
+| `result-fields` | No | None | Optional per-op result projection: a map of op id-or-index → array of result field paths to keep (context economy). |
 | `timeout` | no | `60` | Timeout for the whole batch, in seconds. Checked before each op after the first; when it is about to run out, the remaining ops are skipped and a transactional batch rolls back. |
 
-**Returns:** `BatchResult` — `{ results: [{ id?, command, success, result? | error?, output?, log?, skipped?, resultTruncated?, revertible? }], applied, reverted, transactional, onError, undoGroup?, dryRun?, valid? }`, written whether or not the batch succeeded.
+**Returns:** `BatchResult` — `{ results: [{ id?, command, success, result? | error?, output?, log?, skipped?, resultTruncated?, unmatchedResultFields?, revertible? }], applied, reverted, transactional, onError, undoGroup?, dryRun?, valid?, unmatchedResultFieldKeys? }`, written whether or not the batch succeeded.
 
 **Exit codes:** `Success` when every op succeeded (or, on a dry run, validated). Otherwise:
 
-| Outcome | Exit code | stderr |
-|---------|-----------|--------|
+| **Outcome** | **Exit code** | **stderr** |
+| :--- | :--- | :--- |
 | An op failed under `on-error=abort` | `Failed` (6) | the failing op and its error, and whether applied ops were reverted |
 | One or more ops failed under `on-error=continue` | `Failed` (6) | how many ops failed; each op's `error` says why |
 | The timeout was about to run out | `TimedOut` (14) | "batch timeout about to run out", with how far it got |
@@ -40,7 +45,7 @@ Each entry of `operations` is:
 ```
 
 - `id` (optional) — a name for referencing this op's result from a later op. Must be unique within the batch and match `^[A-Za-z_][A-Za-z0-9_-]*$` (purely numeric ids would be ambiguous with index selectors, and `.` collides with the reference path separator).
-- `command` — the registered command to run, written as `<group> <name>`, such as `gameobject create` (any command except the non-batchable ones below). It is resolved the way a raw request names a command: a group followed by a name in it (see [Connectivity](../connectivity.md#how-a-raw-request-names-its-command)). A group alone is refused as not a command. Results and errors name the command as `<group> <name>` however it was written.
+- `command` — the registered command to run, written as `<group> <name>`, such as `gameobject create` (any command except the non-batchable ones below). It is resolved the way a raw request names a command: a group followed by a name in it (refer to [Connectivity](../connectivity.md#how-a-raw-request-names-its-command)). A group alone is refused as not a command. Results and errors name the command as `<group> <name>` however it was written.
 - `params` — the command's parameters, same shape as `/api/exec` `parameters`. Operations are **always** `command` + `params`; the `argv`/`commandLine` raw forms are exec-only and are not accepted inside a batch operation.
 
 #### Cross-operation references
@@ -52,13 +57,15 @@ Any **string** value in a later op's `params` may reference an earlier op's resu
 ```
 
 - `<id-or-index>` names an earlier op by its `id` or its 0-based index (an `id` match takes precedence).
-- `<jsonPath>` is a Newtonsoft SelectToken path into that op's result, e.g. `instanceId`, `components[0].instanceId`.
+- `<jsonPath>` is a Newtonsoft SelectToken path into that op's result, for example, `instanceId`, `components[0].instanceId`.
 - `"$$"` escapes a literal `$` (so `"$$5"` is the literal string `"$5"`).
-- References are **backward-only** and resolved as **whole values** (the entire string must be the reference). The substituted JSON token keeps its type, so a numeric `instanceId` deserializes into an `ObjectRef` parameter exactly as a literal would. References may appear anywhere in the parameter tree (including inside nested objects/arrays).
+- References are **backward-only** and resolved as **whole values** (the entire string must be the reference). The substituted JSON token keeps its type, so an `instanceId` string deserializes into an `ObjectRef` parameter exactly as a literal would. References may appear anywhere in the parameter tree (including inside nested objects/arrays).
 - Referencing an op that **failed** or was **skipped** errors explicitly (this can happen under `on-error=continue`); referencing a succeeded op that **returned no result** errors with "returned no result". A reference never silently resolves to `null`.
 - References always resolve against the **full** result of the earlier op, even when the reported copy was truncated or projected via `result-fields`.
-- **Result size bounds** (both measured in serialized UTF-8 bytes, i.e. wire size): a single op's reported result above **16 KiB** is replaced by a truncation marker (`resultTruncated: true` + a preview), and the **aggregate** of all reported results in one batch is bounded to **256 KiB** — past that, later results are elided the same way (the ops still execute; only the echoed copy is dropped). Use `result-fields` to project results down when a batch reads large objects.
+- **Result size bounds** (both measured in serialized UTF-8 bytes, in other words, wire size): a single op's reported result above **16 KiB** is replaced by a truncation marker (`resultTruncated: true` + a preview), and the **aggregate** of all reported results in one batch is bounded to **256 KiB** — past that, later results are elided the same way (the ops still execute; only the echoed copy is dropped). Use `result-fields` to project results down when a batch reads large objects.
+- An op whose result, output, log or error was cut, or whose result couldn't be serialized and was replaced by an error, has `resultTruncated` set. The batch still succeeds, and logs a warning naming each such op by id (or index) and command.
 - A malformed `result-fields` path never fails its op (the op has already executed); the bad path is reported inside the projection as `invalidResultFields`.
+- A `result-fields` path that selects nothing in its op's result is listed in that op's `unmatchedResultFields`. A key that selects no op is listed in the batch's `unmatchedResultFieldKeys`: a key selects an op by its `id`, or by its index when its `id` isn't a key, so an index key is unmatched when the op's `id` is also a key. The batch still succeeds, and logs a warning naming them.
 
 Example — create a GameObject, add a Rigidbody to it, then set the Rigidbody's mass:
 
@@ -87,17 +94,11 @@ The whole batch runs inside one `AuthoringUndoScope`, so every op (each of which
 
 #### Transactional restrictions
 
-Rollback is only real for **Undo-tracked** mutations (scene objects, components, serialized fields). Commands that mutate state **outside** the Undo system — asset and file writes, scene saves, Build Settings, project settings, baked data — cannot be rolled back, so a transactional batch **rejects** them with a structured `not_batchable_transactional` error. Run them with `transactional: false`, or call them standalone. Their per-op result reports `revertible: false` so the limitation is visible.
+Rollback is only real for **Undo-tracked** mutations (scene objects, components, serialized fields). A transactional batch runs a command only when it declares `Revertible = true` on its `[CliGroupCommand]` or `[CliCommand]` attribute, or is `ReadOnly`. Any other command, a third-party one included, is **rejected** with a structured `not_batchable_transactional` error: asset and file writes, scene saves, Build Settings, project settings, baked data, and any command that doesn't declare it. Run them with `transactional: false`, or call them standalone. Their per-op result reports `revertible: false` so the limitation is visible.
 
-The non-revertible set (v1 — a curated list, pending per-command `Revertible` metadata):
+The built-in commands that declare `Revertible`: `component add`, `component remove`, `component set_field`, `component set_properties`, `gameobject create`, `gameobject create_many`, `gameobject delete`, `gameobject rename`, `gameobject set_active`, `gameobject set_layer`, `gameobject set_parent`, `gameobject set_tag`, `gameobject set_transform`, `prefab instantiate`, `prefab revert_overrides`, `script attach`, `multiplayer.role set_game_object`, `multiplayer.role set_component`.
 
-- **Assets & files:** `asset create`, `asset import`, `asset move`, `asset copy`, `asset rename`, `asset delete`, `asset create_folder`, `asset set_import_settings`, `asset write_text`, `script create`
-- **Prefab assets:** `prefab create`, `prefab create_variant`, `prefab apply_overrides`, `prefab save_contents` (scene-side prefab ops — `prefab instantiate`, `prefab unpack`, `prefab revert_overrides` — are Undo-tracked and stay fully batchable)
-- **Scene persistence & build list:** `scene save`, `editor save_all`, `scene add_to_build`, `scene remove_from_build`, `build set_settings`
-- **Settings:** `settings.audio set`, `settings.graphics set`, `settings.input set`, `lighting set_settings`, `navmesh set_settings`, `settings.physics set`, `settings.player set`, `settings.quality set`, `settings.tags_layers set`, `settings.time set`, `settings.multiplayer_roles set` (6000.6+), `authoring set_root`, `editor.playmode set_run_in_background`
-- **Animation / Timeline assets:** `animation.clip create`, `animation.clip set_curve`, `animation.clip remove_curve`, `animation.animator create_controller`, `animation.animator add_layer`, `animation.animator add_parameter`, `animation.animator add_state`, `animation.animator add_transition`, `animation.timeline create`, `animation.timeline add_track`, `animation.timeline add_clip`
-- **Materials:** `material set_properties` (persists the `.mat` asset to disk)
-- **Baking:** `lighting bake`, `lighting clear_bake`, `navmesh bake`, `navmesh bake_surfaces`, `navmesh clear_bake`, `occlusion bake`, `occlusion clear_bake`
+`component set_field` and `component set_properties` are revertible on a scene object, but save the file when they edit an asset (a `.asset`, or a component on a prefab asset). A transactional batch refuses them on an asset target with `not_batchable_transactional`, and a `transactional: false` batch reports `revertible: false` for that op. A dry run can't see the target, so it doesn't catch this.
 
 `scene open` and `scene create` are **always** rejected inside a batch (even with `transactional: false`): they clear the Editor Undo stack, which would silently destroy the batch's ability to revert anything that ran before them.
 
@@ -107,7 +108,7 @@ The batch executes in a **single main-thread turn** — the Editor UI is frozen 
 
 #### Dry run
 
-`dry-run: true` validates without executing anything: it catches unknown commands, excluded/non-batchable (`not_batchable`) commands, transactional rejections (`not_batchable_transactional`), unknown/missing parameters, and unresolvable reference topology (unknown or forward references). It mutates nothing and reports `valid` plus a per-op `success`/`error`.
+`dry-run: true` validates without executing anything: it catches unknown commands, excluded/non-batchable (`not_batchable`) commands, transactional rejections (`not_batchable_transactional`), unknown/missing parameters, and unresolvable reference topology (unknown or forward references). It mutates nothing and reports `valid` plus a per-op `success`/`error`. It also lists the `result-fields` keys that select no op in `unmatchedResultFieldKeys`, with a warning, without making the batch invalid; it can't check paths, which need results.
 
 #### Excluded commands
 
@@ -119,4 +120,10 @@ The following are rejected with a structured `not_batchable` error:
 - **Cannot make progress:** synchronous `job wait` — the batch holds the main thread for its whole turn, so the editor state a condition watches cannot change; the wait would just burn its timeout inside the batch. Run an async `job wait` before/after the batch instead (`job wait_status`/`job wait_cancel` are quick reads and stay batchable)
 - **Undo-stack wipe:** `scene open`, `scene create`
 - **Async commands** (`test run`, `test list`, and any command returning `Task`): they are completed by `EditorApplication.update` callbacks, which cannot fire while the batch holds the main thread — dispatching one would freeze the Editor permanently
-- **Runtime-only commands** (e.g. `runtime set_time_scale`): they belong to the Player server surface and cannot execute on the editor server
+- **Runtime-only commands**, such as `runtime set_time_scale`: they belong to the Player server surface and cannot execute on the Editor server
+
+## Additional resources
+
+- [Command reference](../command-reference.md)
+- [Connectivity](../connectivity.md)
+- [Introduction to the runtime Pipeline](../runtime-setup.md)

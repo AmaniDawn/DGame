@@ -288,16 +288,30 @@ sealed partial class ScriptInterpreter
         static object? Box(ParsedMethod method, CallReturn cr)
         {
             if (method.IsVoid) return null;
-            // A bool-returning method stores its result as I4 but must box as bool — the lowerer
-            // picks the ret op from the eval-stack slot type, so a bool value that flowed through an
-            // I4 slot (e.g. a host op_Equality result now typed I4) would otherwise box as int and
-            // fault a caller's (bool) cast.
-            if (cr.Type == SType.I4 && method.ReturnIsBool) return cr.I4 != 0;
+            if (method.ReturnBoxType is { } bt && (cr.Type == SType.I4 || cr.Type == SType.I8))
+                return BoxAs(bt, cr.Type == SType.I4 ? cr.I4 : cr.I8);
             return cr.Type switch
             {
                 SType.I4 => (object?)cr.I4, SType.R4 => (object?)cr.R4,
                 SType.I8 => cr.I8, SType.R8 => cr.R8,
                 _ => cr.O,
+            };
+        }
+
+        static object BoxAs(Type t, long v)
+        {
+            if (t.IsEnum) return Enum.ToObject(t, v);
+            return Type.GetTypeCode(t) switch
+            {
+                TypeCode.Boolean => (object)(v != 0),
+                TypeCode.Char => unchecked((char)v),
+                TypeCode.SByte => unchecked((sbyte)v),
+                TypeCode.Byte => unchecked((byte)v),
+                TypeCode.Int16 => unchecked((short)v),
+                TypeCode.UInt16 => unchecked((ushort)v),
+                TypeCode.UInt32 => unchecked((uint)v),
+                TypeCode.UInt64 => unchecked((ulong)v),
+                _ => v,
             };
         }
 
@@ -309,14 +323,16 @@ sealed partial class ScriptInterpreter
             int i => i, bool b => b ? 1 : 0,
             char c => c, byte by => by, sbyte sb => sb, short sh => sh, ushort us => us,
             uint u => unchecked((int)u),
-            // A boxed WIDE value reaches an I4 read when a generic host/delegate call returns
-            // long/double into an O slot and `(int)` converts it (found by fuzzing: a
-            // Func<long,long> result truncated to 0 because these arms were missing).
+            // A boxed wide value from a generic host/delegate call would otherwise truncate to 0.
             long l => unchecked((int)l), ulong ul => unchecked((int)ul),
             float fl => (int)fl, double dl => (int)dl,
-            Enum => unchecked((int)Convert.ToInt64(a)),
+            Enum => unchecked((int)EnumBits(a)),
             _ => 0,
         };
+
+        // Convert.ToInt64 overflows on a ulong-based enum above long.MaxValue.
+        static long EnumBits(object e) => Convert.GetTypeCode(e) == TypeCode.UInt64
+            ? unchecked((long)Convert.ToUInt64(e)) : Convert.ToInt64(e);
 
         static float CoerceBoxedR4(object? a) => a switch
         {
@@ -334,7 +350,7 @@ sealed partial class ScriptInterpreter
             bool b => b ? 1L : 0L, char c => c,
             byte by => by, sbyte sb => sb, short sh => sh, ushort us => us,
             float f => (long)f, double d => (long)d,
-            Enum => Convert.ToInt64(a),
+            Enum => EnumBits(a),
             _ => 0L,
         };
 
@@ -740,11 +756,7 @@ sealed partial class ScriptInterpreter
                         case Op.brtrue_o:
                         {
                             int cond=(int)irP[ip+1]; int target=(int)irP[ip+2];
-                            // Pure REFERENCE test. Verified IL only puts references (or boxes) in
-                            // an O-typed condition, and a box is non-null no matter its value —
-                            // value-testing here made `(object)0 == null` true and flipped isinst
-                            // results whose matched box held 0/false (found by fuzzing). Value-typed
-                            // conditions run through brtrue_i4/brfalse_i4 instead.
+                            // Pure reference test: a box is non-null whatever its value. Value-typed conditions use brtrue_i4/brfalse_i4.
                             ip = refStack[bp + cond] != null ? target : ip + 3; break;
                         }
                         case Op.brfalse_o:
@@ -1392,10 +1404,7 @@ sealed partial class ScriptInterpreter
                                 // Virtual dispatch: re-resolve from the RECEIVER's runtime type
                                 // (arg 0 — an O-slot ScriptObject; script virtuals live on classes).
                                 var recvObj = RdObj(numF, refStack, slotT, (int)irP[ip+4], bp);
-                                // callvirt on a NULL receiver throws NRE before dispatch — the
-                                // whole point of callvirt over call. Without this the null fell
-                                // through to the static base method and ran it with a null `this`
-                                // (found by fuzzing: `((C0)null).VTag()` returned the base value).
+                                // callvirt on a null receiver throws NRE before dispatch.
                                 if (recvObj == null)
                                 { int il=(uint)(ip-lm.IrStart)<(uint)lm.IrToIlOffset.Length?lm.IrToIlOffset[ip-lm.IrStart]:0; throw new ScriptRuntimeException($"NullReferenceException: virtual call '{callee.Name}' on a null receiver{At(method, il)}"); }
                                 // Falls back to the static callee when no override is found — for
@@ -1602,10 +1611,7 @@ sealed partial class ScriptInterpreter
                         {
                             int dst=(int)irP[ip+1]; int s=(int)irP[ip+2]; int tokIdx=(int)irP[ip+3];
                             int tok=lm.Tokens[tokIdx]; var val=refStack[bp+s];
-                            // Script TypeDef target (`(C0)(object)o`): descriptor identity OR a
-                            // script BASE of the value's type (derived→base and base-typed
-                            // downcasts both walk the BaseDesc chain — script classes gained
-                            // inheritance; the old exact-identity check rejected `(C1)c` on a C2).
+                            // A script base of the value's type matches too: script classes support inheritance.
                             if (val != null && irop==Op.castclass && asm.TypeDefToType.TryGetValue(tok, out var scd))
                             {
                                 if (!(val is ScriptObject vso && IsScriptSubtypeOf(vso.Type, scd)))
@@ -1625,11 +1631,7 @@ sealed partial class ScriptInterpreter
                                     { int il=(uint)(ip-lm.IrStart)<(uint)lm.IrToIlOffset.Length?lm.IrToIlOffset[ip-lm.IrStart]:0; throw new ScriptRuntimeException($"InvalidCastException{At(method, il)}: cannot unbox {val.GetType().Name} to {tt.Name}"); }
                                 }
                             }
-                            // unbox.any of NULL into a non-nullable value type throws NRE (.NET).
-                            // A non-O dst (I4/I8/R4/R8/Vt) is exactly a non-nullable value target —
-                            // a Nullable<T> or reference target lowers to an O dst and accepts null.
-                            // Without this, WrObj wrote 0 and the throw was silently swallowed
-                            // (found by fuzzing: `(long)(object)((long?)null)`).
+                            // unbox.any of null into a non-nullable value type (a non-O dst) throws NRE, as in .NET.
                             if (irop == Op.unbox_any && val == null && slotT[dst] != SType.O)
                             { int il=(uint)(ip-lm.IrStart)<(uint)lm.IrToIlOffset.Length?lm.IrToIlOffset[ip-lm.IrStart]:0; throw new ScriptRuntimeException($"NullReferenceException: unboxing a null reference to a value type{At(method, il)}"); }
                             // Route through WrObj: an I4/R4 dst (unbox.any of a primitive) gets the
@@ -1641,10 +1643,7 @@ sealed partial class ScriptInterpreter
                             int dst=(int)irP[ip+1]; int s=(int)irP[ip+2]; int tokIdx=(int)irP[ip+3];
                             int tok=lm.Tokens[tokIdx]; var val=refStack[bp+s];
                             if (val==null) refStack[bp+dst]=null;
-                            // Script TypeDef target (`o is C0`): descriptor identity or a script
-                            // BASE of the value's type — covers script classes (incl. inheritance)
-                            // AND boxed script structs (found by fuzzing: threw "unallowed type"
-                            // for `(object)o is C0`; exact identity later broke `c is C1` on a C2).
+                            // A script base of the value's type matches too, so `c is C1` holds on a C2.
                             else if (asm.TypeDefToType.TryGetValue(tok, out var sisd)) refStack[bp+dst]=val is ScriptObject vso2 && IsScriptSubtypeOf(vso2.Type, sisd) ? val : null;
                             else if (asm.TokenTypes.TryGetValue(tok, out var tt)) refStack[bp+dst]=tt.IsInstanceOfType(val)?val:null;
                             else { int il=(uint)(ip-lm.IrStart)<(uint)lm.IrToIlOffset.Length?lm.IrToIlOffset[ip-lm.IrStart]:0; throw new ScriptRuntimeException($"isinst for unallowed type{At(method, il)}"); }
@@ -1845,11 +1844,7 @@ sealed partial class ScriptInterpreter
                                     : slotT[recvSlot]==SType.Vt && hostEntry.ReceiverStruct != null
                                         ? BoxVt(numF, recvSlot, hostEntry.ReceiverStruct)
                                         : RdObj(numF, refStack, slotT, recvSlot, bp);
-                            // Exact-length buffer (ArgBuf, like the slow call_host path): the
-                            // grow-only shared buffer kept its LARGEST length, and a later byref
-                            // call with fewer params handed MethodInfo.Invoke an oversized array —
-                            // TargetParameterCountException on the second invocation of any method
-                            // whose small-arity byref call follows a larger one (found by fuzzing).
+                            // Exact-length buffer: a shared grow-only one would hand Invoke an oversized array.
                             var hArgs = ArgBuf(argc);
                             for (int k=0;k<argc;k++) hArgs[k]=RdArg(numF, refStack, slotT, (int)irP[ip+5+k], bp, lm.StructLayouts);
                             object? ret;
@@ -1954,17 +1949,14 @@ sealed partial class ScriptInterpreter
             // Vt slots live in the numeric frame; their refFrame entry is never cleared
             // (RefClearLen covers only O slots) so it must not be read.
             if (tt == SType.Vt) return 0;
-            // Unbox any boxed primitive the VM maps to I4 (box_prim can now produce boxed
-            // char/byte/short/…, not just int/bool).
+            // box_prim produces boxed char/byte/short too, not just int/bool.
             var v = r[bp + s];
             return v switch
             {
                 int ri => ri, bool rb => rb ? 1 : 0, char rc => rc,
                 byte rby => rby, sbyte rsb => rsb, short rsh => rsh, ushort rus => rus,
                 uint ru => unchecked((int)ru),
-                // A host caller (delegate adapter, Invoke) can hand an enum arg boxed as its real
-                // type into an O slot; reading it as I4 must see the underlying value, like the
-                // enum host-field fix did for ldfld.
+                // An enum boxed as its real type reads as its underlying value, as ldfld does.
                 Enum => unchecked((int)Convert.ToInt64(v)),
                 _ => 0,
             };
@@ -2055,9 +2047,7 @@ sealed partial class ScriptInterpreter
         static void WrObj(byte* numF, object?[] r, SType[] t, int s, object? v, int bp)
         {
             var tt = t[s];
-            // An I4 slot can receive any type the interpreter maps to I4 (Int32/Boolean/Char and the
-            // sub-int integrals). A host method returning char (String.get_Chars) or byte/short lands
-            // here boxed; recognizing only int/bool wrote 0 and dropped the value. (found by fuzzing.)
+            // Any type the VM maps to I4 can arrive boxed; recognizing only int/bool would drop the value.
             if (tt == SType.I4) *(int*)(numF + s * 4) = v switch
             {
                 int vi => vi,
@@ -2068,8 +2058,7 @@ sealed partial class ScriptInterpreter
                 short vsh => vsh,
                 ushort vus => vus,
                 uint vu => unchecked((int)vu),
-                // A byref out-param written back boxed as its real enum (Enum.TryParse<T>) — the
-                // int/char family above dropped it to 0. Truncate like `(int)someEnum`.
+                // A byref out-param boxed as its real enum (Enum.TryParse<T>); truncate like `(int)someEnum`.
                 Enum => unchecked((int)Convert.ToInt64(v)),
                 _ => 0,
             };

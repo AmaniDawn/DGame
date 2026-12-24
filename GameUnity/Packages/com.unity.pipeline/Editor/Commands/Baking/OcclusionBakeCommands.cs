@@ -3,7 +3,6 @@ using System.IO;
 using Newtonsoft.Json;
 using Unity.Pipeline.Commands;
 using UnityEditor;
-using UnityEngine;
 #if UNITY_6000_5_OR_NEWER
 using Unity.Scripting.LifecycleManagement;
 #endif
@@ -16,16 +15,6 @@ using Unity.Scripting.LifecycleManagement;
 
 namespace Unity.Pipeline.Editor.Commands.Baking
 {
-    /// <summary>
-    /// CLI-215 Group C — Occlusion Culling bake commands. Trigger an async occlusion bake of the open
-    /// scene(s) via <see cref="StaticOcclusionCulling.GenerateInBackground"/>, poll its status, cancel
-    /// it, and clear the baked occlusion data.
-    ///
-    /// Async pattern mirrors <see cref="BuildCommand"/> / <see cref="LightingBakeCommands"/>: trigger
-    /// returns immediately; completion is detected by <see cref="StaticOcclusionCulling.isRunning"/>
-    /// flipping false (polled in <see cref="EditorApplication.update"/>); in-flight state is held in
-    /// static fields and reconciled against a Temp/ status file across domain reloads.
-    /// </summary>
     [InitializeOnLoad]
 #if UNITY_6000_5_OR_NEWER
     [NoAutoStaticsCleanup]
@@ -264,7 +253,7 @@ namespace Unity.Pipeline.Editor.Commands.Baking
             }
             catch (Exception ex)
             {
-                Debug.LogError($"[OcclusionBake] Failed to write status file: {ex.Message}");
+                PipelineLog.Warning($"[OcclusionBake] Failed to write status file: {ex.Message}");
             }
         }
     }

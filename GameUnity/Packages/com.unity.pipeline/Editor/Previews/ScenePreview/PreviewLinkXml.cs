@@ -2,7 +2,6 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Linq;
 using System.Security;
 using System.Text;
 using UnityEditor.Build;
@@ -37,13 +36,41 @@ namespace Unity.Pipeline.Editor.Previews
         /// <summary>Set the allow-list to the engine and package assemblies loaded in this editor.</summary>
         internal static void Generate()
         {
-            var editorOnly = new HashSet<string>(CompilationPipeline.GetAssemblies(AssembliesType.Editor)
-                .Where(a => (a.flags & AssemblyFlags.EditorAssembly) != 0)
-                .Select(a => a.name));
-            ScenePreviewSettings.SetPreservedAssemblies(PipelineUtils.GetLoadedAssemblies()
-                .Select(a => a.GetName().Name)
-                .Where(name => !name.EndsWith(".Editor") && !editorOnly.Contains(name) && k_AssemblyPrefixes.Any(prefix => name.StartsWith(prefix))));
-            Debug.Log($"Scene Preview: generated the preview assemblies in {ScenePreviewSettings.AssetPath}. Rebuild the preview player to apply them.");
+            // A version define, not UNITY_7000_0_OR_NEWER: GetProjects first ships in 7000.0.0b1, and the 7000.0 alphas only have GetAssemblies.
+#if PIPELINE_HAS_GET_PROJECTS
+            var editorOnly = new HashSet<string>();
+            foreach (var p in CompilationPipeline.GetProjects(ProjectTarget.Editor))
+            {
+                if (p.isEditorOnly)
+                    editorOnly.Add(p.name);
+            }
+#else
+            var editorOnly = new HashSet<string>();
+            foreach (var a in CompilationPipeline.GetAssemblies(AssembliesType.Editor))
+            {
+                if ((a.flags & AssemblyFlags.EditorAssembly) != 0)
+                    editorOnly.Add(a.name);
+            }
+#endif
+            var preserved = new List<string>();
+            foreach (var assembly in PipelineUtils.GetLoadedAssemblies())
+            {
+                var name = PipelineUtils.GetAssemblyName(assembly);
+                if (!name.EndsWith(".Editor") && !editorOnly.Contains(name) && HasAssemblyPrefix(name))
+                    preserved.Add(name);
+            }
+            ScenePreviewSettings.SetPreservedAssemblies(preserved);
+            PipelineLog.Info($"Scene Preview: generated the preview assemblies in {ScenePreviewSettings.AssetPath}. Rebuild the preview player to apply them.");
+        }
+
+        static bool HasAssemblyPrefix(string name)
+        {
+            foreach (var prefix in k_AssemblyPrefixes)
+            {
+                if (name.StartsWith(prefix))
+                    return true;
+            }
+            return false;
         }
 
         /// <summary>The assemblies a preview may contain. Empty, meaning no filtering, when none are set.</summary>
@@ -71,7 +98,7 @@ namespace Unity.Pipeline.Editor.Previews
             var path = BuildLinkXmlAbsolutePath;
             Directory.CreateDirectory(Path.GetDirectoryName(path));
             File.WriteAllText(path, BuildLinkXml(assemblies));
-            Debug.Log($"Scene Preview: preserving the {assemblies.Count} preview assemblies of {ScenePreviewSettings.AssetPath} in this preview player build.");
+            PipelineLog.Info($"Scene Preview: preserving the {assemblies.Count} preview assemblies of {ScenePreviewSettings.AssetPath} in this preview player build.");
             return path;
         }
     }

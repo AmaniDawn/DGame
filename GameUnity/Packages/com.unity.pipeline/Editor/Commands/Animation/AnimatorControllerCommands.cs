@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Linq;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using Unity.Pipeline.Commands;
@@ -14,18 +13,7 @@ using UnityEngine;
 namespace Unity.Pipeline.Editor.Commands.Animation
 {
     /// <summary>
-    /// Group B of CLI-214: author <see cref="AnimatorController"/> assets — layers, parameters, states
-    /// and transitions. Built on <c>UnityEditor.Animations</c>, which is part of the Editor (no extra
-    /// package), so the types are referenced directly.
-    ///
-    /// Like the animation-clip commands, paths/handles are sandbox-confined via
-    /// <see cref="ProjectPaths"/> / <see cref="ObjectResolver"/>, and every command supports
-    /// <c>dry-run</c>. Some AnimatorController API calls register Undo internally, but sub-object edits
-    /// are not reliably undoable, so changes are persisted with <see cref="EditorUtility.SetDirty"/> +
-    /// <see cref="AssetDatabase.SaveAssets"/>.
-    ///
-    /// Out of scope (v1): BlendTree authoring (assigning an EXISTING BlendTree as a state motion is
-    /// allowed), StateMachineBehaviours, sub-state machines, and humanoid/avatar configuration.
+    /// Sub-object edits are not reliably undoable, so changes are saved with SetDirty + SaveAssetIfDirty.
     /// </summary>
     static class AnimatorControllerCommands
     {
@@ -75,7 +63,7 @@ namespace Unity.Pipeline.Editor.Commands.Animation
             // CreateAnimatorControllerAtPath creates the asset on disk WITH a default "Base Layer".
             var controller = AnimatorController.CreateAnimatorControllerAtPath(normalized);
             EditorUtility.SetDirty(controller);
-            AssetDatabase.SaveAssets();
+            AssetDatabase.SaveAssetIfDirty(controller);
 
             var loaded = AssetDatabase.LoadMainAssetAtPath(normalized);
             var result = ObjectResolver.Describe(loaded) ?? new AuthoringResult { Type = nameof(AnimatorController) };
@@ -106,7 +94,7 @@ namespace Unity.Pipeline.Editor.Commands.Animation
 
             var paramType = ParseParameterType(type);
 
-            if (ctrl.parameters.Any(p => p.name == name))
+            if (Array.Exists(ctrl.parameters, p => p.name == name))
             {
                 cmd.Log.Error($"A parameter named '{name}' already exists on '{ctrlPath}'.");
                 return ExitCode.Failed;
@@ -595,21 +583,21 @@ namespace Unity.Pipeline.Editor.Commands.Animation
             foreach (var token in conditions)
             {
                 if (!(token is JObject obj))
-                    throw new ArgumentException("Each condition must be an object: { parameter, mode, threshold? }.");
+                    throw new InvalidUsageException("Each condition must be an object: { parameter, mode, threshold? }.");
 
                 var parameterName = obj["parameter"]?.ToObject<string>();
                 var modeName = obj["mode"]?.ToObject<string>();
                 if (string.IsNullOrWhiteSpace(parameterName))
-                    throw new ArgumentException("Each condition requires a 'parameter'.");
+                    throw new InvalidUsageException("Each condition requires a 'parameter'.");
                 if (string.IsNullOrWhiteSpace(modeName))
-                    throw new ArgumentException($"Condition for parameter '{parameterName}' requires a 'mode'.");
+                    throw new InvalidUsageException($"Condition for parameter '{parameterName}' requires a 'mode'.");
 
-                var param = ctrl.parameters.FirstOrDefault(p => p.name == parameterName);
+                var param = Array.Find(ctrl.parameters, p => p.name == parameterName);
                 if (param == null)
-                    throw new ArgumentException($"Condition references parameter '{parameterName}', which does not exist on the controller.");
+                    throw new InvalidUsageException($"Condition references parameter '{parameterName}', which does not exist on the controller.");
 
                 if (!Enum.TryParse<AnimatorConditionMode>(modeName, ignoreCase: true, out var mode))
-                    throw new ArgumentException($"Unknown condition mode '{modeName}' for parameter '{parameterName}'. Use If | IfNot | Greater | Less | Equals | NotEqual.");
+                    throw new InvalidUsageException($"Unknown condition mode '{modeName}' for parameter '{parameterName}'. Use If | IfNot | Greater | Less | Equals | NotEqual.");
 
                 ValidateModeForType(parameterName, param.type, mode);
 
@@ -634,20 +622,20 @@ namespace Unity.Pipeline.Editor.Commands.Animation
             var boolMode = mode == AnimatorConditionMode.If || mode == AnimatorConditionMode.IfNot;
 
             if (isBoolLike && !boolMode)
-                throw new ArgumentException(
+                throw new InvalidUsageException(
                     $"Condition mode '{mode}' is not valid for {type} parameter '{parameterName}'. Bool/Trigger parameters use If or IfNot.");
 
             if (isNumeric && boolMode)
-                throw new ArgumentException(
+                throw new InvalidUsageException(
                     $"Condition mode '{mode}' is not valid for {type} parameter '{parameterName}'. Float/Int parameters use Greater, Less, Equals or NotEqual.");
         }
 
         private static AnimatorControllerParameterType ParseParameterType(string type)
         {
             if (string.IsNullOrWhiteSpace(type))
-                throw new ArgumentException("type is required.");
+                throw new InvalidUsageException("type is required.");
             if (!Enum.TryParse<AnimatorControllerParameterType>(type, ignoreCase: true, out var parsed))
-                throw new ArgumentException($"Unknown parameter type '{type}'. Use Float | Int | Bool | Trigger.");
+                throw new InvalidUsageException($"Unknown parameter type '{type}'. Use Float | Int | Bool | Trigger.");
             return parsed;
         }
 
@@ -739,11 +727,11 @@ namespace Unity.Pipeline.Editor.Commands.Animation
         {
             var assetPath = AssetDatabase.GetAssetPath(asset);
             if (string.IsNullOrEmpty(assetPath))
-                throw new ArgumentException($"{label} reference '{reference}' does not point at an on-disk asset.");
+                throw new InvalidUsageException($"{label} reference '{reference}' does not point at an on-disk asset.");
 
             var confined = ProjectPaths.Resolve(assetPath, out var confineError);
             if (confined == null)
-                throw new ArgumentException(
+                throw new InvalidUsageException(
                     $"{label} '{assetPath}' is outside the authoring root '{ProjectPaths.AuthoringRoot}': {confineError}");
         }
 
@@ -799,7 +787,7 @@ namespace Unity.Pipeline.Editor.Commands.Animation
         private static void Persist(AnimatorController ctrl)
         {
             EditorUtility.SetDirty(ctrl);
-            AssetDatabase.SaveAssets();
+            AssetDatabase.SaveAssetIfDirty(ctrl);
         }
 
         private static void FillIdentity(AuthoringResult result, AnimatorController ctrl)
@@ -828,7 +816,7 @@ namespace Unity.Pipeline.Editor.Commands.Animation
             var parent = Path.GetDirectoryName(assetsPath)?.Replace('\\', '/');
             var name = Path.GetFileName(assetsPath);
             if (string.IsNullOrEmpty(parent) || string.IsNullOrEmpty(name))
-                throw new ArgumentException($"Invalid folder path '{assetsPath}'.");
+                throw new InvalidUsageException($"Invalid folder path '{assetsPath}'.");
 
             if (!AssetDatabase.IsValidFolder(parent))
                 CreateFolderRecursive(parent);

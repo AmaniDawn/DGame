@@ -58,13 +58,7 @@ namespace Unity.Pipeline.Models
         [JsonProperty("result")]
         public object Result { get; set; }
 
-        /// <summary>
-        /// Execution duration in milliseconds.
-        /// </summary>
-        /// <remarks>
-        /// Like <c>command</c> and <c>executedAt</c>, emitted on the /api/exec wire only in verbose
-        /// mode — the gating lives in <c>ExecResponseSerializer</c>, not on this model. (AUTHAPI-21)
-        /// </remarks>
+        /// <summary>Execution duration in milliseconds.</summary>
         [JsonProperty("executionTimeMs")]
         public long? ExecutionTimeMs { get; set; }
 
@@ -132,6 +126,28 @@ namespace Unity.Pipeline.Models
         [JsonProperty("listedGroup", NullValueHandling = NullValueHandling.Ignore)]
         public string ListedGroup { get; set; }
 
+        /// <summary>On Command Not Found, the group the name was looked up in.</summary>
+        [JsonProperty("group", NullValueHandling = NullValueHandling.Ignore)]
+        internal string NotFoundGroup { get; set; }
+
+        /// <summary>On Command Not Found, the commands the caller may have meant, each with its <c>name</c>, <c>description</c> and <c>effect</c>.</summary>
+        [JsonProperty("candidates", NullValueHandling = NullValueHandling.Ignore)]
+        internal JArray Candidates { get; set; }
+
+        /// <summary>On Command Not Found, the groups listed beside the candidates.</summary>
+        [JsonProperty("groups", NullValueHandling = NullValueHandling.Ignore)]
+        internal JArray Groups { get; set; }
+
+        /// <summary>The Command Not Found response (sent with HTTP 400), with the candidates from <paramref name="fields"/> when there are any.</summary>
+        internal static CommandExecutionResponse CmdNotFound(string cmd, string details, JObject fields)
+        {
+            var response = CmdFailure(cmd, "Command Not Found", details);
+            response.NotFoundGroup = (string)fields?["group"];
+            response.Candidates = fields?["candidates"] as JArray;
+            response.Groups = fields?["groups"] as JArray;
+            return response;
+        }
+
         /// <summary>
         /// Create the argument-binding failure response (sent with HTTP 400): the command was
         /// resolved but its arguments could not be bound, so nothing executed.
@@ -182,7 +198,8 @@ namespace Unity.Pipeline.Models
         /// <summary>
         /// Currently-open dialog(s) (see EditorDialogEvents), attached to a busy response when a
         /// MainThreadRequired command was rejected because a modal dialog is blocking the main
-        /// thread. Omitted otherwise.
+        /// thread, and to a timeout response when a dialog was open as the command timed out.
+        /// Omitted otherwise.
         /// </summary>
         [JsonProperty("dialogs", NullValueHandling = NullValueHandling.Ignore)]
         public List<object> Dialogs { get; set; }
@@ -225,16 +242,10 @@ namespace Unity.Pipeline.Models
             };
         }
 
-        /// <summary>
-        /// Create the retryable "server busy" response (sent with HTTP 503): the command was not
-        /// executed because the host cannot service it yet — distinguishable from a genuine
-        /// command failure via status/retryable so callers know to retry shortly instead of
-        /// guessing (AUTHAPI-35). <paramref name="busyReason"/> is the specific cause ("settling",
-        /// "blocked_by_dialog", ...); omit it only for a generic/legacy busy state.
-        /// </summary>
+        /// <summary>Creates the retryable "server busy" response, sent with HTTP 503.</summary>
         /// <param name="cmd">Name of the command that could not be serviced yet.</param>
         /// <param name="details">Human-readable reason the host is busy.</param>
-        /// <param name="busyReason">The specific cause of the busy state, or null for a generic/legacy busy state.</param>
+        /// <param name="busyReason">The specific cause of the busy state, or null for a generic busy state.</param>
         /// <returns>A retryable "server busy" response.</returns>
         public static CommandExecutionResponse CmdBusy(string cmd, string details, string busyReason = null)
         {

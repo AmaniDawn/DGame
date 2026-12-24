@@ -1,7 +1,6 @@
 #if UNITY_2023_2_OR_NEWER
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using Newtonsoft.Json;
 using Unity.Pipeline.Commands;
 using Unity.Pipeline.Telemetry;
@@ -211,7 +210,7 @@ namespace Unity.Pipeline.Editor
             catch (Exception ex)
             {
                 // Reporting must never break request handling.
-                Debug.LogWarning($"Pipeline analytics failed to report a command: {ex.Message}");
+                PipelineLog.Warning($"Pipeline analytics failed to report a command: {ex.Message}");
             }
         }
 
@@ -240,7 +239,7 @@ namespace Unity.Pipeline.Editor
             }
             catch (Exception ex)
             {
-                Debug.LogWarning($"Pipeline analytics failed to report the session end: {ex.Message}");
+                PipelineLog.Warning($"Pipeline analytics failed to report the session end: {ex.Message}");
             }
         }
 
@@ -283,8 +282,7 @@ namespace Unity.Pipeline.Editor
         /// Whether the snippet this eval ran touches an API that an existing command already covers
         /// — the "you did not need eval for this" signal.
         ///
-        /// Same judgement the report_evals command makes, on one invocation instead of the whole log:
-        /// fingerprint the body, look each fingerprint up in the curated
+        /// Fingerprint the body, look each fingerprint up in the curated
         /// <see cref="EvalCoverageMap"/>, and count it only if the command it names is actually in the
         /// live catalog. The map is a hint layer, so a false here means "no mapped-and-present
         /// command", not "no command could ever cover this".
@@ -307,7 +305,9 @@ namespace Unity.Pipeline.Editor
             if (fingerprints == null || fingerprints.Count == 0)
                 return false;
 
-            var available = new HashSet<string>(CommandRegistry.DiscoverCommands().Select(c => c.FullName));
+            var available = new HashSet<string>();
+            foreach (var discovered in CommandRegistry.DiscoverCommands())
+                available.Add(discovered.FullName);
             foreach (var fingerprint in fingerprints)
             {
                 if (EvalCoverageMap.Default.TryGetValue(fingerprint, out var mapped) && available.Contains(mapped))

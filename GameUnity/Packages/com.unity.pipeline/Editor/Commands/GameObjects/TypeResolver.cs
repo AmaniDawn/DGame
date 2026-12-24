@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using UnityEngine;
 
 namespace Unity.Pipeline.Editor.Commands.GameObjects
@@ -49,7 +48,7 @@ namespace Unity.Pipeline.Editor.Commands.GameObjects
                 }
                 catch (System.Reflection.ReflectionTypeLoadException ex)
                 {
-                    types = ex.Types.Where(t => t != null).ToArray();
+                    types = ex.Types;
                 }
 
                 foreach (var type in types)
@@ -70,8 +69,8 @@ namespace Unity.Pipeline.Editor.Commands.GameObjects
                 return null; // genuinely ambiguous full names (rare) — caller must disambiguate.
 
             // Distinct in case the same type is reachable through multiple assembly references.
-            var distinctShort = shortNameMatches.Distinct().ToList();
-            return distinctShort.Count == 1 ? distinctShort[0] : null;
+            var distinctShort = new HashSet<Type>(shortNameMatches);
+            return distinctShort.Count == 1 ? shortNameMatches[0] : null;
         }
 
         private static bool IsComponent(Type type)

@@ -220,6 +220,28 @@ namespace Unity.Pipeline.Console
             }
         }
 
+        /// <summary>Remove every entry that matches. Keeps the sequence counter, as <see cref="Clear"/> does.</summary>
+        /// <param name="match">True for an entry to remove.</param>
+        /// <returns>The number of entries removed.</returns>
+        public int RemoveAll(Predicate<ConsoleLogEntry> match)
+        {
+            lock (m_Lock)
+            {
+                var kept = new Queue<StoredEntry>(m_Entries.Count);
+                foreach (var stored in m_Entries)
+                {
+                    if (!match(stored.Entry))
+                        kept.Enqueue(stored);
+                }
+
+                var removed = m_Entries.Count - kept.Count;
+                m_Entries.Clear();
+                foreach (var stored in kept)
+                    m_Entries.Enqueue(stored);
+                return removed;
+            }
+        }
+
         /// <summary>Current number of retained entries. For diagnostics/tests.</summary>
         public int Count
         {
@@ -281,7 +303,7 @@ namespace Unity.Pipeline.Console
             }
             catch (Exception ex)
             {
-                Debug.LogWarning($"[Pipeline] Failed to persist console log buffer: {ex.Message}");
+                PipelineLog.Warning($"Failed to persist console log buffer: {ex.Message}");
             }
         }
 
@@ -337,7 +359,7 @@ namespace Unity.Pipeline.Console
             }
             catch (Exception ex)
             {
-                Debug.LogWarning($"[Pipeline] Failed to restore console log buffer: {ex.Message}");
+                PipelineLog.Warning($"Failed to restore console log buffer: {ex.Message}");
                 return false;
             }
         }

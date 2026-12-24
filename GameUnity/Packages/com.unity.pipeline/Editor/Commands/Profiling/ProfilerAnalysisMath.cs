@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Reflection;
 using UnityEditorInternal;
 
@@ -34,9 +33,14 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
 
         public static SeriesStats From(IEnumerable<double> values)
         {
-            var sorted = values.OrderBy(v => v).ToList();
+            var sorted = new List<double>(values);
             if (sorted.Count == 0)
                 return null;
+            sorted.Sort();
+
+            double sum = 0;
+            foreach (var v in sorted)
+                sum += v;
 
             return new SeriesStats
             {
@@ -46,7 +50,7 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
                 P75 = ProfilerAnalysisMath.Percentile(sorted, 0.75),
                 P95 = ProfilerAnalysisMath.Percentile(sorted, 0.95),
                 Max = sorted[sorted.Count - 1],
-                Mean = sorted.Average()
+                Mean = sum / sorted.Count
             };
         }
 
@@ -148,6 +152,107 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
             }
 
             return FallbackTargetFps;
+        }
+    }
+
+    /// <summary>
+    /// Compares the GPU Frame Time counter with the GPU time the frame's markers recorded, and finds frames whose
+    /// GPU timing the Profiler dropped.
+    /// </summary>
+    static class GpuFrameCheck
+    {
+        // A frame has GPU data when its marker time is at least this share of the median frame's; dropped frames
+        // keep only a few microseconds of worker samples.
+        const double DataShareOfMedian = 0.1;
+        const double MismatchRatio = 1.5;
+
+        internal sealed class Result
+        {
+            /// <summary>Marker time over the frames with GPU data. Null when no frame has any.</summary>
+            public SeriesStats MarkerMs;
+            public int FramesWithGpuData;
+            public int FramesWithoutGpuData;
+            /// <summary>True when most frames with GPU marker time have no GPU Frame Time counter value.</summary>
+            public bool CounterMissing;
+            /// <summary>Median counter value over frames that have one; null when none does.</summary>
+            public double? CounterMedianMs;
+            public readonly List<(bool Warning, string Text)> Notes = new List<(bool Warning, string Text)>();
+        }
+
+        /// <param name="frames">
+        /// Per analyzed frame: the GPU Frame Time counter, the GPU time of its thread roots summed, and whether the
+        /// counter can be read at all (false for the last frames, whose counter lies beyond the capture).
+        /// </param>
+        internal static Result Check(IReadOnlyList<(double? CounterMs, double MarkerMs, bool CounterReadable)> frames)
+        {
+            var result = new Result();
+            var positive = new List<double>();
+            foreach (var f in frames)
+            {
+                if (f.MarkerMs > 0)
+                    positive.Add(f.MarkerMs);
+            }
+            if (positive.Count == 0)
+                return result;
+
+            positive.Sort();
+            var threshold = ProfilerAnalysisMath.Percentile(positive, 0.5) * DataShareOfMedian;
+            var withData = new List<(double? CounterMs, double MarkerMs, bool CounterReadable)>();
+            var withDataMarkerMs = new List<double>();
+            foreach (var f in frames)
+            {
+                if (f.MarkerMs >= threshold)
+                {
+                    withData.Add(f);
+                    withDataMarkerMs.Add(f.MarkerMs);
+                }
+            }
+            result.FramesWithGpuData = withData.Count;
+            result.FramesWithoutGpuData = frames.Count - withData.Count;
+            result.MarkerMs = SeriesStats.From(withDataMarkerMs);
+            var markerMedian = result.MarkerMs.Median;
+
+            if (result.FramesWithoutGpuData > 0)
+            {
+                result.Notes.Add((false, $"{result.FramesWithoutGpuData} of {frames.Count} frames have no GPU marker time: the Profiler " +
+                    $"dropped their GPU timing. Average GPU time over the {result.FramesWithGpuData} frames with data (gpuMarkerMs)."));
+            }
+
+            var readableCount = 0;
+            var counters = new List<double>();
+            foreach (var f in withData)
+            {
+                if (!f.CounterReadable)
+                    continue;
+                readableCount++;
+                if (f.CounterMs.HasValue && f.CounterMs.Value > 0)
+                    counters.Add(f.CounterMs.Value);
+            }
+            if (readableCount == 0)
+                return result;
+
+            counters.Sort();
+            var counterMissing = readableCount - counters.Count;
+            if (counters.Count > 0)
+                result.CounterMedianMs = ProfilerAnalysisMath.Percentile(counters, 0.5);
+            if (counterMissing * 2 > readableCount)
+            {
+                result.CounterMissing = true;
+                result.Notes.Add((true, FormattableString.Invariant(
+                    $"gpuFrameMs is 0 or missing on {counterMissing} of {readableCount} frames that have GPU marker time, so this target does not report GPU Frame Time. Use gpuMarkerMs (median {Math.Round(markerMedian, 3)} ms) for GPU frame time.")));
+                return result;
+            }
+
+            var counterMedian = ProfilerAnalysisMath.Percentile(counters, 0.5);
+            var ratio = counterMedian / markerMedian;
+            if (ratio > MismatchRatio || ratio < 1 / MismatchRatio)
+            {
+                result.Notes.Add((true, FormattableString.Invariant(
+                    $"gpuFrameMs median {Math.Round(counterMedian, 3)} ms differs from the GPU marker time median {Math.Round(markerMedian, 3)} ms. ") +
+                    "The counter covers all GPU work in the frame (in the Editor, every window); markers cover only instrumented work. Check which one the question needs."));
+            }
+
+            return result;
         }
     }
 }

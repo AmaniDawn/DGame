@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 
 namespace Unity.Pipeline.Commands
 {
@@ -27,8 +26,11 @@ namespace Unity.Pipeline.Commands
         /// <exception cref="ArgumentException">Two commands share a full name.</exception>
         public CommandIndex(IEnumerable<CommandInfo> commands)
         {
-            Commands = commands.ToList();
-            m_ByFullName = Commands.ToDictionary(c => c.FullName, StringComparer.Ordinal);
+            var list = new List<CommandInfo>(commands);
+            Commands = list;
+            m_ByFullName = new Dictionary<string, CommandInfo>(list.Count, StringComparer.Ordinal);
+            foreach (var command in list)
+                m_ByFullName.Add(command.FullName, command);
             m_ByOneWord = new Dictionary<string, CommandInfo>(StringComparer.Ordinal);
             m_ByName = new Dictionary<string, List<CommandInfo>>(StringComparer.Ordinal);
             foreach (var command in Commands)
@@ -103,6 +105,9 @@ namespace Unity.Pipeline.Commands
             return TryGetCommand(CommandInfo.ComposeFullName(CommandInfo.GlobalGroup, name), out command);
         }
 
+        /// <summary>Every group, in no particular order.</summary>
+        public IEnumerable<string> Groups => m_Groups;
+
         /// <summary>Whether <paramref name="group"/> holds a command, directly or in a subgroup.</summary>
         public bool IsGroup(string group)
         {
@@ -112,19 +117,31 @@ namespace Unity.Pipeline.Commands
         /// <summary>The commands directly in <paramref name="group"/>, not in its subgroups.</summary>
         public IEnumerable<CommandInfo> CommandsIn(string group)
         {
-            return Commands.Where(c => c.Group == group);
+            foreach (var c in Commands)
+            {
+                if (c.Group == group)
+                    yield return c;
+            }
         }
 
         /// <summary>The commands in <paramref name="group"/> or any of its subgroups.</summary>
         public IEnumerable<CommandInfo> CommandsUnder(string group)
         {
-            return Commands.Where(c => CommandInfo.IsInGroupSubtree(c.Group, group));
+            foreach (var c in Commands)
+            {
+                if (CommandInfo.IsInGroupSubtree(c.Group, group))
+                    yield return c;
+            }
         }
 
         /// <summary>The direct subgroups of <paramref name="group"/>, e.g. <c>animation.clip</c> for <c>animation</c>.</summary>
         public IEnumerable<string> SubgroupsOf(string group)
         {
-            return m_Groups.Where(g => CommandInfo.ParentGroup(g) == group);
+            foreach (var g in m_Groups)
+            {
+                if (CommandInfo.ParentGroup(g) == group)
+                    yield return g;
+            }
         }
     }
 }

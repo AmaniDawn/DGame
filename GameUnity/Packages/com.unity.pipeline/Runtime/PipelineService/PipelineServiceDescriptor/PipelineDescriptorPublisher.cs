@@ -15,9 +15,10 @@ namespace Unity.Pipeline
     /// <see cref="LiveDescriptorFile"/>.
     /// </summary>
     /// <remarks>
-    /// <b>Lifespan.</b> Publishes from code load to code unload; never in a secondary Editor process
-    /// (e.g. an asset import worker). A leftover file is replaced when publishing starts, or deleted if
-    /// the process it names is gone.
+    /// <b>Lifespan.</b> Publishes from code initialization to code unload; never in a secondary Editor process
+    /// (e.g. an asset import worker) or a device Player. A leftover file is replaced when publishing
+    /// starts, or deleted if the process it names is gone. In the Editor the file outlives a domain reload, so clients can
+    /// tell a reloading Editor from none, and is deleted on quit; a Player deletes it on code unload.
     ///
     /// <b>Location.</b> <see cref="EditorInstanceDescriptor.GetDescriptorFilePath"/> in the Editor,
     /// <see cref="RuntimeInstanceDescriptor.GetDescriptorFilePath"/> in a Player.
@@ -28,21 +29,35 @@ namespace Unity.Pipeline
 #endif
     static partial class PipelineDescriptorPublisher
     {
-#if UNITY_6000_5_OR_NEWER
-        [OnCodeLoaded]
-        static void OnCodeLoaded() => Start();
-
+#if UNITY_6000_5_OR_NEWER && (UNITY_EDITOR || UNITY_STANDALONE)
         [OnCodeUnloading]
+#if UNITY_EDITOR
+        static void OnCodeUnloading() => Release();
+#else
         static void OnCodeUnloading() => Stop();
-#elif UNITY_EDITOR
+#endif
+#endif
+
+#if UNITY_EDITOR
+        // Not a lifecycle attribute in the Editor: Start asks AssetDatabase whether this is an
+        // import worker, and 6000.5 refuses that call during code reload.
         [UnityEditor.InitializeOnLoadMethod]
         static void OnEditorLoaded()
         {
-            UnityEditor.AssemblyReloadEvents.beforeAssemblyReload += Stop;
+#if !UNITY_6000_5_OR_NEWER
+            UnityEditor.AssemblyReloadEvents.beforeAssemblyReload += Release;
+#endif
+            // Deleting the file on quit relies on quitting firing before code unload: Release clears
+            // s_File, so a Stop after it does nothing and the file would outlive the Editor. True on
+            // 6000.3 and 6000.5; EditorQuitTests checks the file is gone after quit.
             UnityEditor.EditorApplication.quitting += Stop;
             Start();
         }
-#else
+// A device player publishes no descriptor: nothing local could connect, and its bundle may be read-only.
+#elif UNITY_STANDALONE && UNITY_6000_5_OR_NEWER
+        [OnCodeInitializing]
+        static void OnCodeInitializing() => Start();
+#elif UNITY_STANDALONE
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
         static void OnPlayerLoaded()
         {
@@ -88,7 +103,7 @@ namespace Unity.Pipeline
             }
             catch (Exception ex)
             {
-                Debug.LogWarning($"Pipeline: Failed to start publishing the descriptor: {ex.Message}");
+                PipelineLog.Error($"Failed to start publishing the descriptor, so clients cannot discover this instance: {ex}");
             }
         }
 
@@ -97,6 +112,21 @@ namespace Unity.Pipeline
             lock (s_Lock)
             {
                 s_File?.Dispose();
+                s_File = null;
+            }
+        }
+
+        /// <summary>
+        /// Stops publishing but keeps the descriptor, so clients see the Editor through a domain reload
+        /// and retry until its server is back. The next domain's publisher replaces it.
+        /// The Editor server calls this before it stops for the reload: stopping withdraws its
+        /// endpoints, which would otherwise delete the file.
+        /// </summary>
+        internal static void Release()
+        {
+            lock (s_Lock)
+            {
+                s_File?.Release();
                 s_File = null;
             }
         }

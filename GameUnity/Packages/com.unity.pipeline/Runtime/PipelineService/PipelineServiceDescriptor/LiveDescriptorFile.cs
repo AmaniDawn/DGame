@@ -17,6 +17,7 @@ namespace Unity.Pipeline
     /// <remarks>
     /// <b>Lifespan.</b> The file exists only while an endpoint is registered: it is rewritten on every
     /// registry change and heartbeat, and deleted when the set empties and on <see cref="Dispose"/>.
+    /// <see cref="Release"/> stops publishing but keeps it, for a domain reload.
     /// Deleting leaves alone a file whose <c>pid</c> is another process that is still running: two
     /// Players started from the same folder share one path, and the one without a server must not
     /// withdraw the other's.
@@ -100,19 +101,16 @@ namespace Unity.Pipeline
         }
 
         /// <summary>Stops publishing and deletes the file, unless another running process has taken it over. Nothing writes it afterwards.</summary>
-        public void Dispose()
-        {
-            lock (m_Lock)
-            {
-                if (m_Disposed)
-                    return;
-                m_Disposed = true;
-                DeleteUnlessLive();
-            }
+        public void Dispose() => Stop(keepFile: false);
 
-            m_Registry.OnChange -= OnEndpointsChanged;
-            m_HeartbeatTimer.Dispose();
-        }
+        /// <summary>
+        /// Stops publishing but keeps the file for the next publisher to replace: an Editor's domain
+        /// reload, where the HTTP server comes back on the same port. The file is rewritten once with a
+        /// fresh heartbeat and only the <c>http</c> endpoints, so clients keep finding the Editor and
+        /// retry until it answers. Endpoints withdrawn afterwards no longer delete it, and nothing writes
+        /// it afterwards. With no <c>http</c> endpoint advertised, deletes the file as <see cref="Dispose"/> does.
+        /// </summary>
+        public void Release() => Stop(keepFile: true);
 
         /// <summary>The descriptor's JSON. Pure, so the format can be tested on its own.</summary>
         /// <param name="identity">The host's fixed fields. Not modified.</param>
@@ -159,6 +157,37 @@ namespace Unity.Pipeline
 
         bool m_Disposed;
 
+        void Stop(bool keepFile)
+        {
+            lock (m_Lock)
+            {
+                if (m_Disposed)
+                    return;
+                m_Disposed = true;
+                // Only the http endpoints are kept: the next server takes the same http port back,
+                // while any other may come back elsewhere, and another process may take its port
+                // meanwhile. With no http endpoint the file would read as no instance (port 0), so
+                // it goes, as on Dispose.
+                if (keepFile)
+                {
+                    var http = new List<PipelineServiceEndpoint>();
+                    foreach (var e in m_Endpoints)
+                    {
+                        if (e.GetConnectionType() == "http")
+                            http.Add(e);
+                    }
+                    m_Endpoints = http;
+                }
+                if (keepFile && m_Endpoints.Count > 0)
+                    WriteFile();
+                else
+                    DeleteUnlessLive();
+            }
+
+            m_Registry.OnChange -= OnEndpointsChanged;
+            m_HeartbeatTimer.Dispose();
+        }
+
         void OnEndpointsChanged()
         {
             lock (m_Lock)
@@ -185,6 +214,9 @@ namespace Unity.Pipeline
             }
         }
 
+        // The last write failure logged, so a heartbeat that keeps failing the same way logs it once.
+        string m_LastWriteError;
+
         void WriteFile()
         {
             try
@@ -192,18 +224,23 @@ namespace Unity.Pipeline
                 var created = !File.Exists(m_FilePath);
                 var descriptor = BuildDescriptor(m_Identity, m_Endpoints, m_GetEvalToken(), DateTime.UtcNow);
                 SecureFile.WriteAllText(m_FilePath, descriptor.ToString(Formatting.Indented));
+                m_LastWriteError = null;
 
                 // connectivity.md points Player users to this line.
                 if (created)
-                    System.Console.WriteLine($"Pipeline: Descriptor written to {m_FilePath}");
+                    PipelineLogFile.Write($"Descriptor written to {m_FilePath}");
             }
             catch (Exception ex)
             {
+                if (ex.Message == m_LastWriteError)
+                    return;
+                m_LastWriteError = ex.Message;
+
                 // Without a descriptor on disk, clients can't discover or authenticate to this instance.
                 if (File.Exists(m_FilePath))
-                    Debug.LogWarning($"Pipeline: Failed to refresh descriptor '{m_FilePath}': {ex.Message}");
+                    PipelineLog.Warning($"Failed to refresh descriptor '{m_FilePath}': {ex.Message}");
                 else
-                    Debug.LogError($"Pipeline: Descriptor '{m_FilePath}' was not written, so clients can't connect: {ex.Message} " +
+                    PipelineLog.Error($"Descriptor '{m_FilePath}' was not written, so clients can't connect: {ex.Message} " +
                         "Check that the current user can change permissions on files in that folder.");
             }
         }

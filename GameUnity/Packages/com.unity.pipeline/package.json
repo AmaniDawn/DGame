@@ -1,7 +1,7 @@
 {
   "name": "com.unity.pipeline",
   "displayName": "Unity Pipeline",
-  "version": "1.0.1",
+  "version": "1.2.0",
   "unity": "2022.3",
   "category": "Pipeline",
   "description": "This package allows application (cli, agent or other) to connect to the editor or a running game and execute commands (build, run_tests, play/pause, methodreload)",
@@ -12,7 +12,7 @@
     "methodreload"
   ],
   "dependencies": {
-    "com.unity.test-framework": "1.1.33",
+    "com.unity.modules.imgui": "1.0.0",
     "com.unity.modules.jsonserialize": "1.0.0",
     "com.unity.nuget.newtonsoft-json": "3.0.2",
     "com.unity.nuget.mono-cecil": "1.11.6",
@@ -23,12 +23,12 @@
     "com.unity.pipeline.tests": "0.0.0"
   },
   "repository": {
-    "revision": "512189c9769c868ce266139406f42112088a2673",
+    "revision": "e645a8185382b277d45f9e1baed3a54184855cad",
     "type": "git",
     "url": "https://github.cds.internal.unity3d.com/unity/com.unity.pipeline.git"
   },
-  "documentationUrl": "https://docs.unity3d.com/Packages/com.unity.pipeline@1.0/manual/index.html",
+  "documentationUrl": "https://docs.unity3d.com/Packages/com.unity.pipeline@1.2/manual/index.html",
   "_upm": {
-    "changelog": "### Fixed\n\n- [UUM-161354] When using the set_auto_tick command, we ensure to trigger delayCall at the same rate a unity in the foreground would do."
+    "changelog": "### Added\n\n- [AUTHAPI-156] A Report command failures page: what a command's errors say, and where it catches exceptions.\n- [UUM-157630] The Editor and Player advertise the `instanceId.string` capability.\n- [UUM-164273] `runtime simulate_pointer` returns `Hits`, what the event reaches, and warns when a click reaches nothing.\n- [UUM-164273] `capture game_view` reports the Game view's size as `gameViewWidth` and `gameViewHeight`.\n- [UUM-165429] `build activate_profile` command, which activates a Build Profile without building.\n- Support for glTFast 7 in the glTF-Binary previews, alongside glTFast 6.\n\n### Changed\n\n- [AUTHAPI-237] The `unity-pipeline` skill steers agents to the Input System and says how to fix an Input Manager-only project.\n- [DOCATT-11520] The Connectivity content is split into concept, task, and reference pages that follow the documentation style guide.\n- [UUM-157630] Command results give an object's `instanceId` as a decimal string on every Unity version, not a number.\n- [UUM-163293] Without `auto-import`, a `script eval` error for a type, name or extension method that is not found names the namespace that declares it.\n- [UUM-165429] `build create_profile` with confirm keeps the profile's scenes and scripting defines; a same-platform overwrite changes nothing.\n- [AUTHAPI-202] Breaking: Unity.Pipeline.IlInterpreter and Unity.Pipeline.ScenePreview are no longer auto-referenced; scripts that use them need an assembly definition that references them.\n- [AUTHAPI-202] Breaking: com.unity.test-framework is no longer a dependency; the test commands need it in the project.\n\n### Removed\n\n- [AUTHAPI-124] Settings from Pipeline 0.x are no longer migrated; upgrade a 0.x project through 1.0.x or 1.1.x first. A leftover EditorPipelineManager.asset now shows as a missing script.\n\n### Fixed\n\n- [UUM-164276] --json, --verbose and --omit-nulls take a following true or false instead of passing it to the command, and --json=… no longer reaches a parameter named json.\n- [UUM-165428] `console get` no longer lists compile errors and warnings that a later compile removed from the Console.\n- [UUM-164453] Field labels on the Pipeline Editor settings page are no longer cut off.\n- [UUM-165427] `script recompile_status` lists assembly definition errors that stop a compile, with their file.\n- [UUM-165421] A second PlayMode test run without a domain reload no longer finds 0 tests.\n- [UUM-163290] `settings.* set` with `dry-run` lists the changes it would make, in a new `changes` field.\n- [UUM-163296] Docs no longer tell users to test commands with CommandRun, which isn't shipped.\n- [UUM-157058] A `hierarchyPath` now resolves to an object in the prefab open in Prefab Mode, and `gameobject find` lists its contents.\n- [UUM-163280] `test run` refuses an asynchronous run whose filter matches no test, as it does a synchronous one.\n- [UUM-165419] `--format tsv` warns when it leaves out a field that holds an object or a list.\n- [UUM-163291] Command listings name the keys of structured arguments such as `settings`, and an unknown key names the accepted ones.\n- [UUM-165423] `build run` without `options` follows the Development Build, Script Debugging and Autoconnect Profiler settings.\n- [UUM-165426] `job batch` warns and names the operations whose results it truncated.\n- [UUM-163298] Unity.Pipeline.Attributes.dll is left out of a Player build when no assembly in it references it.\n- [UUM-157630] JSON readers no longer round an object's `instanceId` above 2^53 in command results.\n- [UUM-163169] Device development players no longer start the runtime server or write its port file.\n- [UUM-164274] `component set_field` and `component get_fields` support whole Vector2Int, Vector3Int, RectInt, BoundsInt, LayerMask, RenderingLayerMask, Hash128 and char values.\n- [UUM-165420] `job batch` lists the `result-fields` paths and keys that select nothing, and warns about them.\n- [UUM-164277] The `build run` error for an untitled open scene with no scene list says to save the scene.\n- [DCME-1566] Reloaded `[MethodReload]` methods that return an enum return the enum, "
   }
 }

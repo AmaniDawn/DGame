@@ -66,32 +66,15 @@ namespace Unity.Pipeline.Models
         [JsonProperty("timeout")]
         public int? Timeout { get; set; }
 
-        /// <summary>
-        /// Opt into the full response envelope. When false (default) the server returns a lean,
-        /// token-efficient reply — compact JSON, the envelope's own null keys omitted, and the
-        /// always-on metadata (executedAt, command, executionTimeMs) dropped; the command's
-        /// result payload keeps explicit nulls (see <see cref="OmitNulls"/>). Set true to get
-        /// every envelope field back for debugging/correlation. (AUTHAPI-21)
-        /// </summary>
+        /// <summary>Returns the full response envelope instead of the lean default.</summary>
         [JsonProperty("verbose")]
         public bool Verbose { get; set; }
 
-        /// <summary>
-        /// When true, drop null keys from the whole reply INCLUDING the command's result payload.
-        /// Off by default: an absent payload key would otherwise be indistinguishable from a
-        /// nonexistent or misspelled one. Opt in when the result schema is already known and the
-        /// nulls are pure bytes — e.g. bulk list reads where a null column repeats per item.
-        /// Orthogonal to <see cref="Verbose"/> (envelope metadata). (AUTHAPI-21)
-        /// </summary>
+        /// <summary>Drops null keys from the whole reply, including the result payload.</summary>
         [JsonProperty("omitNulls")]
         public bool OmitNulls { get; set; }
 
-        /// <summary>
-        /// When true, run the command as a detached job (CLI-335): the response returns a job
-        /// id immediately and the client collects the result later via GET /api/job?id=…,
-        /// surviving its own HTTP timeout. Execution still queues through the server's
-        /// one-command-at-a-time exec gate.
-        /// </summary>
+        /// <summary>Runs the command as a detached job, collected later via GET /api/job.</summary>
         [JsonProperty("job")]
         public bool Job { get; set; }
 

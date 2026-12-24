@@ -1,3 +1,5 @@
+// Local desktop workflows only: device players never carry the runtime server.
+#if UNITY_EDITOR || UNITY_STANDALONE
 using System;
 using Unity.Pipeline.Config;
 using Unity.Pipeline.Security;
@@ -46,3 +48,4 @@ namespace Unity.Pipeline
         }
     }
 }
+#endif

@@ -137,7 +137,7 @@ namespace Unity.Pipeline.ScenePreview
                 if (!m_ContentFile.UnloadAsync().WaitForCompletion(k_UnloadTimeoutMs))
                 {
                     // Unmounting under a content file that is still loaded or loading is unsafe; leaking the mount is not.
-                    Debug.LogError($"Scene Preview: '{m_ArchivePath}' did not unload within {k_UnloadTimeoutMs} ms, so it stays mounted. " +
+                    Debug.LogFormat(LogType.Error, LogOption.NoStacktrace, null, "{0}", $"Scene Preview: '{m_ArchivePath}' did not unload within {k_UnloadTimeoutMs} ms, so it stays mounted. " +
                         "Destroy every object instantiated from it, and let its load finish, before disposing the loader.");
                     return;
                 }

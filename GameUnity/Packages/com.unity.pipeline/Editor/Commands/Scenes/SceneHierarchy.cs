@@ -36,7 +36,11 @@ namespace Unity.Pipeline.Editor.Commands.Scenes
         [JsonProperty("isActive")]
         public bool IsActive { get; set; }
 
-        /// <summary>Root GameObjects of the scene, each with their descendants.</summary>
+        /// <summary>Path of the prefab asset holding <see cref="Roots"/>, when they come from one rather than a scene.</summary>
+        [JsonProperty("assetPath", NullValueHandling = NullValueHandling.Ignore)]
+        public string AssetPath { get; set; }
+
+        /// <summary>Root GameObjects of the scene, or the requested root alone, each with their descendants.</summary>
         [JsonProperty("roots")]
         public List<SceneHierarchyNode> Roots { get; set; } = new List<SceneHierarchyNode>();
     }
@@ -71,9 +75,13 @@ namespace Unity.Pipeline.Editor.Commands.Scenes
         [JsonProperty("activeSelf")]
         public bool ActiveSelf { get; set; }
 
-        /// <summary>Component type names attached to this GameObject (e.g. "Transform", "Camera").</summary>
-        [JsonProperty("components")]
-        public List<string> Components { get; set; } = new List<string>();
+        /// <summary>Component type names attached to this GameObject (e.g. "Transform", "Camera"), unless left out by the caller.</summary>
+        [JsonProperty("components", NullValueHandling = NullValueHandling.Ignore)]
+        public List<string> Components { get; set; }
+
+        /// <summary>Number of children, given only when the depth limit leaves them out.</summary>
+        [JsonProperty("childCount", NullValueHandling = NullValueHandling.Ignore)]
+        public int? ChildCount { get; set; }
 
         /// <summary>Child nodes.</summary>
         [JsonProperty("children")]

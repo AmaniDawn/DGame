@@ -53,6 +53,12 @@ namespace Unity.Pipeline.Commands
         /// </summary>
         public CommandEffect Effect { get; }
 
+        /// <summary>Whether the command can start a domain reload after it replies.</summary>
+        internal bool MayReloadDomain { get; }
+
+        /// <summary>Whether Undo can take back every change the command makes: declared, or read-only.</summary>
+        internal bool Revertible { get; }
+
         /// <summary>
         /// Hierarchical tags used to group and browse commands (path-style, '/'-separated).
         /// Empty for untagged commands; never null.
@@ -119,10 +125,12 @@ namespace Unity.Pipeline.Commands
         /// <inheritdoc cref="CommandInfo(string, string, bool, MethodInfo, IReadOnlyList{CommandParameterInfo}, IReadOnlyList{string}, string, object, string)"/>
         /// <param name="immediate">Whether the command runs at once, outside the queue.</param>
         /// <param name="effect">What running the command does.</param>
+        /// <param name="mayReloadDomain">Whether the command can start a domain reload after it replies.</param>
+        /// <param name="revertible">Whether the command declares that Undo can take back its changes.</param>
         internal CommandInfo(string name, string description, bool mainThreadRequired, bool immediate,
             MethodInfo method, IReadOnlyList<CommandParameterInfo> parameters,
             IReadOnlyList<string> tags = null, string package = null, object target = null, string group = null,
-            CommandEffect effect = CommandEffect.Unspecified)
+            CommandEffect effect = CommandEffect.Unspecified, bool mayReloadDomain = false, bool revertible = false)
         {
             Name = name ?? throw new ArgumentNullException(nameof(name));
             Group = group;
@@ -138,6 +146,8 @@ namespace Unity.Pipeline.Commands
             ContextParameterIndex = CommandSignature.ContextParameterIndex(method);
             ReturnsExitCode = CommandSignature.ReturnsExitCode(method);
             Effect = effect;
+            MayReloadDomain = mayReloadDomain;
+            Revertible = revertible || effect == CommandEffect.ReadOnly;
         }
 
         /// <summary>

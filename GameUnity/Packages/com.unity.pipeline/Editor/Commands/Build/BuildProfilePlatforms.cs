@@ -1,7 +1,6 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
-using System.Linq;
 using System.Reflection;
 using System.Runtime.ExceptionServices;
 using Unity.Pipeline.Commands;
@@ -13,26 +12,8 @@ using Unity.Scripting.LifecycleManagement;
 namespace Unity.Pipeline.Editor.Commands.Build
 {
     /// <summary>
-    /// Reflection shim over the Unity 6 Build Profile <em>platform</em> API
-    /// (<c>UnityEditor.Build.Profile.BuildProfileModuleUtil</c>, which is internal). Backs
-    /// <c>list_build_platforms</c> and the platform resolution and asset creation used by
-    /// <c>create_build_profile</c> (AUTHAPI-82).
-    /// <para>
-    /// A Build Profile platform is <em>not</em> the same thing as a <c>BuildTarget</c>: several platforms can
-    /// share one target. Meta Quest, Android XR and plain Android all report <c>BuildTarget.Android</c>, and
-    /// the first two are <em>derived</em> platforms. That is why platforms are identified by id and why
-    /// <see cref="TryResolve"/> prefers an exact id or display name over a target name.
-    /// </para>
-    /// <para>
-    /// The platform id's <em>type</em> differs by version: a <c>string</c> on 6000.0, a <c>UnityEditor.GUID</c>
-    /// from 6000.3. It is read from what <c>FindAllViewablePlatforms</c> returns, every member is looked up
-    /// with that parameter type, and ids travel as their string form. Nothing here names
-    /// <c>UnityEditor.GUID</c> at compile time.
-    /// </para>
-    /// <para>
-    /// The cached reflection handles are resolved lazily rather than in a static initializer, so a statics
-    /// cleanup on domain reload degrades to a re-resolve instead of permanently emptying the shim.
-    /// </para>
+    /// Reflection shim over the internal Build Profile platform API. The platform id is a string on 6000.0
+    /// and a GUID from 6000.3, so ids travel as strings and handles resolve lazily.
     /// </summary>
 #if UNITY_6000_5_OR_NEWER
     [NoAutoStaticsCleanup]
@@ -78,8 +59,10 @@ namespace Unity.Pipeline.Editor.Commands.Build
         static MethodInfo ById(Type owner, string name) =>
             owner == null || IdType == null ? null : owner.GetMethod(name, AnyStatic, null, new[] { IdType }, null);
 
+        static Type FirstOrNull(Type[] types) => types.Length > 0 ? types[0] : null;
+
         static Type ElementType(Type listType) =>
-            listType != null && listType.IsGenericType ? listType.GetGenericArguments().FirstOrDefault() : null;
+            listType != null && listType.IsGenericType ? FirstOrNull(listType.GetGenericArguments()) : null;
 
         /// <summary>How missing members are named: with the id type this editor uses, where known.</summary>
         static string IdName => IdType?.Name ?? "id";
@@ -163,10 +146,25 @@ namespace Unity.Pipeline.Editor.Commands.Build
             foreach (var id in ViewablePlatformIds())
                 platforms.Add(Describe(id));
 
-            return platforms
-                .OrderBy(p => p.BuildTarget, StringComparer.Ordinal)
-                .ThenBy(p => p.DisplayName, StringComparer.Ordinal)
-                .ToList();
+            // Insertion sort: stable, so platforms that compare equal keep their discovery order.
+            for (int i = 1; i < platforms.Count; i++)
+            {
+                var item = platforms[i];
+                int j = i - 1;
+                while (j >= 0 && ComparePlatforms(platforms[j], item) > 0)
+                {
+                    platforms[j + 1] = platforms[j];
+                    j--;
+                }
+                platforms[j + 1] = item;
+            }
+            return platforms;
+        }
+
+        static int ComparePlatforms(BuildPlatformInfo a, BuildPlatformInfo b)
+        {
+            int byTarget = StringComparer.Ordinal.Compare(a.BuildTarget, b.BuildTarget);
+            return byTarget != 0 ? byTarget : StringComparer.Ordinal.Compare(a.DisplayName, b.DisplayName);
         }
 
         /// <summary>
@@ -192,39 +190,37 @@ namespace Unity.Pipeline.Editor.Commands.Build
             var query = platform.Trim();
             var all = List();
 
-            resolved = all.FirstOrDefault(p => string.Equals(p.Id, query, StringComparison.OrdinalIgnoreCase))
-                ?? all.FirstOrDefault(p => string.Equals(p.DisplayName, query, StringComparison.OrdinalIgnoreCase));
+            resolved = all.Find(p => string.Equals(p.Id, query, StringComparison.OrdinalIgnoreCase))
+                ?? all.Find(p => string.Equals(p.DisplayName, query, StringComparison.OrdinalIgnoreCase));
 
             if (resolved == null)
             {
                 // Fall back to the BuildTarget name. Derived platforms (Meta Quest, Android XR) are excluded
                 // so that an unqualified target name always resolves to the base platform.
-                var byTarget = all
-                    .Where(p => !p.IsDerived && string.Equals(p.BuildTarget, query, StringComparison.OrdinalIgnoreCase))
-                    .ToList();
+                var byTarget = all.FindAll(p =>
+                    !p.IsDerived && string.Equals(p.BuildTarget, query, StringComparison.OrdinalIgnoreCase));
 
                 if (byTarget.Count > 1 && !string.IsNullOrWhiteSpace(subtarget))
                 {
-                    byTarget = byTarget
-                        .Where(p => string.Equals(p.Subtarget, subtarget.Trim(), StringComparison.OrdinalIgnoreCase))
-                        .ToList();
+                    byTarget = byTarget.FindAll(p =>
+                        string.Equals(p.Subtarget, subtarget.Trim(), StringComparison.OrdinalIgnoreCase));
                 }
 
                 if (byTarget.Count > 1)
                 {
-                    error = $"Platform '{platform}' is ambiguous — it matches {string.Join(", ", byTarget.Select(p => $"'{p.DisplayName}'"))}. " +
+                    error = $"Platform '{platform}' is ambiguous — it matches {string.Join(", ", byTarget.ConvertAll(p => $"'{p.DisplayName}'"))}. " +
                             "Pass the exact display name or platform id, or set 'subtarget' to Player or Server.";
                     return false;
                 }
 
-                resolved = byTarget.FirstOrDefault();
+                resolved = byTarget.Count > 0 ? byTarget[0] : null;
             }
 
             if (resolved == null)
             {
                 // Name the installed platforms — the ones a profile can actually be created for — and point
                 // at showAll for the rest, rather than listing every known platform here.
-                var installed = all.Where(p => p.IsInstalled).Select(p => $"'{p.DisplayName}'").ToList();
+                var installed = all.FindAll(p => p.IsInstalled).ConvertAll(p => $"'{p.DisplayName}'");
                 error = $"Unknown platform '{platform}'. Installed platforms: " +
                         (installed.Count > 0 ? string.Join(", ", installed) : "none") +
                         ". Call " + CommandNames.BuildListPlatforms + " with show-all=true to see every known platform.";
@@ -271,7 +267,7 @@ namespace Unity.Pipeline.Editor.Commands.Build
                 return false;
             }
 
-            var sibling = all.FirstOrDefault(p =>
+            var sibling = all.Find(p =>
                 string.Equals(p.BuildTarget, resolved.BuildTarget, StringComparison.OrdinalIgnoreCase) &&
                 string.Equals(p.Subtarget, requested, StringComparison.OrdinalIgnoreCase));
 
@@ -301,8 +297,8 @@ namespace Unity.Pipeline.Editor.Commands.Build
             // Checked here rather than left to Unity: 6000.3 rejects an unknown id, but 6000.0 accepts it and
             // writes a profile for a platform that does not exist — which an overwrite would then copy onto the
             // profile it was replacing. The commands only pass ids from List(), but the shim does not rely on it.
-            if (platform == null || !ViewablePlatformIds().Any(id => string.Equals(id.ToString(), platform.Id, StringComparison.OrdinalIgnoreCase)))
-                throw new ArgumentException(
+            if (platform == null || !IsViewablePlatformId(platform.Id))
+                throw new InvalidUsageException(
                     $"'{platform?.Id}' is not a platform this editor knows, so no Build Profile can be created for it. " +
                     "Call " + CommandNames.BuildListPlatforms + " with show-all=true for the valid platform ids.");
 
@@ -321,6 +317,16 @@ namespace Unity.Pipeline.Editor.Commands.Build
         // ---- Reflection plumbing ---------------------------------------------------------------
 
         /// <summary>The platform ids, as the id objects this editor's API takes (a string or a GUID).</summary>
+        static bool IsViewablePlatformId(string platformId)
+        {
+            foreach (var id in ViewablePlatformIds())
+            {
+                if (string.Equals(id.ToString(), platformId, StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+            return false;
+        }
+
         static IEnumerable<object> ViewablePlatformIds()
         {
             var find = FindAllViewablePlatforms;

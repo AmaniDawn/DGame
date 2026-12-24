@@ -1,7 +1,7 @@
 // Roslyn — the bundled UnityPipeline.Microsoft.CodeAnalysis* plugins — ships only to the Editor and
-// desktop players (Runtime/Plugins/CodeAnalysis/*.dll.meta), so mobile/console players compile this
+// Mono desktop players (Runtime/Plugins/CodeAnalysis/*.dll.meta), so mobile, console and IL2CPP players compile this
 // file out. The dotnet harnesses (IlInterpreter/BundledRoslyn.props) define PIPELINE_HAS_ROSLYN.
-#if UNITY_EDITOR || UNITY_STANDALONE || PIPELINE_HAS_ROSLYN
+#if UNITY_EDITOR || (UNITY_STANDALONE && !ENABLE_IL2CPP) || PIPELINE_HAS_ROSLYN
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -19,22 +19,8 @@ using Unity.Scripting.LifecycleManagement;
 namespace Unity.Pipeline.MethodReload
 {
     /// <summary>
-    /// Per-method snapshot of a reloadable file's last-compiled source, so a reload can skip
-    /// methods whose bodies still match the code the target already runs compiled. Without this,
-    /// every save re-registers an interpreter override for every [MethodReload] method in the file,
-    /// and methods the user never touched pay the interpreter's per-call cost.
-    ///
-    /// A baseline is captured per (file, preprocessor symbols) pair — the same file diffs
-    /// differently under editor and player defines. For each [MethodReload] method it stores a hash
-    /// of the declaration's token stream (trivia excluded, so whitespace and comment edits don't
-    /// count as changes), plus one context hash over the rest of the file with all executable
-    /// bodies removed. A context change (fields, consts, signatures, usings) conservatively marks
-    /// every method changed: an override compiles against the current file, so same-file
-    /// declaration edits can shift an untouched body's meaning.
-    ///
-    /// Owned by whoever knows when disk matches the compiled state (the editor watch); with no
-    /// baseline captured, classification returns null and reloads behave as before. The store is
-    /// static, so the editor persists/restores it across domain reloads itself.
+    /// Per-method source hashes from a file's last compile, so a reload skips unchanged methods. A change
+    /// outside method bodies marks every method changed.
     /// </summary>
 #if UNITY_6000_5_OR_NEWER
     [NoAutoStaticsCleanup]

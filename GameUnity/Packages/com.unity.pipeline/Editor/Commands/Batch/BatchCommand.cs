@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
@@ -16,40 +15,8 @@ using Unity.Scripting.LifecycleManagement;
 namespace Unity.Pipeline.Editor.Commands.Batch
 {
     /// <summary>
-    /// The <c>batch</c> command (AUTHAPI-27): transactional multi-operation execution with cross-op
-    /// result references, atomic Undo, and dry-run.
-    ///
-    /// <para>WHY it exists: a "create → add components → wire fields" job is otherwise 10–90 sequential
-    /// calls at ~0.8s each, and <c>eval</c> — the only alternative today — leaves partial state when it
-    /// throws mid-way, which is unacceptable on user-owned scenes. <c>batch</c> collapses the round
-    /// trips AND adds what eval structurally lacks: atomicity/rollback, dry-run validation, and
-    /// cross-step references.</para>
-    ///
-    /// <para>Scope guard (epic AUTHAPI-24 design principle): batch is transactional object CRUD with
-    /// references. It deliberately has NO <c>invoke</c>/loop/conditional op types — that path reinvents
-    /// eval inside JSON and collapses the auditability story. Arbitrary logic belongs in
-    /// <c>run_script</c> (code as files on disk), not here.</para>
-    ///
-    /// <para>Dispatch reuse: each sub-operation runs through
-    /// <see cref="CommandExecutionContext.DispatchOnMainThread"/>, the exact parameter
-    /// extraction / required-validation / reflection-invoke path <c>/api/exec</c> uses, so every per-op
-    /// result is shaped identically to running that command standalone.</para>
-    ///
-    /// <para>Atomicity: the whole batch runs inside one <see cref="AuthoringUndoScope"/>, so all ops
-    /// (each of which registers its own Undo operations) collapse into a single Editor Undo step. When
-    /// <c>transactional</c> (the default) and an op fails under <c>on-error=abort</c>, every applied op
-    /// is reverted with <see cref="Undo.RevertAllDownToGroup(int)"/> — the scene returns to its
-    /// pre-batch state and there is nothing left on the Undo stack. Rollback is only real for
-    /// Undo-tracked mutations, which is why commands that mutate state OUTSIDE the Undo system
-    /// (<see cref="m_NonRevertibleCommands"/>) are rejected in a transactional batch — see that field's
-    /// doc for the v1 caveat.</para>
-    ///
-    /// <para>Timing: the batch executes in a single main-thread turn (no frame-spanning), so the
-    /// Editor UI is frozen for its duration. <c>timeout</c> is the cooperative bound on that
-    /// freeze: the elapsed time is checked before each operation after the first, and when the timeout
-    /// is about to run out the remaining ops are skipped and a transactional batch rolls back. Long batches
-    /// should be submitted as detached jobs (<c>"job": true</c>) — cancellation is checked between
-    /// ops, and per-op progress is reported via <see cref="Unity.Pipeline.CliProgress"/>.</para>
+    /// Rollback reverts only Undo-tracked mutations, so a transactional batch rejects any command that
+    /// isn't <see cref="CommandInfo.Revertible"/>. Runs in one main-thread turn; <c>timeout</c> bounds the freeze.
     /// </summary>
 #if UNITY_6000_5_OR_NEWER
     [NoAutoStaticsCleanup]
@@ -114,66 +81,12 @@ namespace Unity.Pipeline.Editor.Commands.Batch
         /// <summary>
         /// Commands that CLEAR the Editor Undo stack, destroying the batch's ability to revert any
         /// prior operation. Always rejected inside a batch (even with <c>transactional=false</c> the
-        /// single-Undo-step contract would silently break).
-        ///
-        /// <para>V1 CAVEAT: like <see cref="m_NonRevertibleCommands"/> below, this is a curated list —
-        /// any new command that clears or truncates the Undo stack must be added here, or it will
-        /// silently break the revert-integrity contract. The durable fix is command-site metadata
-        /// (<c>[CliGroupCommand(Revertible = ...)]</c>).</para>
+        /// single-Undo-step contract would silently break). A curated list: a new command that clears
+        /// the Undo stack must be added here.
         /// </summary>
         private static readonly HashSet<string> m_UndoStackWipingCommands = new HashSet<string>(StringComparer.Ordinal)
         {
             CommandNames.SceneOpen, CommandNames.SceneCreate
-        };
-
-        /// <summary>
-        /// Commands whose mutations live OUTSIDE the Editor Undo system — asset/file writes
-        /// (AssetDatabase / File IO), scene saves, Build Settings, project settings — so
-        /// <see cref="Undo.RevertAllDownToGroup(int)"/> cannot roll them back. In a transactional
-        /// batch they are rejected (<c>not_batchable_transactional</c>): allowing them would make
-        /// <c>reverted: true</c> a lie. With <c>transactional=false</c> they run, and their per-op
-        /// result reports <c>revertible: false</c>.
-        ///
-        /// <para>V1 CAVEAT: this is a curated list, assembled by auditing each command's
-        /// implementation (AssetDatabase.SaveAssets / File writes / settings assets). The durable fix
-        /// is a <c>[CliGroupCommand(Revertible = ...)]</c> metadata flag declared at the command site so
-        /// new commands can't silently fall through; until then, new non-Undo-tracked commands must
-        /// be added here.</para>
-        /// </summary>
-        private static readonly HashSet<string> m_NonRevertibleCommands = new HashSet<string>(StringComparer.Ordinal)
-        {
-            // Assets & files (AssetDatabase ops / direct file IO).
-            CommandNames.AssetCreate, CommandNames.AssetImport, CommandNames.AssetMove, CommandNames.AssetCopy, CommandNames.AssetRename, CommandNames.AssetDelete,
-            CommandNames.AssetCreateFolder, CommandNames.AssetSetImportSettings, CommandNames.AssetWriteText, CommandNames.ScriptCreate,
-            // Prefab ASSET writes (scene-side prefab ops — instantiate/unpack/revert overrides — are
-            // Undo-tracked and stay batchable).
-            CommandNames.PrefabCreate, CommandNames.PrefabCreateVariant, CommandNames.PrefabApplyOverrides, CommandNames.PrefabSaveContents,
-            // Scene persistence and Build Settings scene list.
-            CommandNames.SceneSave, CommandNames.EditorSaveAll, CommandNames.SceneAddToBuild, CommandNames.SceneRemoveFromBuild, CommandNames.BuildSetSettings,
-            // Project settings (their own descriptions say "Not undoable via Ctrl+Z").
-            CommandNames.SettingsAudioSet, CommandNames.SettingsGraphicsSet, CommandNames.SettingsInputSet, CommandNames.LightingSetSettings,
-            CommandNames.NavmeshSetSettings, CommandNames.SettingsPhysicsSet, CommandNames.SettingsPlayerSet, CommandNames.SettingsQualitySet,
-            CommandNames.SettingsTagsLayersSet, CommandNames.SettingsTimeSet, CommandNames.AuthoringSetRoot,
-#if UNITY_6000_6_OR_NEWER
-            CommandNames.SettingsMultiplayerRolesSet,
-#endif
-            // Writes the Run In Background Player Setting and the Pipeline settings file (CLI-1432).
-            CommandNames.EditorPlaymodeSetRunInBackground,
-            // Animation / Animator / Timeline commands persist their asset with AssetDatabase.SaveAssets.
-            CommandNames.AnimationClipCreate, CommandNames.AnimationClipSetCurve, CommandNames.AnimationClipRemoveCurve,
-            CommandNames.AnimationAnimatorCreateController, CommandNames.AnimationAnimatorAddLayer, CommandNames.AnimationAnimatorAddParameter,
-            CommandNames.AnimationAnimatorAddState, CommandNames.AnimationAnimatorAddTransition,
-            CommandNames.AnimationTimelineCreate, CommandNames.AnimationTimelineAddTrack, CommandNames.AnimationTimelineAddClip,
-            // Persists the .mat asset with AssetDatabase.SaveAssetIfDirty (the in-memory change is
-            // Undo-recorded, but the disk write is not reverted by Undo).
-            CommandNames.MaterialSetProperties,
-            // Build Profile assets: create_build_profile writes through the AssetDatabase (and may change
-            // the active profile); edit_build_profile saves the asset like set_material_properties.
-            CommandNames.BuildCreateProfile, CommandNames.BuildSetProfile,
-            // Baking writes/deletes baked data on disk (GI / NavMesh / occlusion).
-            CommandNames.LightingBake, CommandNames.LightingClearBake,
-            CommandNames.NavmeshBake, CommandNames.NavmeshBakeSurfaces, CommandNames.NavmeshClearBake,
-            CommandNames.OcclusionBake, CommandNames.OcclusionClearBake
         };
 
         [CliGroupCommand(Group,
@@ -195,7 +108,7 @@ namespace Unity.Pipeline.Editor.Commands.Batch
             Effect = CommandEffect.Destructive)]
         internal static ExitCode Batch(CommandContext cmd,
             [CliArg("operations", "Ordered operations to run; each is { id?, command, params }, with command written as \"<group> <name>\" (e.g. \"gameobject create\"). Max 200.", Required = true)] List<BatchOperationInput> operations = null,
-            [CliArg("transactional", "Group all ops into one Undo step and revert every applied op if any op fails. Default true. Forced false when on-error=continue. Rejects commands whose mutations Undo cannot revert (asset/file/settings writes).")] bool transactional = true,
+            [CliArg("transactional", "Group all ops into one Undo step and revert every applied op if any op fails. Default true. Forced false when on-error=continue. Rejects commands that are neither ReadOnly nor declared Revertible, such as asset, file and settings writes.")] bool transactional = true,
             [CliArg("on-error", "abort (default): stop at the first failing op. continue: run every op, collecting per-op errors (forces transactional=false).")] string onError = "abort",
             [CliArg("dry-run", "Validate command names, parameters, reference topology and excluded commands without mutating anything.")] bool dryRun = false,
             [CliArg("result-fields", "Optional per-op result projection: map of op id-or-index -> array of result field paths to keep (context economy).")] JObject resultFields = null,
@@ -219,17 +132,17 @@ namespace Unity.Pipeline.Editor.Commands.Batch
                 return ExitCode.InvalidUsage;
             }
 
-            // "continue" collects per-op errors and applies the independent ops, so it cannot also
-            // promise an all-or-nothing rollback — it forces transactional off (per the ticket).
+            // "continue" cannot promise an all-or-nothing rollback, so it forces transactional off.
             var effectiveTransactional = transactional && onError != "continue";
 
             var idToIndex = BuildAndValidateIdIndex(operations);
 
             if (dryRun)
             {
-                var dry = DryRun(operations, idToIndex, effectiveTransactional, onError);
+                var dry = DryRun(operations, idToIndex, effectiveTransactional, onError, resultFields);
                 cmd.Result.Write(dry);
-                var invalid = dry.Results.Count(r => !r.Success);
+                WarnUnmatchedResultFieldKeys(cmd, dry);
+                var invalid = dry.Results.FindAll(r => !r.Success).Count;
                 if (invalid == 0)
                     return ExitCode.Success;
                 cmd.Log.Error($"{invalid} of {operations.Count} operation(s) failed validation; see each operation's error.");
@@ -243,15 +156,35 @@ namespace Unity.Pipeline.Editor.Commands.Batch
         }
 
         /// <summary>Why a batch stopped before its operations ran out, other than an operation failing.</summary>
-        private enum BatchAbort { None, Canceled, Timeout }
+        internal enum BatchAbort { None, Canceled, Timeout }
 
         /// <summary>
         /// Logs how an executed batch ended and returns its exit code: a cancelled batch is
         /// <see cref="ExitCode.Cancelled"/>, a timed-out one <see cref="ExitCode.TimedOut"/>, and any
-        /// operation that failed fails it.
+        /// operation that failed fails it. Operations whose result, output, log or error was cut, and
+        /// <c>result-fields</c> paths and keys that selected nothing, get a warning.
         /// </summary>
-        private static ExitCode Report(CommandContext cmd, BatchResult result, (BatchAbort kind, string reason) abort)
+        internal static ExitCode Report(CommandContext cmd, BatchResult result, (BatchAbort kind, string reason) abort)
         {
+            var truncated = new List<string>();
+            var unmatched = new List<string>();
+            for (var i = 0; i < result.Results.Count; i++)
+            {
+                var op = result.Results[i];
+                var name = $"{op.Id ?? i.ToString()} ({op.Command})";
+                if (op.ResultTruncated == true)
+                    truncated.Add(name);
+                if (op.UnmatchedResultFields != null)
+                    unmatched.Add($"{name}: {Quoted(op.UnmatchedResultFields)}");
+            }
+            if (truncated.Count > 0)
+                cmd.Log.Warning($"{truncated.Count} operation(s) had their result, output, log or error cut or replaced: " +
+                    $"{string.Join(", ", truncated)}.");
+            if (unmatched.Count > 0)
+                cmd.Log.Warning($"{unmatched.Count} operation(s) had result-fields paths that selected nothing in their result: " +
+                    $"{string.Join("; ", unmatched)}.");
+            WarnUnmatchedResultFieldKeys(cmd, result);
+
             var reverted = result.Reverted ? " Applied operations were reverted." : "";
             switch (abort.kind)
             {
@@ -264,7 +197,7 @@ namespace Unity.Pipeline.Editor.Commands.Batch
                     return ExitCode.TimedOut;
             }
 
-            var failed = result.Results.Where(r => !r.Success && r.Skipped != true).ToList();
+            var failed = result.Results.FindAll(r => !r.Success && r.Skipped != true);
             if (failed.Count == 0)
             {
                 cmd.Log.Info($"Applied {result.Applied} operation(s).");
@@ -284,6 +217,17 @@ namespace Unity.Pipeline.Editor.Commands.Batch
             return ExitCode.Failed;
         }
 
+        /// <summary>Logs a warning naming the batch's <c>result-fields</c> keys that select no operation, if any.</summary>
+        static void WarnUnmatchedResultFieldKeys(CommandContext cmd, BatchResult result)
+        {
+            var keys = result.UnmatchedResultFieldKeys;
+            if (keys != null)
+                cmd.Log.Warning($"{keys.Count} result-fields key(s) selected no operation: {Quoted(keys)}. A key selects an " +
+                    "operation by its id, or by its 0-based index when its id isn't a key.");
+        }
+
+        static string Quoted(List<string> items) => "'" + string.Join("', '", items) + "'";
+
         /// <summary>
         /// Validate operation ids (well-formed and unique when supplied) and build the id → index map
         /// used to resolve <c>"$id.field"</c> references.
@@ -295,17 +239,17 @@ namespace Unity.Pipeline.Editor.Commands.Batch
             {
                 var op = operations[i];
                 if (op == null)
-                    throw new ArgumentException($"batch operation at index {i} is null.");
+                    throw new InvalidUsageException($"batch operation at index {i} is null.");
                 if (op.Id == null)
                     continue;
                 if (!m_IdPattern.IsMatch(op.Id))
-                    throw new ArgumentException(
+                    throw new InvalidUsageException(
                         $"batch operation id '{op.Id}' (index {i}) is invalid: ids must match " +
                         "^[A-Za-z_][A-Za-z0-9_-]*$ (start with a letter or '_'; letters, digits, '_' or '-' " +
                         "after). Purely numeric ids would be ambiguous with 0-based index selectors in " +
                         "\"$<id-or-index>\" references, and '.' collides with the reference path separator.");
                 if (idToIndex.ContainsKey(op.Id))
-                    throw new ArgumentException(
+                    throw new InvalidUsageException(
                         $"batch operation id '{op.Id}' is used more than once; ids must be unique within a batch.");
                 idToIndex[op.Id] = i;
             }
@@ -327,7 +271,12 @@ namespace Unity.Pipeline.Editor.Commands.Batch
                 throw new InvalidOperationException(
                     CommandNames.JobBatch + " must run inside a pipeline server request (no active server on this thread).");
 
-            var result = new BatchResult { Transactional = transactional, OnError = onError };
+            var result = new BatchResult
+            {
+                Transactional = transactional,
+                OnError = onError,
+                UnmatchedResultFieldKeys = UnmatchedResultFieldKeys(resultFields, operations)
+            };
             var resultsByIndex = new JToken[operations.Count];
             var stoppedAt = -1;     // index of the op that failed under on-error=abort
             var skippedFrom = -1;   // first op never attempted because of a batch-level abort (timeout/cancel)
@@ -377,7 +326,7 @@ namespace Unity.Pipeline.Editor.Commands.Batch
                     try
                     {
                         var command = ResolveBatchable(op.Command, transactional);
-                        opResult.Revertible = !m_NonRevertibleCommands.Contains(command.FullName);
+                        opResult.Revertible = command.Revertible;
                         var resolvedParams = BatchReferenceResolver.Resolve(
                             op.Params, i, operations, idToIndex, resultsByIndex, result.Results);
 
@@ -386,8 +335,21 @@ namespace Unity.Pipeline.Editor.Commands.Batch
                         // gate is a one-way latch that never re-arms mid-session, and the batch
                         // holds the main thread for its entire turn — the Editor cannot transition
                         // into a busy state between two ops of the same batch.
-                        var run = context.DispatchOnMainThread(command, resolvedParams,
-                            PipelineTimeout.IsInfinite(timeout) ? timeout : timeout - stopwatch.Elapsed);
+                        AssetTargets.TakeSaved();
+                        AssetTargets.InTransactionalBatch = transactional;
+                        NestedRun run;
+                        try
+                        {
+                            run = context.DispatchOnMainThread(command, resolvedParams,
+                                PipelineTimeout.IsInfinite(timeout) ? timeout : timeout - stopwatch.Elapsed);
+                        }
+                        finally
+                        {
+                            AssetTargets.InTransactionalBatch = false;
+                        }
+                        // A command that is revertible on a scene object may have saved an asset instead.
+                        if (AssetTargets.TakeSaved())
+                            opResult.Revertible = false;
                         var raw = run.Value;
 
                         // Capture the result as a token for later references. A serialization failure
@@ -502,14 +464,15 @@ namespace Unity.Pipeline.Editor.Commands.Batch
         /// unknown/missing parameters, and reference topology (unknown/forward refs). Mutates nothing.
         /// </summary>
         private static BatchResult DryRun(List<BatchOperationInput> operations, Dictionary<string, int> idToIndex,
-            bool transactional, string onError)
+            bool transactional, string onError, JObject resultFields)
         {
             var result = new BatchResult
             {
                 DryRun = true,
                 Valid = true,
                 Transactional = transactional,
-                OnError = onError
+                OnError = onError,
+                UnmatchedResultFieldKeys = UnmatchedResultFieldKeys(resultFields, operations)
             };
             for (int i = 0; i < operations.Count; i++)
             {
@@ -520,8 +483,8 @@ namespace Unity.Pipeline.Editor.Commands.Batch
                 try
                 {
                     var command = ResolveBatchable(op.Command, transactional);
-                    opResult.Revertible = !m_NonRevertibleCommands.Contains(command.FullName);
-                    ValidateKnownParameters(command, op.Params);
+                    opResult.Revertible = command.Revertible;
+                    CommandLineBinder.ThrowIfUnknownParameters(command, op.Params);
                     ValidateRequiredParameters(command, op.Params);
                     BatchReferenceResolver.Validate(op.Params, i, operations, idToIndex);
                     opResult.Success = true; // would run
@@ -557,33 +520,33 @@ namespace Unity.Pipeline.Editor.Commands.Batch
             var name = command.FullName;
 
             if (IsExcluded(command.FullName))
-                throw new ArgumentException(
+                throw new InvalidUsageException(
                     $"Command '{name}' is not batchable (not_batchable): commands that build, switch platform, " +
                     "manage packages, control play mode, recompile, evaluate code, execute Editor menu items " +
                     "(which can open modal dialogs and wedge an unattended batch), or nest a batch are excluded.");
 
             if (m_UndoStackWipingCommands.Contains(command.FullName))
-                throw new ArgumentException(
+                throw new InvalidUsageException(
                     $"Command '{name}' is not batchable (not_batchable): it clears the Editor Undo stack, which " +
                     "would make every prior batch operation unrevertible. Call it standalone instead.");
 
             if (command.HasTagInSubtree(CommandInfo.RuntimeTag))
-                throw new ArgumentException(
+                throw new InvalidUsageException(
                     $"Command '{name}' is not batchable (not_batchable): it belongs to the Player command " +
                     $"surface (tagged '{CommandInfo.RuntimeTag}'); it cannot execute on this Editor server.");
 
             if (typeof(Task).IsAssignableFrom(command.Method.ReturnType))
-                throw new ArgumentException(
+                throw new InvalidUsageException(
                     $"Command '{name}' is not batchable (not_batchable): async commands cannot run inside a " +
                     "synchronous batch. They complete via EditorApplication.update callbacks, which cannot fire " +
                     "while the batch holds the main thread — the batch would deadlock the Editor. Call it " +
                     "standalone instead.");
 
-            if (transactional && m_NonRevertibleCommands.Contains(command.FullName))
-                throw new ArgumentException(
+            if (transactional && !command.Revertible)
+                throw new InvalidUsageException(
                     $"Command '{name}' is not batchable in a transactional batch (not_batchable_transactional): " +
-                    "it mutates state outside the Editor Undo system (asset/file/settings writes), so a rollback " +
-                    "could not revert it. Run the batch with transactional:false, or call the command standalone.");
+                    "it doesn't declare that Undo can revert its changes (Revertible), so the batch can't promise a rollback " +
+                    "reverts it. Run the batch with transactional:false, or call the command standalone.");
 
             return command;
         }
@@ -597,7 +560,7 @@ namespace Unity.Pipeline.Editor.Commands.Batch
         private static CommandInfo ResolveOperationCommand(string typed)
         {
             if (string.IsNullOrWhiteSpace(typed))
-                throw new ArgumentException("operation 'command' is required.");
+                throw new InvalidUsageException("operation 'command' is required.");
 
             var tokens = typed.Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
             var resolution = BasePipelineServer.TryResolveRawCommand(tokens, CommandRegistry.Index);
@@ -607,18 +570,18 @@ namespace Unity.Pipeline.Editor.Commands.Batch
                 var message = resolution.Miss.Message;
                 // Keep the `unknown command` marker next to the name that missed.
                 var head = $"No command named '{resolution.Miss.TypedName}' is available";
-                throw new ArgumentException(message.StartsWith(head, StringComparison.Ordinal)
+                throw new InvalidUsageException(message.StartsWith(head, StringComparison.Ordinal)
                     ? head + " (unknown command)" + message.Substring(head.Length)
                     : message + " (unknown command)");
             }
 
             if (resolution.ListedGroup != null)
-                throw new ArgumentException(
+                throw new InvalidUsageException(
                     $"'{resolution.ListedGroup}' is a group, not a command. Name a command in it, as '{resolution.ListedGroup} <name>'.");
 
             // An operation names the command only; its arguments go in 'params'.
             if (resolution.ArgumentsStart != tokens.Length)
-                throw new ArgumentException(
+                throw new InvalidUsageException(
                     $"operation 'command' must name only the command, as '<group> <name>', but got '{string.Join(" ", tokens)}'. " +
                     "Pass arguments in 'params'.");
 
@@ -652,17 +615,6 @@ namespace Unity.Pipeline.Editor.Commands.Batch
         private static bool IsExcluded(string fullName) => m_ExcludedCommands.Contains(fullName);
 
         /// <summary>
-        /// Reject parameter keys that are not parameters of the command (dry-run check), with the
-        /// same rule and wording as a structured request's own <c>parameters</c>.
-        /// </summary>
-        private static void ValidateKnownParameters(CommandInfo command, JObject parameters)
-        {
-            var unknown = CommandLineBinder.FindUnknownParameters(command, parameters);
-            if (unknown.Count > 0)
-                throw new ArgumentException(BasePipelineServer.DescribeArgProblems(command, unknown, structured: true));
-        }
-
-        /// <summary>
         /// Ensure every required parameter is present (dry-run check). A reference string counts as
         /// present; an explicit JSON null does not.
         /// </summary>
@@ -674,7 +626,7 @@ namespace Unity.Pipeline.Editor.Commands.Batch
                     continue;
                 var token = parameters?[p.Name];
                 if (token == null || token.Type == JTokenType.Null)
-                    throw new ArgumentException(
+                    throw new InvalidUsageException(
                         $"Command '{command.FullName}' is missing required parameter '{p.Name}'.");
             }
         }
@@ -690,7 +642,16 @@ namespace Unity.Pipeline.Editor.Commands.Batch
             object projected = raw;
 
             var fields = LookupResultFields(resultFields, op, index);
-            if (fields != null && rawToken != null && rawToken.Type != JTokenType.Null)
+            if (fields != null && rawToken != null && rawToken.Type == JTokenType.Null)
+            {
+                // A null result stays null, and nothing in it can match.
+                foreach (var path in fields)
+                {
+                    if (!string.IsNullOrEmpty(path))
+                        (opResult.UnmatchedResultFields ?? (opResult.UnmatchedResultFields = new List<string>())).Add(path);
+                }
+            }
+            else if (fields != null && rawToken != null)
             {
                 var projection = new JObject();
                 List<string> invalidPaths = null;
@@ -716,6 +677,8 @@ namespace Unity.Pipeline.Editor.Commands.Batch
                     }
                     if (value != null)
                         projection[path] = value;
+                    else
+                        (opResult.UnmatchedResultFields ?? (opResult.UnmatchedResultFields = new List<string>())).Add(path);
                 }
                 if (invalidPaths != null)
                     projection["invalidResultFields"] = new JArray(invalidPaths);
@@ -725,9 +688,7 @@ namespace Unity.Pipeline.Editor.Commands.Batch
             string json;
             try
             {
-                // Measure with the same formatting the wire envelope uses: since the lean envelope
-                // (AUTHAPI-21) /api/exec serializes compact (Formatting.None) in every mode, so the
-                // measurement matches what actually goes on the wire.
+                // Compact, matching what /api/exec puts on the wire.
                 json = JsonConvert.SerializeObject(projected, Formatting.None);
             }
             catch (Exception ex)
@@ -836,11 +797,7 @@ namespace Unity.Pipeline.Editor.Commands.Batch
             if (resultFields == null)
                 return null;
 
-            JToken entry = null;
-            if (!string.IsNullOrEmpty(op.Id))
-                entry = resultFields[op.Id];
-            if (entry == null)
-                entry = resultFields[index.ToString()];
+            var entry = resultFields[ResultFieldsKey(resultFields, op, index)];
             if (entry == null)
                 return null;
 
@@ -849,6 +806,29 @@ namespace Unity.Pipeline.Editor.Commands.Batch
             if (entry.Type == JTokenType.String)
                 return new[] { (string)entry };
             return null;
+        }
+
+        /// <summary>The <c>result-fields</c> key that selects an op: its id when that is a key, otherwise its index.</summary>
+        private static string ResultFieldsKey(JObject resultFields, BatchOperationInput op, int index) =>
+            !string.IsNullOrEmpty(op.Id) && resultFields[op.Id] != null ? op.Id : index.ToString();
+
+        /// <summary>The <c>result-fields</c> keys that select no operation; null when every key selects one.</summary>
+        internal static List<string> UnmatchedResultFieldKeys(JObject resultFields, List<BatchOperationInput> operations)
+        {
+            if (resultFields == null)
+                return null;
+
+            var selecting = new HashSet<string>(StringComparer.Ordinal);
+            for (var i = 0; i < operations.Count; i++)
+                selecting.Add(ResultFieldsKey(resultFields, operations[i], i));
+
+            List<string> unmatched = null;
+            foreach (var property in resultFields.Properties())
+            {
+                if (!selecting.Contains(property.Name))
+                    (unmatched ?? (unmatched = new List<string>())).Add(property.Name);
+            }
+            return unmatched;
         }
     }
 }

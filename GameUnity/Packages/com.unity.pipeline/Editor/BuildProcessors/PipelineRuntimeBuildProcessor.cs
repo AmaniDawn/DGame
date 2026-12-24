@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using Unity.Pipeline.Config;
@@ -14,23 +13,8 @@ using UnityEditor.Build.Reporting;
 namespace Unity.Pipeline.Editor.BuildProcessors
 {
     /// <summary>
-    /// Build processor for runtime Pipeline support. Four responsibilities:
-    ///  - Validates the RuntimePipelineConfig settings (JSON-authored, read via
-    ///    RuntimePipelineConfig.Load()) before allowing builds with runtime Pipeline enabled.
-    ///  - Bakes the current settings into a transient RuntimePipelineConfig Resources asset so a
-    ///    Player build can find them (the authored copy stays in ProjectSettings/, never here).
-    ///  - Bakes the project's method reload scope (Assets + loaded package locations) into a
-    ///    generated RuntimePipelineBuildInfo asset. A running Player cannot resolve the project
-    ///    layout, so the absolute roots it is allowed to method reload from must be captured at build
-    ///    time.
-    ///  - Keeps an editor-only Run In Background override (CLI-1432) out of builds: puts the project's
-    ///    own value back before the build (OnPreprocessBuild) and re-applies the override afterwards
-    ///    (OnPostprocessBuild). See <see cref="RestoreRunInBackgroundForBuild"/>.
-    ///  Both generated assets are purged at the very start of every build (before either is
-    ///  possibly rewritten) and deleted again after a successful build, so machine-specific/
-    ///  duplicated data never lingers in the project — including a stale, possibly-enabled asset
-    ///  left behind by a build that was interrupted before OnPostprocessBuild could run (Unity
-    ///  never invokes it for a failed or cancelled build).
+    /// Validates and bakes the runtime Pipeline settings into a build and keeps the editor-only Run In
+    /// Background override out of it. Its generated assets are purged before every build and deleted after.
     /// </summary>
 #if UNITY_6000_3_OR_NEWER
     class PipelineRuntimeBuildProcessor : IPreprocessBuildWithContext, IPostprocessBuildWithReport
@@ -105,7 +89,7 @@ namespace Unity.Pipeline.Editor.BuildProcessors
             // Resources assets, so baking them would ship dead, machine-specific data.
             if (!PipelineIsInBuild(namedTarget, buildOptions))
             {
-                Debug.Log("Pipeline: this build does not include the Pipeline (Project Settings > " +
+                PipelineLog.Info("this build does not include the Pipeline (Project Settings > " +
                     "Pipeline > Runtime), so its assemblies and settings are excluded from it.");
                 return;
             }
@@ -124,7 +108,7 @@ namespace Unity.Pipeline.Editor.BuildProcessors
 
                 if (validationResult.Level == "warning")
                 {
-                    Debug.LogWarning($"Pipeline: Runtime configuration warning: {validationResult.Message}");
+                    PipelineLog.Warning($"Runtime configuration warning: {validationResult.Message}");
                 }
 
                 // Push signing: ensure the project key exists and bake its public half into the
@@ -133,24 +117,38 @@ namespace Unity.Pipeline.Editor.BuildProcessors
                 // build log alone.
                 var privateKey = PushSigningKey.LoadOrCreate(PushSigningKey.DefaultDirectory, out var keyCreated);
                 var pushPublicKey = Unity.Pipeline.MethodReload.PushEnvelope.DerivePublicKey(privateKey);
-                Debug.Log($"Pipeline: push-signing key {(keyCreated ? "GENERATED" : "loaded")} " +
+                PipelineLog.Info($"push-signing key {(keyCreated ? "GENERATED" : "loaded")} " +
                           $"(fingerprint {Unity.Pipeline.MethodReload.PushEnvelope.Fingerprint(pushPublicKey)}, " +
                           $"Library/Pipeline/{PushSigningKey.KeyFileName}). This build only accepts pushes signed with it.");
 
                 WriteConfigAsset(config);
                 WriteBuildInfoAsset(pushPublicKey);
 
-                if (InstrumentedOrProfiledBuild(namedTarget, buildOptions))
-                    Debug.Log("Pipeline: Runtime server ENABLED in build.");
-                else
-                    Debug.LogWarning("Pipeline: this release build includes the runtime server, which runs C# sent to it " +
-                        "over a loopback HTTP port by any local process that can read its descriptor file. Turn off " +
-                        "Project Settings > Pipeline > Runtime > Enable in Release Builds unless you mean to ship it.");
+                LogRuntimeServerStatus(namedTarget, buildOptions);
             }
             finally
             {
                 UnityEngine.Object.DestroyImmediate(config);
             }
+        }
+
+        /// <summary>
+        /// Logs that a build carrying the Pipeline includes the runtime server. Only desktop players
+        /// compile the server, so other targets log nothing.
+        /// </summary>
+        /// <param name="namedTarget">The target this build is for.</param>
+        /// <param name="buildOptions">The options this build runs with, null when they are unknown.</param>
+        internal static void LogRuntimeServerStatus(NamedBuildTarget namedTarget, BuildOptions? buildOptions)
+        {
+            if (namedTarget.ToBuildTargetGroup() != BuildTargetGroup.Standalone)
+                return;
+
+            if (InstrumentedOrProfiledBuild(namedTarget, buildOptions))
+                PipelineLog.Info("Runtime server ENABLED in build.");
+            else
+                PipelineLog.Warning("this release build includes the runtime server, which runs C# sent to it " +
+                    "over a loopback HTTP port by any local process that can read its descriptor file. Turn off " +
+                    "Project Settings > Pipeline > Runtime > Enable in Release Builds unless you mean to ship it.");
         }
 
         /// <summary>
@@ -222,29 +220,8 @@ namespace Unity.Pipeline.Editor.BuildProcessors
         }
 
         /// <summary>
-        /// Ensures a build is never polluted by an editor-only Run In Background override (CLI-1432).
-        ///
-        /// <see cref="EditorPipelineConfig"/> can record an active override on
-        /// <see cref="Application.runInBackground"/> (from <c>editor.playmode set_run_in_background</c>, or
-        /// from the "Ensure editor runs in background in PlayMode" setting while in Play mode). That
-        /// override exists purely to keep an unfocused Editor's player loop ticking; it must never
-        /// change what a Player build ships with, since Application.runInBackground in the Editor is
-        /// literally the project's own Player Settings value, baked into the build.
-        ///
-        /// Pre-build: <see cref="PipelineServerStartup.RestoreProjectRunInBackground"/> puts the
-        /// project's own recorded value back before Unity reads Player Settings for the build,
-        /// without ending the override. Post-build: <see cref="ReapplyRunInBackgroundAfterBuild"/>
-        /// re-applies the override, if the record still calls for it.
-        ///
-        /// Unity does not invoke <see cref="IPostprocessBuildWithReport.OnPostprocessBuild"/> for a
-        /// build that fails or is cancelled, so a build interrupted between these two steps would
-        /// otherwise leave the live value stuck at the project's own setting with the record still
-        /// saying "overridden". The session flag tells <see cref="PipelineServerStartup.ReconcileRunInBackground(bool)"/>
-        /// (which also runs on every Play mode entry and Editor/domain-reload load) that a false live value
-        /// is the build's doing rather than the user's, so it re-applies the override.
-        ///
-        /// Internal and side-effect-scoped so tests can call it directly, without a real
-        /// <see cref="BuildReport"/>.
+        /// Puts the project's own Run In Background value back before a build. A session flag lets
+        /// ReconcileRunInBackground re-apply the override when a failed build never reaches OnPostprocessBuild.
         /// </summary>
         internal static void RestoreRunInBackgroundForBuild() => PipelineServerStartup.RestoreProjectRunInBackground();
 
@@ -282,7 +259,7 @@ namespace Unity.Pipeline.Editor.BuildProcessors
             baked.autoStart = sourceConfig.autoStart;
             baked.maxWorkItemsPerFrame = sourceConfig.maxWorkItemsPerFrame;
             AssetDatabase.CreateAsset(baked, ConfigAssetPath);
-            AssetDatabase.SaveAssets();
+            AssetDatabase.SaveAssetIfDirty(baked);
         }
 
         private static void WriteBuildInfoAsset(string pushPublicKey)
@@ -298,7 +275,7 @@ namespace Unity.Pipeline.Editor.BuildProcessors
             buildInfo.pushPublicKey = pushPublicKey ?? "";
             buildInfo.packageVersion = PipelinePackageVersion.Current ?? "";
             AssetDatabase.CreateAsset(buildInfo, BuildInfoAssetPath);
-            AssetDatabase.SaveAssets();
+            AssetDatabase.SaveAssetIfDirty(buildInfo);
         }
 
         /// <summary>

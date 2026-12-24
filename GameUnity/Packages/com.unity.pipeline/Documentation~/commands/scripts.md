@@ -1,25 +1,30 @@
+---
+uid: scripts
+---
 # Script commands
+
+Explore commands to create and attach C# scripts, read and write serialized fields, and compile and run code in memory.
 
 Commands for creating C# script files, attaching MonoBehaviours to GameObjects, reading/writing serialized fields, and running compiled project entry points in memory. Writing a `.cs` file does not make its type available — Unity must import and compile it (a domain reload) first. The flow is: `script create` → `script recompile` → poll `script recompile_status` (until completed/up_to_date) → `script attach`. For bulk construction that does **not** need a new persistent project type, skip the recompile entirely: [`script run`](#script-run) compiles a file in memory and runs it with no asset import and no domain reload.
 
 Two commands run C# without a domain reload:
 
-| | [`script eval`](#script-eval) | [`script run`](#script-run) |
-|---|---|---|
+| **Aspect** | **[`script eval`](#script-eval)** | **[`script run`](#script-run)** |
+| :--- | :--- | :--- |
 | Runs | A C# script, inline or from a `.cs` file: statements, `using` lines, declarations, `await` | A named `static` method of a `.cs` file |
 | Arguments | None | `args`, coerced to the method's parameters |
-| Where | Editor and desktop development Player | Editor only |
+| Where | Editor and Mono desktop development Player | Editor only |
 | Use for | Queries, quick edits, waits | Builders you keep in a file and re-run; extra defines; in-place method replacement |
 
 ### `script create`
 Create a new C# script (default base class MonoBehaviour) from a template under the authoring root. NOTE: the type does not exist until a recompile completes — to attach it, call recompile, poll `script recompile_status`, then `script attach`.
 
-| Parameter | Required | Default | Description |
-|-----------|----------|---------|-------------|
-| `name` | yes | – | Class/file name without extension, e.g. PlayerController. Must be a valid C# identifier. |
-| `path` | no | `–` | Folder (relative to the authoring root; the Assets/ prefix is optional) to write the .cs into. Defaults to the authoring root. |
-| `namespace` | no | `–` | Optional namespace to wrap the class in. Omit for the global namespace. |
-| `base-class` | no | `MonoBehaviour` | Base class to derive from. Defaults to MonoBehaviour. |
+| **Parameter** | **Required** | **Default** | **Description** |
+| :--- | :--- | :--- | :--- |
+| `name` | Yes | None | Class/file name without extension, for example, PlayerController. Must be a valid C# identifier. |
+| `path` | No | `–` | Folder (relative to the authoring root; the Assets/ prefix is optional) to write the .cs into. Defaults to the authoring root. |
+| `namespace` | No | `–` | Optional namespace to wrap the class in. Omit for the global namespace. |
+| `base-class` | No | `MonoBehaviour` | Base class to derive from. Defaults to MonoBehaviour. |
 | `overwrite` | no | `false` | Overwrite the file if it already exists. Defaults to false (an existing file is an error). |
 
 **Returns:** `AuthoringResult` of the new `MonoScript` asset (with `assetPath`).
@@ -29,66 +34,68 @@ Create a new C# script (default base class MonoBehaviour) from a template under 
 ### `script attach`
 Add a MonoBehaviour to a GameObject by its (compiled) type name OR by its script asset path. Provide exactly one of 'type' or 'script'. If the type isn't compiled yet, returns a recoverable error: recompile, poll `script recompile_status`, then retry.
 
-| Parameter | Required | Default | Description |
-|-----------|----------|---------|-------------|
-| `target` | yes | – | Reference to the GameObject to add the component to (globalId/path/guid/instanceId/hierarchyPath). |
-| `type` | no | `–` | Component type name to add, e.g. PlayerController or Game.Player.PlayerController. Must already be compiled. Mutually exclusive with 'script'. |
-| `script` | no | `–` | Script asset path, e.g. 'Assets/Pool/Scripts/CueShooter.cs'. The backing class is resolved via MonoScript.GetClass(), so the class name may differ from the filename. Mutually exclusive with 'type'. |
+| **Parameter** | **Required** | **Default** | **Description** |
+| :--- | :--- | :--- | :--- |
+| `target` | Yes | None | Reference to the GameObject to add the component to (globalId/path/guid/instanceId/hierarchyPath). |
+| `type` | No | `–` | Component type name to add, for example, PlayerController or Game.Player.PlayerController. Must already be compiled. Mutually exclusive with 'script'. |
+| `script` | No | `–` | Script asset path, for example, 'Assets/Pool/Scripts/CueShooter.cs'. The backing class is resolved via MonoScript.GetClass(), so the class name may differ from the filename. Mutually exclusive with 'type'. |
 
 **Returns:** `AuthoringResult` of the new component.
 **Fails:** `InvalidUsage` when both or neither of `type` and `script` are given, or `target` isn't a GameObject; `NotFound` when `target` doesn't resolve or no `MonoScript` is at `script`; `Failed` when the type isn't compiled yet (the error says to recompile, poll `script recompile_status`, then retry), isn't a concrete MonoBehaviour, or Unity refuses the component.
 **Notes:** Undo-able. Provide exactly one of `type` or `script`.
 
 ### `component set_field`
-Set a serialized field on a component/asset. Supports primitives, enums, Vector/Color/Rect/Bounds, object references (value = an ObjectRef: asset by guid/fileId/path or scene object by instanceId/hierarchyPath), [Serializable] structs/classes (value = an object of their fields), whole arrays/lists, and array elements via 'name.Array.data[i]' (or 'name.Array.size' to resize).
+Set a serialized field on a component/asset. Supports primitives, enums, Vector/Color/Rect/Bounds and their Int variants, LayerMask, RenderingLayerMask, Hash128, object references (value = an ObjectRef: asset by guid/fileId/path or scene object by instanceId/hierarchyPath), [Serializable] structs/classes (value = an object of their fields), whole arrays/lists, and array elements via 'name.Array.data[i]' (or 'name.Array.size' to resize). An asset target is saved to its file; Ctrl+Z reverts the value in memory, not the saved file.
 
-| Parameter | Required | Default | Description |
-|-----------|----------|---------|-------------|
-| `target` | yes | – | Reference to the component or asset to modify (globalId/path/guid/instanceId/hierarchyPath). May be a GameObject when 'component' is given. |
-| `field` | yes | – | SerializedProperty path, e.g. 'speed', 'settings.speed', or 'waypoints.Array.data[0]'. |
-| `value` | yes | – | JSON value to assign. Vectors, colors and rects as {"x":1,"y":2}, [1,2] or "1,2". A struct/class as an object of the fields to change. Enums by name ([Flags]: "A\|B") or underlying value. For object references pass an ObjectRef object (or null to clear). |
-| `component` | no | `–` | Component type name on the target GameObject (e.g. 'Rigidbody'). Use when 'target' is a GameObject; omit when 'target' is already a component handle. |
+| **Parameter** | **Required** | **Default** | **Description** |
+| :--- | :--- | :--- | :--- |
+| `target` | Yes | None | Reference to the component or asset to modify (globalId/path/guid/instanceId/hierarchyPath). May be a GameObject when 'component' is given. |
+| `field` | Yes | None | SerializedProperty path, for example, 'speed', 'settings.speed', or 'waypoints.Array.data[0]'. |
+| `value` | Yes | None | JSON value to assign. Vectors, colors and rects as {"x":1,"y":2}, [1,2] or "1,2" (whole numbers for the Int variants). A struct/class as an object of the fields to change. Enums by name ([Flags]: "A\|B") or underlying value. A LayerMask or RenderingLayerMask by layer names ("Default\|UI") or its bits. A char as a one-character string, a Hash128 as its 32 hex digits. For object references pass an ObjectRef object (or null to clear). |
+| `component` | No | `–` | Component type name on the target GameObject, such as `Rigidbody`. Use when 'target' is a GameObject; omit when 'target' is already a component handle. |
 
 **Returns:** `AuthoringResult` of the modified component or asset.
-**Fails:** `NotFound` when `target`, the `component` type, a matching component, or `field` doesn't exist; `InvalidUsage` when `target` is a GameObject and `component` is omitted, has several components of that type (the error lists their instanceIds), or is an asset given a `component`. Nothing changes when it fails.
-**Notes:** Undo-able. A `target` path of the form `Assets/UI/Screen.prefab:Canvas/Header` addresses a GameObject inside a prefab asset; see [Receiving objects](../authoring-commands.md#receiving-objects-objectref).
+**Fails:** `NotFound` when `target`, the `component` type, a matching component, or `field` doesn't exist; `InvalidUsage` when `target` is a GameObject and `component` is omitted, has several components of that type (the error lists their instanceIds), or is an asset given a `component`, or is an asset outside the authoring root, or is an asset inside a transactional `job batch` (`not_batchable_transactional`), or when an object reference doesn't resolve or its type doesn't fit the field (the error names both types). Nothing changes when it fails.
+**Notes:** Undo-able. An asset target (a `.asset` file, or a component on a prefab asset) is saved to its file, and only that file; a scene object's scene is marked dirty and left for you to save. On an asset target, Ctrl+Z restores the previous value in memory only: the file keeps the edited value until the asset is saved again. An object reference to an asset whose main asset doesn't fit the field takes the one sub-asset at that path that does, so a texture's path fills a Sprite field with its Sprite; when several fit (a sliced sprite sheet), it fails and lists each one's `guid` and `fileId`. A `target` path of the form `Assets/UI/Screen.prefab:Canvas/Header` addresses a GameObject inside a prefab asset; refer to [Receiving objects](../authoring-commands.md#receiving-objects-objectref).
 
 ### `component get_fields`
 Read serialized fields of a component/asset. Returns each top-level field's name, type and value (object references are returned as re-usable handles). Pass 'field' to read a single SerializedProperty path. Pass detail='value' to return just the value(s) — a token-efficient read for scalars.
 
-| Parameter | Required | Default | Description |
-|-----------|----------|---------|-------------|
-| `target` | yes | – | Reference to the component or asset to read (globalId/path/guid/instanceId/hierarchyPath). May be a GameObject when 'component' is given. |
-| `field` | no | `–` | Optional single SerializedProperty path to read (e.g. 'speed' or 'items.Array.data[0]'). Omit to read all top-level fields. |
-| `component` | no | `–` | Component type name on the target GameObject (e.g. 'Rigidbody'). Use when 'target' is a GameObject; omit when 'target' is already a component handle. |
-| `detail` | no | `full` | full for a descriptor per field {name,path,propertyType,isArray,arrayLength,value}; value for just the value(s): the raw value for a single 'field', or a {name: value} map for all fields. |
+| **Parameter** | **Required** | **Default** | **Description** |
+| :--- | :--- | :--- | :--- |
+| `target` | Yes | None | Reference to the component or asset to read (globalId/path/guid/instanceId/hierarchyPath). May be a GameObject when 'component' is given. |
+| `field` | No | `–` | Optional single SerializedProperty path to read, such as `speed` or `items.Array.data[0]`. Omit to read all top-level fields. |
+| `component` | No | `–` | Component type name on the target GameObject, such as `Rigidbody`. Use when 'target' is a GameObject; omit when 'target' is already a component handle. |
+| `detail` | No | `full` | `full` for a descriptor per field `{name,path,propertyType,isArray,arrayLength,value}`; `value` for just the value(s): the raw value for a single `field`, or a `{name: value}` map for all fields. |
 
 **Returns:** depends on `field` and `detail`:
 
-| | `detail=full` (default) | `detail=value` |
-|---|---|---|
+| **Field** | **`detail=full` (default)** | **`detail=value`** |
+| :--- | :--- | :--- |
 | With `field` | One descriptor `{ name, path, propertyType, isArray, arrayLength, value }` | The raw value |
 | Without `field` | One descriptor record per top-level field | One `{ name: value }` map |
 
 **Fails:** as `component set_field`, and `NotFound` when `field` doesn't exist.
+**Notes:** A LayerMask or RenderingLayerMask reads as its layer names, such as `"Default, UI"`, or as its bits when a layer in it has no name, as in Everything; `component set_field` takes either.
 
 ### `script eval`
 Compile and run C# as a script: statements, `using` directives, top-level methods and types, and
 `await`. The value of `return x;`, or of a trailing expression, is the result.
 
-| Parameter | Required | Default | Description |
-|-----------|----------|---------|-------------|
-| `code` | no | `–` | C# code to evaluate. Give either `code` or `file`. May be given first, without `--code`. |
-| `file` | no | `–` | Path to a `.cs` file to evaluate instead of `code`. In the Editor, relative paths resolve against the project root (the parent of `Assets/`); in a player, against the working directory. |
-| `timeout` | no | `30` | Timeout in seconds for the whole run, awaits included. |
-| `dry-run` | no | `false` | Compile only: report diagnostics. Nothing is loaded or run. |
-| `auto-import` | no | `false` | When a type or name is not found, add a `using` for the one namespace that declares it and compile again. Each using it added is a warning on stderr. A name declared in several namespaces fails and lists them. |
+| **Parameter** | **Required** | **Default** | **Description** |
+| :--- | :--- | :--- | :--- |
+| `code` | No | `–` | C# code to evaluate. Give either `code` or `file`. May be given first, without `--code`. |
+| `file` | No | `–` | Path to a `.cs` file to evaluate instead of `code`. In the Editor, relative paths resolve against the project root (the parent of `Assets/`); in a player, against the working directory. |
+| `timeout` | No | `30` | Timeout in seconds for the whole run, awaits included. |
+| `dry-run` | No | `false` | Compile only: report diagnostics. Nothing is loaded or run. |
+| `auto-import` | No | `false` | When a type, name or extension method is not found, add a `using` for the one namespace that declares it and compile again. Each using it added is a warning on stderr. A name declared in several namespaces fails and lists them. |
 | `internals` | no | `false` | Editor only. Compile so Unity's internal APIs are callable. Each run borrows an assembly name that Unity's modules grant internal access; once all of them are in use, it fails until the next domain reload. |
 
 A script can use these without a `using` line: `System`, `System.Collections.Generic`,
 `System.Linq`, `System.Threading.Tasks`, `UnityEngine`, `UnityEditor` (Editor only), and
 `Unity.Pipeline.Scripting`. `Object` means `UnityEngine.Object` unless the script declares its own
-`Object` alias.
+`Object` alias. Without `auto-import`, the error for a type, name or extension method that is not
+found names the namespace that declares it, or lists them when several do.
 
 `Wait` (in `Unity.Pipeline.Scripting`) awaits something that finishes later without blocking the
 main thread: `Wait.Until(condition)`, `Wait.Until(getValue, condition)`, `Wait.For(asyncOperation)`,
@@ -101,12 +108,12 @@ message`; lines are 1-based and count the script's own lines.
 **Errors:** a failed eval writes no result and exits non-zero. Its error on stderr starts with the
 category, then says what failed:
 
-| Category | When | Exit code |
-|---|---|---|
+| **Category** | **When** | **Exit code** |
+| :--- | :--- | :--- |
 | `INVALID_COMMAND_ARGS` | No code, both `code` and `file`, a missing, empty or non-`.cs` file, or `internals` in a player | `InvalidUsage` |
 | `COMPILATION_ERROR` | The script does not compile. The first error line gives the count, then each compile error is its own error line, as `line L, col C: error ID: message` | `Failed` |
 | `RUNTIME_EXCEPTION` | The script threw, including a `WaitTimeoutException`; the error has the exception and its stack trace, with script lines | `Failed` |
-| `UNSUPPORTED_PLATFORM` | A player that is not a desktop development build | `Failed` |
+| `UNSUPPORTED_PLATFORM` | A player that is not a Mono desktop development build, such as an IL2CPP player | `Failed` |
 | `EVAL_INTERNAL_ERROR` | The compiled script could not be loaded or started | `Failed` |
 
 A run that outlasts `timeout` times out (HTTP 504, `TIMEOUT`); the script keeps running detached.
@@ -186,8 +193,12 @@ unity command script eval 'return new StringBuilder("auto").Append("-import").To
 # "auto-import"; stderr: warning: auto-import added: using System.Text;
 unity command script eval 'return EditorSceneManager.GetActiveScene().name;' --auto-import
 # stderr: warning: auto-import added: using UnityEditor.SceneManagement;
+unity command script eval 'return new UnityEngine.UIElements.VisualElement().Q("start") == null;' --auto-import
+# true; stderr: warning: auto-import added: using UnityEngine.UIElements;
+unity command script eval 'return new UnityEngine.UIElements.VisualElement().Q("start") == null;'
+# COMPILATION_ERROR: ... error CS1061: ... Add `using UnityEngine.UIElements;` to the code, or pass --auto-import.
 unity command script eval 'return new Image();' --auto-import
-# COMPILATION_ERROR: ... auto-import found it in several namespaces: ..., UnityEngine.UIElements.Image. Add a using directive for the one you mean.
+# COMPILATION_ERROR: ... It is declared in several namespaces: ..., UnityEngine.UIElements.Image. Add a using directive for the one you mean.
 ```
 
 Call internal Editor APIs:
@@ -220,12 +231,12 @@ The file is ordinary C# — types and methods, no top-level statements — unlik
 `script eval --file` script, which runs top to bottom and takes no arguments. Nothing in the file
 runs unless `entry` names it.
 
-| Parameter | Required | Default | Description |
-|-----------|----------|---------|-------------|
-| `file` | yes | `–` | Path to a `.cs` file. Relative paths resolve against the **project root** (the parent of `Assets/`), not the process working directory. May live **outside `Assets/`** (e.g. `AgentScripts/`) so writing it never triggers an asset import or domain reload. |
-| `entry` | no | `–` | Entry point as `Namespace.Type.Method` (or `Type.Method`, or a bare `Method`). Nested types may be written with dots (`Outer.Inner.Method`). Default: the single public static method if unambiguous, else a method named `Main`. Static, non-generic methods only in v1. Ephemeral mode only — rejected with `mode=hotpatch`. |
-| `args` | no | `–` | JSON array of arguments, coerced to the entry's parameter types: primitives, enum names, `string[]`, and a string/object handle (`ObjectRef`) for `UnityEngine.Object` parameters. JSON `null` is only valid for reference-type and nullable parameters (never a silent `default(T)`). Ephemeral mode only — rejected with `mode=hotpatch`. |
-| `mode` | no | `ephemeral` | `ephemeral`: compile to an in-memory assembly, run the entry, discard. `hotpatch`: apply in-place `[MethodReload]` method replacements to already-loaded types (delegates to `script.methodreload reload`). |
+| **Parameter** | **Required** | **Default** | **Description** |
+| :--- | :--- | :--- | :--- |
+| `file` | Yes | `–` | Path to a `.cs` file. Relative paths resolve against the **project root** (the parent of `Assets/`), not the process working directory. May live **outside `Assets/`**, such as in `AgentScripts/`, so writing it never triggers an asset import or domain reload. |
+| `entry` | No | `–` | Entry point as `Namespace.Type.Method` (or `Type.Method`, or a bare `Method`). Nested types may be written with dots (`Outer.Inner.Method`). Default: the single public static method if unambiguous, else a method named `Main`. Static, non-generic methods only in v1. Ephemeral mode only — rejected with `mode=hotpatch`. |
+| `args` | No | `–` | JSON array of arguments, coerced to the entry's parameter types: primitives, enum names, `string[]`, and a string/object handle (`ObjectRef`) for `UnityEngine.Object` parameters. JSON `null` is only valid for reference-type and nullable parameters (never a silent `default(T)`). Ephemeral mode only — rejected with `mode=hotpatch`. |
+| `mode` | No | `ephemeral` | `ephemeral`: compile to an in-memory assembly, run the entry, discard. `hotpatch`: apply in-place `[MethodReload]` method replacements to already-loaded types (delegates to `script.methodreload reload`). |
 | `references` | no | `–` | Extra assembly name prefixes to reference. In the Editor all loaded assemblies are already referenced, so this is effectively a no-op there. Ephemeral mode only; **not applied** by hotpatch (the compile is `script.methodreload reload`'s). |
 | `defines` | no | `–` | Extra scripting define symbols, **appended to the project's active editor defines** (`EditorUserBuildSettings.activeScriptCompilationDefines`) — so `UNITY_EDITOR`, version and platform symbols are already set and sources behave like project code; your defines extend that set rather than replace it. Ephemeral mode only; **not applied** by hotpatch. |
 | `pdb` | no | `false` | Emit a portable PDB mapped to the source file so breakpoints bind. Ephemeral runs always emit source-mapped symbols so exception stack traces carry `file:line`. Compiles unoptimized. |
@@ -247,6 +258,9 @@ and writes `result: null` and no `assemblyName`.
   source file), a timeout, or a hotpatch reload that fails.
 **Notes:** `MainThreadRequired = true`. Editor command.
 
+- **Build players with `build run`**, not `BuildPipeline.BuildPlayer` in a script. `build run`
+  refuses unsaved scenes up front; a scripted build stops on Unity's save prompt until someone
+  answers it, and `script run` times out.
 - Executing runs always compile **unoptimized (Debug codegen)** so the emitted symbols keep full
   sequence points for `file:line` mapping — expect the generated code to run somewhat slower than
   regular project assemblies.
@@ -336,4 +350,8 @@ The anti-patterns this replaces: carrying construction code as escaped C# string
 a script, with `using` directives, declarations and `await`; `script run` calls a named entry point
 with arguments, extra defines, or in-place method replacement.
 
-See [Creating commands](../creating-commands.md) and [Connectivity](../connectivity.md).
+## Additional resources
+
+- [Command reference](../command-reference.md)
+- [Connectivity](../connectivity.md)
+- [Introduction to the runtime Pipeline](../runtime-setup.md)

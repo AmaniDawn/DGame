@@ -50,7 +50,7 @@ unity command --project-path /path/to/your/unity/project
 
 Commands are organized in groups. Run one with `unity command <group> <name>`, for example `unity command editor status`, and list a group's commands with `unity command <group>`. For a list of command groups, refer to [Command reference](Documentation~/command-reference.md).
 
-Click [here](Documentation~/connectivity.md) for more details on Connectivity troubleshooting.
+For more information about connection problems, refer to [Connectivity](Documentation~/connectivity.md).
 
 ## Connect to a running Player (Runtime)
 
@@ -78,7 +78,7 @@ unity command --runtime-path <path> runtime status
   unity command --runtime-path "/Users/me/Builds/MyGame.app" runtime status
   ```
 
-Click [here](Documentation~/connectivity.md) for more details on Connectivity troubleshooting.
+For more information about connection problems, refer to [Connectivity](Documentation~/connectivity.md).
 
 ## Documentation
 
