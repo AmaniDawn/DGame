@@ -47,7 +47,6 @@ namespace DGame
         private SerializedProperty m_failedTryAgain;
         private SerializedProperty m_packageName;
         private SerializedProperty m_downloadingMaxNum;
-        private int m_playModeIndex;
         private int m_packageNameIndex;
         private int m_encryptionNameIndex;
         private string[] m_packageNames;
@@ -94,8 +93,11 @@ namespace DGame
             {
                 SavePanelStates();
             }
+        }
 
-            Repaint();
+        public override bool RequiresConstantRepaint()
+        {
+            return EditorApplication.isPlaying;
         }
 
         private void DrawInspectorHeader()
@@ -136,10 +138,10 @@ namespace DGame
                     }
                     else
                     {
-                        int selectedIndex = EditorGUILayout.Popup("运行模式", m_playModeIndex, m_playModeNames);
-                        if (selectedIndex != m_playModeIndex)
+                        int currentIndex = m_playMode.enumValueIndex;
+                        int selectedIndex = EditorGUILayout.Popup("运行模式", currentIndex, m_playModeNames);
+                        if (selectedIndex != currentIndex)
                         {
-                            m_playModeIndex = selectedIndex;
                             m_playMode.enumValueIndex = selectedIndex;
                         }
                     }
@@ -180,7 +182,7 @@ namespace DGame
                     }
 
                     EditorGUILayout.Space(3);
-                    EditorGUILayout.HelpBox(GetPlayModeDescription(m_playModeIndex), MessageType.Info);
+                    EditorGUILayout.HelpBox(GetPlayModeDescription(m_playMode.enumValueIndex), MessageType.Info);
                 }
                 EditorGUILayout.EndVertical();
             }, "基础设置", ref m_showBasicSettings, true);
@@ -487,8 +489,9 @@ namespace DGame
             {
                 EditorGUILayout.BeginVertical("HelpBox");
                 {
-                    DrawSummaryRow("运行模式", m_playModeIndex < m_playModeNames.Length
-                        ? m_playModeNames[m_playModeIndex].Split(' ')[0]
+                    int modeIndex = m_playMode.enumValueIndex;
+                    DrawSummaryRow("运行模式", modeIndex >= 0 && modeIndex < m_playModeNames.Length
+                        ? m_playModeNames[modeIndex].Split(' ')[0]
                         : "未知");
 
                     DrawSummaryRow("资源包", m_packageName.stringValue);
@@ -503,7 +506,7 @@ namespace DGame
                             if (GUILayout.Button("刷新配置", GUILayout.Height(24)))
                             {
                                 RefreshTypeNames();
-                                RefreshPlayModeNames();
+                                RefreshEncryptionIndex();
                             }
 
                             if (GUILayout.Button("保存配置", GUILayout.Height(24)))
@@ -594,7 +597,7 @@ namespace DGame
             m_packageName = serializedObject.FindProperty("packageName");
             m_downloadingMaxNum = serializedObject.FindProperty("downloadingMaxNum");
 
-            RefreshPlayModeNames();
+            RefreshEncryptionIndex();
             RefreshTypeNames();
         }
 
@@ -603,9 +606,8 @@ namespace DGame
             serializedObject.ApplyModifiedProperties();
         }
 
-        private void RefreshPlayModeNames()
+        private void RefreshEncryptionIndex()
         {
-            m_playModeIndex = m_playMode.enumValueIndex > 0 ? m_playMode.enumValueIndex : 0;
             m_encryptionNameIndex = m_encryptionType.enumValueIndex > 0 ? m_encryptionType.enumValueIndex : 0;
         }
     }

@@ -1,6 +1,4 @@
-﻿#if !UNITY_6000_3_OR_NEWER
-
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using System.IO;
 using UnityEditor;
 using UnityEditor.SceneManagement;
@@ -9,158 +7,77 @@ using UnityEngine.SceneManagement;
 
 namespace DGame
 {
-    public partial class UnityToolbarExtendRight
+    internal static class SceneSwitcher
     {
-        private static List<(string sceneName, string scenePath)> m_initScenes;
-        private static List<(string sceneName, string scenePath)> m_abScenes;
-        private static List<(string sceneName, string scenePath)> m_otherScenes;
+        private const string AB_SCENE_PATH = "Assets/BundleAssets/Scenes/";
+        private static GenericMenu s_sceneMenu;
 
-        // private static string initScenePath = "Assets/Scenes";
-        private static string abScenePath = "Assets/BundleAssets/Scenes";
-
-        static void UpdateScenes()
+        static SceneSwitcher()
         {
-            m_initScenes = SceneSwitcher.GetScenesInBuild();
-            m_abScenes = SceneSwitcher.GetScenesInPath(abScenePath);
-
-            List<(string sceneName, string scenePath)> allScenes = GetScenesInPath();
-            m_otherScenes = new List<(string sceneName, string scenePath)>(allScenes);
-            m_otherScenes.RemoveAll(scene =>
-                m_initScenes.Exists(init => init.scenePath == scene.scenePath) ||
-                m_abScenes.Exists(abScene => abScene.scenePath == scene.scenePath));
+            EditorApplication.projectChanged += InvalidateMenu;
+            EditorBuildSettings.sceneListChanged += InvalidateMenu;
         }
 
-        private static void OnToolbarGUI_SceneSwitcher()
+        internal static string ActiveSceneName
         {
-            if (m_initScenes.Count <= 0 && m_abScenes.Count <= 0 && m_otherScenes.Count <= 0)
+            get
             {
-                return;
+                var name = SceneManager.GetActiveScene().name;
+                return string.IsNullOrEmpty(name) ? "未保存的场景" : name;
             }
+        }
 
-            string currentSceneName = SceneManager.GetActiveScene().name;
-            currentSceneName = string.IsNullOrEmpty(currentSceneName) ? "未保存的场景" : currentSceneName;
-            GUIContent sceneLabel = new GUIContent(
-                " " + "当前场景:",
-                EditorGUIUtility.IconContent("SceneAsset Icon").image,
-                "Current Selected Scene"
-            );
-            EditorGUILayout.LabelField(sceneLabel, GUILayout.Width(80));
-            GUIContent content = new GUIContent(currentSceneName);
-            Vector2 textSize = GUI.skin.button.CalcSize(content);
-            float buttonWidth = textSize.x;
+        private static void InvalidateMenu()
+        {
+            s_sceneMenu = null;
+        }
+
+        internal static void ShowMenu(Rect dropDownRect)
+        {
+            s_sceneMenu ??= CreateSceneMenu();
+            s_sceneMenu.DropDown(dropDownRect);
+        }
+
+        private static GenericMenu CreateSceneMenu()
+        {
             var menu = new GenericMenu();
-            AddScenesToMenu(m_initScenes, "UnityScenes", menu);
-            AddScenesToMenu(m_abScenes, "ABScenes", menu);
-            AddScenesToMenu(m_otherScenes, "OtherScenes", menu);
-
-            GUIStyle buttonStyle = new GUIStyle(GUI.skin.button)
+            var buildPaths = new HashSet<string>();
+            foreach (var scene in EditorBuildSettings.scenes)
             {
-                alignment = TextAnchor.MiddleLeft,
-            };
-            EditorGUI.BeginDisabledGroup(EditorApplication.isPlayingOrWillChangePlaymode);
-            {
-                if (GUILayout.Button(currentSceneName, buttonStyle, GUILayout.Width(buttonWidth)))
+                if (scene.enabled && !string.IsNullOrEmpty(scene.path) && buildPaths.Add(scene.path))
                 {
-                    menu.ShowAsContext();
+                    AddScene(menu, "UnityScenes", scene.path);
                 }
             }
-            EditorGUI.EndDisabledGroup();
+
+            foreach (var guid in AssetDatabase.FindAssets("t:Scene"))
+            {
+                var path = AssetDatabase.GUIDToAssetPath(guid);
+                if (path.StartsWith(AB_SCENE_PATH, System.StringComparison.Ordinal))
+                {
+                    AddScene(menu, "ABScenes", path);
+                }
+                else if (!buildPaths.Contains(path))
+                {
+                    AddScene(menu, "OtherScenes", path);
+                }
+            }
+
+            return menu;
         }
 
-        private static void AddScenesToMenu(List<(string sceneName, string scenePath)> scenes, string category, GenericMenu menu)
+        private static void AddScene(GenericMenu menu, string category, string path)
         {
-            if (scenes != null && scenes.Count > 0)
-            {
-                foreach (var scene in scenes)
-                {
-                    menu.AddItem(new GUIContent($"{category}/{scene.sceneName}"), false, () =>
-                    {
-                        SwitchScene(scene.scenePath);
-                    });
-                }
-            }
+            var content = new GUIContent($"{category}/{Path.GetFileNameWithoutExtension(path)}");
+            menu.AddItem(content, false, SwitchScene, path);
         }
 
-        private static void SwitchScene(string scenePath)
+        private static void SwitchScene(object scenePath)
         {
-            if (SceneSwitcher.PromptSaveCurrentScene())
+            if (!EditorApplication.isPlayingOrWillChangePlaymode && EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo())
             {
-                EditorSceneManager.OpenScene(scenePath);
-            }
-        }
-
-        public static List<(string sceneName, string scenePath)> GetScenesInPath()
-        {
-            var allScenes = new List<(string sceneName, string scenePath)>();
-
-            // 查找项目中所有场景文件
-            string[] guids = AssetDatabase.FindAssets("t:Scene");
-            foreach (var guid in guids)
-            {
-                var scenePath = AssetDatabase.GUIDToAssetPath(guid);
-                var sceneName = Path.GetFileNameWithoutExtension(scenePath);
-                allScenes.Add((sceneName, scenePath));
-            }
-
-            return allScenes;
-        }
-
-        private static class SceneSwitcher
-        {
-            public static List<(string sceneName, string scenePath)> GetScenesInBuild()
-            {
-                var scenes = new List<(string sceneName, string scenePath)>();
-                foreach (var scene in EditorBuildSettings.scenes)
-                {
-                    if (!scene.enabled || string.IsNullOrEmpty(scene.path))
-                    {
-                        continue;
-                    }
-
-                    var sceneName = Path.GetFileNameWithoutExtension(scene.path);
-                    scenes.Add((sceneName, scene.path));
-                }
-
-                return scenes;
-            }
-
-            public static List<(string sceneName, string scenePath)> GetScenesInPath(string path)
-            {
-                var scenes = new List<(string sceneName, string scenePath)>();
-                var guids = AssetDatabase.FindAssets("t:Scene", new string[] { path });
-
-                foreach (var guid in guids)
-                {
-                    var scenePath = AssetDatabase.GUIDToAssetPath(guid);
-                    var sceneName = Path.GetFileNameWithoutExtension(scenePath);
-                    scenes.Add((sceneName, scenePath));
-                }
-                return scenes;
-            }
-
-            public static bool PromptSaveCurrentScene()
-            {
-                if (SceneManager.GetActiveScene().isDirty)
-                {
-                    bool saveScene = EditorUtility.DisplayDialog(
-                        "是否保存当前场景",
-                        "当前场景有未保存的更改，是否想保存？",
-                        "保存",
-                        "取消");
-
-                    if (saveScene)
-                    {
-                        EditorSceneManager.SaveScene(SceneManager.GetActiveScene());
-                    }
-                    else
-                    {
-                        return false;
-                    }
-                }
-                return true;
+                EditorSceneManager.OpenScene((string)scenePath);
             }
         }
     }
 }
-
-#endif

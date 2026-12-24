@@ -45,6 +45,10 @@ def results(name="Game.Tests.Inventory.Refresh", outcome="Passed"):
     return {"status": "completed", "summary": counts, "results": [{"FullName": name, "Status": outcome}]}
 
 
+def operation(command, id_="run-1"):
+    return {"id": id_, "status": {"command": command, "args": {"id": id_}}, "generation": 1}
+
+
 class ProtocolTests(unittest.TestCase):
     def test_plain_result_and_lean_envelope_have_same_value(self):
         payload = {"status": "up_to_date", "failed": False}
@@ -120,7 +124,7 @@ class CatalogTests(unittest.TestCase):
 
     def test_parameters_cannot_override_selection_or_output_contract(self):
         for key in ("project-path", "project_path", "Project-Path", "runtime-path", "fields",
-                    "format", "confirm", "dry_run", "dry-run", "timeout", "--unsafe"):
+                    "format", "confirm", "dry_run", "dry-run", "timeout", "wait", "--unsafe"):
             with self.subTest(key=key), self.assertRaises(WorkflowError):
                 validate_parameters({key: "value"})
 
@@ -289,6 +293,30 @@ class TestExecutionTests(unittest.TestCase):
         self.assertEqual(self.unity.call.call_args.args[1]["filter-type"], "assembly")
         self.unity.poll.assert_called_once_with("test status", {"completed"}, 30)
 
+    def test_async_handle_polls_only_the_acknowledged_test_run(self):
+        del self.unity.poll  # Exercise the real poller with mocked CLI calls.
+        self.unity.call = Mock(side_effect=[
+            listing(), {"status": "no_tests"}, {"operation": operation("test status")}, {**results(), "id": "run-1"}])
+        self.assertEqual(self.unity.tests("editor", "Game.Tests", "assembly", 30)["summary"]["passed"], 1)
+        self.assertEqual(self.unity.call.call_args.args, ("test status", {"id": "run-1"}))
+
+    def test_wrong_or_incomplete_operation_cannot_poll_for_a_previous_result(self):
+        mismatched = {**operation("test status"), "id": "other"}
+        for handle in (operation("build status"), operation("test status", ""), mismatched, {}, None):
+            with self.subTest(handle=handle), self.assertRaises(WorkflowError):
+                self.unity.call = Mock(side_effect=[listing(), results(), {"operation": handle}])
+                self.unity.tests("editor", "Game.Tests", "assembly", 30)
+        self.unity.poll.assert_not_called()
+
+    def test_superseded_or_unrelated_test_result_is_blocked_immediately(self):
+        del self.unity.poll
+        for value in ({"status": "superseded", "id": "run-1"}, {**results(), "id": "old"}, results()):
+            self.unity.call = Mock(side_effect=[listing(), results(), {"operation": operation("test status")}, value])
+            with self.subTest(value=value), self.assertRaises(WorkflowError) as caught:
+                self.unity.tests("editor", "Game.Tests", "assembly", 30)
+            self.assertEqual(caught.exception.status, "blocked")
+            self.assertEqual(self.unity.call.call_count, 4)
+
     def test_zero_discovered_cases_never_start_a_run(self):
         self.unity.call = Mock(return_value={"Tests": []})
         with self.assertRaises(WorkflowError) as caught:
@@ -370,6 +398,16 @@ class CompilationTests(unittest.TestCase):
         self.assertFalse(value["compilation"]["failed"])
         self.assertEqual(self.unity.call.call_args_list[1].args[0], "script recompile")
         self.unity.poll.assert_called_once_with("script recompile_status", {"completed", "up_to_date"}, 30)
+
+    def test_compile_including_package_resolution_follows_its_operation_id(self):
+        del self.unity.poll
+        for state in ("resolving", "compiling"):
+            self.unity.call = Mock(side_effect=[
+                {"status": "no_tests"}, {"status": state, "operation": operation("script recompile_status")},
+                {"status": "completed", "id": "run-1", "failed": False, "compilationFailed": False}, {"entries": []}])
+            with self.subTest(state=state):
+                self.assertFalse(self.unity.recompile(30)["compilation"]["failed"])
+                self.assertEqual(self.unity.call.call_args_list[2].args, ("script recompile_status", {"id": "run-1"}))
 
     def test_unknown_start_cannot_reuse_previous_success(self):
         self.unity.call = Mock(return_value={"status": "idle"})
@@ -512,7 +550,7 @@ class EvidenceAndApprovalTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.context = context(Path(self.temp.name))
+        self.context = context(Path(self.temp.name).resolve())
 
     def test_approval_is_bound_to_preview_and_consumed_once(self):
         with patch.object(core, "workspace_fingerprint", return_value="test-worktree"):
