@@ -43,8 +43,6 @@ namespace GameLogic
         [Header("预览文本(仅编辑器,只读)")]
         public string m_previewText;
 
-        private int m_curSelectLanguage = 0;
-
         /// <summary>
         /// 文本配置ID
         /// </summary>
@@ -87,11 +85,6 @@ namespace GameLogic
         public TextMeshProUGUI TextProBinder => m_textProBinder == null ? m_textProBinder = GetComponent<TextMeshProUGUI>() : m_textProBinder;
 #endif
 
-        private void Awake()
-        {
-            UpdateTextContent();
-        }
-
         private void OnEnable()
         {
             GameEventHelper.AddEvent.Localization.OnLanguageChanged(OnLanguageChanged);
@@ -104,7 +97,6 @@ namespace GameLogic
 
         private void OnLanguageChanged(int language)
         {
-            m_curSelectLanguage = language;
             UpdateTextContent();
         }
 
@@ -171,7 +163,7 @@ namespace GameLogic
                 return UITextIDBinderResultType.NoTextID;
             }
 
-            int langIndex = m_curSelectLanguage;
+            int langIndex = (int)GameModule.LocalizationModule.CurrentLanguage;
             if (langIndex < 0 || langIndex >= textConfig.Content.Length)
             {
                 langIndex = 0;
