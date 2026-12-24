@@ -18,7 +18,7 @@ namespace SuperScrollView
         LoopListView2 mParentListView = null;
         bool mIsInitHandlerCalled = false;
         string mItemPrefabName;
-        int mItemPrefabId = 0;
+        ulong mItemPrefabId = 0;
         RectTransform mCachedRectTransform;
         float mPadding;
         float mDistanceWithViewPortSnapCenter = 0;
@@ -107,7 +107,7 @@ namespace SuperScrollView
             }
         }
 
-        internal int ItemPrefabId
+        internal ulong ItemPrefabId
         {
             get
             {

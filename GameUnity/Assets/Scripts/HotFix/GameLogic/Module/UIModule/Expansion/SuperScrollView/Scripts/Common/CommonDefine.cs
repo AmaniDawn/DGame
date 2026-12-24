@@ -3,6 +3,17 @@ using System.Collections.Generic;
 
 namespace SuperScrollView
 {
+    internal static class ItemPrefabExtensions
+    {
+        internal static ulong GetItemPrefabId(this UnityEngine.GameObject prefab)
+        {
+#if UNITY_6000_4_OR_NEWER
+            return UnityEngine.EntityId.ToULong(prefab.GetEntityId());
+#else
+            return unchecked((uint)prefab.GetInstanceID());
+#endif
+        }
+    }
 
     public enum SnapStatus
     {
