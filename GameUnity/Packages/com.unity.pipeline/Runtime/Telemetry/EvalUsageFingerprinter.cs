@@ -1,11 +1,10 @@
 using System.Collections.Generic;
-using System.Linq;
 using System.Text;
 #if UNITY_6000_5_OR_NEWER
 using Unity.Scripting.LifecycleManagement;
 #endif
 
-#if UNITY_EDITOR || (UNITY_STANDALONE && DEBUG)
+#if UNITY_EDITOR || (UNITY_STANDALONE && (DEBUG || UNITY_INCLUDE_INSTRUMENTATION || ENABLE_PROFILER) && !ENABLE_IL2CPP)
 using UnityPipeline.Microsoft.CodeAnalysis;
 using UnityPipeline.Microsoft.CodeAnalysis.CSharp;
 using UnityPipeline.Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -36,51 +35,8 @@ namespace Unity.Pipeline.Telemetry
     }
 
     /// <summary>
-    /// Extracts a privacy-preserving "fingerprint" of an eval body from its C# syntax tree, without
-    /// storing the raw source (AUTHAPI-29). A fingerprint is the top-level member-access path of each
-    /// access site — e.g. <c>AssetDatabase.Refresh</c>, <c>PlayerSettings.SetScriptingBackend</c>,
-    /// <c>Object.FindFirstObjectByType&lt;T&gt;</c>, <c>MatchManager.Instance.State</c> — which is
-    /// enough to rank which APIs agents actually reach for (steering the eval-displacement backlog,
-    /// AUTHAPI-24).
-    ///
-    /// PRIVACY CONTRACT — strict whitelist rendering. The only source text that can ever appear in a
-    /// fingerprint is an identifier, type name, or member name taken from the syntax tree. Literals,
-    /// interpolated strings, and every expression form not on the whitelist are replaced by the
-    /// neutral <see cref="Placeholder"/> (<c>"secret".Length</c> records as <c>&lt;expr&gt;.Length</c>);
-    /// object creations render as <c>new TypeName</c> (constructor arguments never appear); casts
-    /// unwrap to the inner expression (<c>((Foo)o).Bar</c> records as <c>o.Bar</c>); generic type
-    /// arguments are normalised to arity placeholders (<c>&lt;T&gt;</c>). A path that would be nothing
-    /// but the placeholder carries no API information and is dropped entirely.
-    ///
-    /// Conditional-access chains (<c>a?.B.C()</c>) are fingerprinted with <c>?.</c> normalised to
-    /// <c>.</c>, so they rank together with their unconditional form.
-    ///
-    /// Known blind spots — the ranking UNDERCOUNTS these forms (deliberate, to keep the walker
-    /// simple and re-entrancy-free); consumers of the report should not read absence as proof of
-    /// non-use:
-    /// <list type="bullet">
-    /// <item><description>Arguments nested inside a chain's receiver call are not walked: in
-    /// <c>Configure(Settings.Load()).Apply()</c> only <c>Configure().Apply</c> is recorded — the
-    /// callee chain is not re-entered, so <c>Settings.Load</c> is missed.</description></item>
-    /// <item><description>A bare object creation with no trailing member access (<c>new Foo(...);</c> as a whole
-    /// statement) produces no fingerprint.</description></item>
-    /// <item><description>Bodies nested deeper than the walker's depth guard are abandoned mid-walk.</description></item>
-    /// </list>
-    ///
-    /// Threading: pure Roslyn + BCL — no Unity API calls — so <see cref="Analyze"/> is safe to run
-    /// off the main thread. The telemetry writer relies on this and runs it on a background task
-    /// from a snapshot captured at eval completion.
-    ///
-    /// This is a SEPARATE parse from the one <c>EvalCodeCompiler</c> does to actually compile and
-    /// run the eval, by necessity rather than oversight: that parse is of a generated wrapper
-    /// source (the raw body embedded inside a <c>class PipelineEval_&lt;id&gt; { ... Execute() {
-    /// ... } }</c>) under <c>SourceCodeKind.Regular</c> with the project's <c>#if</c> defines, not
-    /// of the raw body alone as a top-level <c>SourceCodeKind.Script</c> compilation unit the way
-    /// <see cref="Analyze"/> expects it. Sharing that tree would mean threading it out of
-    /// <c>RoslynCompilationService</c> (on both the success AND failure path — failures still get
-    /// recorded) and locating the wrapped <c>Execute()</c> body inside it, coupling this class to
-    /// the wrapper's exact shape. Not worth it today: the extra parse already runs off the eval
-    /// response path (see Threading above), so it costs background CPU, not eval latency.
+    /// Fingerprints an eval body as the member-access paths it uses; literals and other source text are never
+    /// recorded. Safe off the main thread.
     /// </summary>
 #if UNITY_6000_5_OR_NEWER
     [NoAutoStaticsCleanup]
@@ -100,7 +56,7 @@ namespace Unity.Pipeline.Telemetry
         /// </summary>
         public const string Placeholder = "<expr>";
 
-#if UNITY_EDITOR || (UNITY_STANDALONE && DEBUG)
+#if UNITY_EDITOR || (UNITY_STANDALONE && (DEBUG || UNITY_INCLUDE_INSTRUMENTATION || ENABLE_PROFILER) && !ENABLE_IL2CPP)
 
         private static readonly CSharpParseOptions m_ScriptOptions =
             new CSharpParseOptions(kind: SourceCodeKind.Script);
@@ -143,10 +99,12 @@ namespace Unity.Pipeline.Telemetry
         /// </summary>
         private static string Classify(CompilationUnitSyntax root)
         {
-            var statements = root.Members
-                .OfType<GlobalStatementSyntax>()
-                .Select(m => m.Statement)
-                .ToList();
+            var statements = new List<StatementSyntax>();
+            foreach (var member in root.Members)
+            {
+                if (member is GlobalStatementSyntax globalStatement)
+                    statements.Add(globalStatement.Statement);
+            }
 
             if (statements.Count == 1)
             {
@@ -165,10 +123,10 @@ namespace Unity.Pipeline.Telemetry
         {
             var walker = new FingerprintWalker();
             walker.Visit(root);
-            // Take() keeps the first MaxFingerprints access sites in tree (source) order — see the
+            // GetRange keeps the first MaxFingerprints access sites in tree (source) order — see the
             // MaxFingerprints doc for why that truncation policy is acceptable.
             return walker.Fingerprints.Count > MaxFingerprints
-                ? walker.Fingerprints.Take(MaxFingerprints).ToList()
+                ? walker.Fingerprints.GetRange(0, MaxFingerprints)
                 : walker.Fingerprints;
         }
 
@@ -225,10 +183,7 @@ namespace Unity.Pipeline.Telemetry
 
             public override void VisitElementAccessExpression(ElementAccessExpressionSyntax node)
             {
-                // A bare element-access chain head (cache[key]) previously produced NO fingerprint
-                // at all — no member access for the walker to see — while the conditional form
-                // (cache?[key]) records "cache[]": the two must rank together, so bare element
-                // access on a member/name receiver is fingerprinted the same way.
+                // Fingerprint bare element access like its conditional form (cache?[key]) so the two rank together.
                 AddChainHeadFingerprint(node, node.Expression, () => RenderPath(node));
 
                 // Walk the bracket arguments so nested reads/calls inside the indexer are captured.
@@ -243,21 +198,15 @@ namespace Unity.Pipeline.Telemetry
                 if (IsChainHead(node))
                     Add(RenderPath(node));
 
-                // Parity with VisitInvocationExpression/VisitElementAccessExpression: only the head
-                // access's OWN argument list is walked, scoped to WhenNotNull (not the receiver
-                // before '?.') — the receiver's nested-call arguments are the same documented
-                // blind spot the unconditional forms accept, not something '?.' should uncover.
-                // Only the outermost argument lists are visited — the walker recurses within.
-                // Covers both parenthesized (ArgumentListSyntax) and bracketed
-                // (BracketedArgumentListSyntax) forms, so an indexer inside a conditional chain
-                // (a?.b[SomeCall()]) is captured too — a bracketed list was previously invisible
-                // to this sweep, silently dropping SomeCall.
+                // Walk only the head access's own argument lists, matching the unconditional forms' blind spot.
                 if (node.WhenNotNull != null)
                 {
                     foreach (var argumentList in node.WhenNotNull
-                                 .DescendantNodes(n => !(n is ArgumentListSyntax) && !(n is BracketedArgumentListSyntax))
-                                 .Where(n => n is ArgumentListSyntax || n is BracketedArgumentListSyntax))
-                        Visit(argumentList);
+                                 .DescendantNodes(n => !(n is ArgumentListSyntax) && !(n is BracketedArgumentListSyntax)))
+                    {
+                        if (argumentList is ArgumentListSyntax || argumentList is BracketedArgumentListSyntax)
+                            Visit(argumentList);
+                    }
                 }
             }
 
@@ -300,10 +249,7 @@ namespace Unity.Pipeline.Telemetry
                     && !(parent is ElementAccessExpressionSyntax);
             }
 
-            // Also accepts a call or parenthesized expression as the receiver: RenderPath already
-            // knows how to render both (GetHandler()() -> "GetHandler()", (A.B)() -> "A.B"), so
-            // gating them out here was dropping the whole access site instead of rendering it —
-            // not even the placeholder, since Add() was never reached.
+            // A call or parenthesized receiver is accepted: RenderPath renders both, and rejecting one drops the site.
             private static bool IsMemberOrName(ExpressionSyntax expr) =>
                 expr is MemberAccessExpressionSyntax || expr is IdentifierNameSyntax || expr is GenericNameSyntax
                 || expr is InvocationExpressionSyntax || expr is ParenthesizedExpressionSyntax;
@@ -362,13 +308,7 @@ namespace Unity.Pipeline.Telemetry
                 case BaseExpressionSyntax _:
                     return "base";
                 case ConditionalAccessExpressionSyntax cond:
-                    // a?.B.C renders as a.B.C: '?.' is null-propagation noise for ranking
-                    // purposes. Rendering only the bound member (the old fall-through via the bare
-                    // MemberBinding) silently dropped the receiver, producing a colliding entry
-                    // ("State.Value" for MatchManager.Instance?.State.Value). When the chain ends
-                    // in a call, fingerprint the CALLEE (a?.B() -> a.B) so it ranks together with
-                    // its unconditional form — the walker uses the same callee convention for
-                    // plain invocation heads.
+                    // a?.B.C renders as a.B.C, and a?.B() as a.B, so each ranks with its unconditional form.
                     var conditionalTail = cond.WhenNotNull is InvocationExpressionSyntax topCall
                         ? topCall.Expression
                         : cond.WhenNotNull;
@@ -385,7 +325,7 @@ namespace Unity.Pipeline.Telemetry
                 default:
                     // NOT a raw ToString(): anything off the whitelist (string/char/numeric literals,
                     // interpolated strings, lambdas, arithmetic, …) is reduced to the neutral
-                    // placeholder so source text can never leak into the telemetry log (AUTHAPI-29).
+                    // placeholder so source text can never leak into a fingerprint.
                     return Placeholder;
             }
         }

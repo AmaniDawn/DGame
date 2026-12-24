@@ -1,10 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Linq;
 using System.Reflection;
 using Newtonsoft.Json;
 using Unity.Pipeline.Commands;
+using Unity.Profiling;
 using UnityEditor;
 using UnityEditorInternal;
 using UnityEngine;
@@ -33,13 +33,14 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
 
         const int DefaultFrames = 300;
         const double DefaultTimeoutSeconds = 300;
+        const double DefaultStallSeconds = 30;
         const double StatusWriteIntervalSeconds = 0.5;
 
         const string InterruptedMessage =
             "A domain reload (a script change, or entering Play mode with domain reload enabled) ended the recording. Run " + CommandNames.DiagnosticsProfilerRecord + " again.";
 
-        const string EditModeRecordingNote =
-            "Recording Editor frames in Edit mode: frames only advance as the Editor ticks, so keep " + CommandNames.EditorSetAutoTick + " enabled.";
+        const string PlayerRecordingNote =
+            "Recording a Player: the Editor sends the requested areas and callstacks to it but cannot confirm the Player applied them. A capture with no GPU samples is inconclusive: the Player may not have enabled GPU, or its graphics API may not support GPU recording (SystemInfo.supportsGpuRecorder).";
 
         enum State
         {
@@ -52,18 +53,23 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
 
         static State s_State;
 
+        internal static Func<double> Clock = () => EditorApplication.timeSinceStartup;
+        static double Now => Clock();
+
         static string s_CaptureId;
         static string s_Path;
         static ProfilerTarget s_Target;
         static int s_RequestedFrames;
         static bool s_RequestedDeepProfile;
         static double s_RequestedTimeout;
+        static double s_RequestedStallSeconds;
         static List<ProfilerArea> s_RequestedAreas;
         static ProfilerMemoryRecordMode? s_RequestedCallstacks;
 
         static double s_StartTime;
         static double s_LastStatusWrite;
         static int s_BaselineFrameIndex;
+        static FrameArrival s_Arrival;
         static string s_RecordingNote;
         static string[] s_RecordedAreas;
         static string[] s_RecordedCallstacks;
@@ -75,6 +81,7 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
         static bool s_PriorProfileEditor;
         static List<(ProfilerArea Area, bool Enabled)> s_PriorAreas = new List<(ProfilerArea Area, bool Enabled)>();
         static ProfilerMemoryRecordMode s_PriorMemoryRecordMode;
+        static RecordingAutoTick s_AutoTick;
 
         static ProfilerRecordCommands()
         {
@@ -95,7 +102,8 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
             [CliArg("deep-profile", "Whether this is a deep-profiling recording. Must match the Profiler's Deep Profile setting, which this command does not change: turn it on or off in the Profiler window first (for the Editor that reloads scripts). A Player must be a development build with Deep Profiling Support (see " + CommandNames.DiagnosticsProfilerTargets + ").")] bool deepProfile = false,
             [CliArg("timeout-seconds", "Stop and save what was recorded after this long. Default 300.")] double timeoutSeconds = DefaultTimeoutSeconds,
             [CliArg("areas", "Comma-separated Profiler modules to turn on for this recording, as in the Profiler window: CPU, GPU, Rendering, Memory, Audio, Video, Physics, Physics2D, NetworkMessages, NetworkOperations, UI, UIDetails, GlobalIllumination, VirtualTexturing. GPU records per-sample GPU time. Modules not listed stay as they are; the listed ones go back to their previous setting when the recording ends.")] string areas = "",
-            [CliArg("callstacks", "Comma-separated allocation call stacks to record, as in the Profiler window's Call Stacks menu: GCAlloc, UnsafeUtilityMalloc, JobHandleComplete, NativeAlloc, or none. Empty leaves the setting as it is; it goes back to its previous value when the recording ends.")] string callstacks = "")
+            [CliArg("callstacks", "Comma-separated allocation call stacks to record, as in the Profiler window's Call Stacks menu: GCAlloc, UnsafeUtilityMalloc, JobHandleComplete, NativeAlloc, or none. Empty leaves the setting as it is; it goes back to its previous value when the recording ends.")] string callstacks = "",
+            [CliArg("stall-seconds", "Stop when no new frame has arrived for this long: fail if none arrived at all, otherwise save what was recorded. 0 waits for timeout-seconds instead. Default 30.")] double stallSeconds = DefaultStallSeconds)
         {
             if (frames < 0)
             {
@@ -106,6 +114,12 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
             if (timeoutSeconds <= 0)
             {
                 cmd.Log.Error("timeout-seconds must be greater than zero.");
+                return ExitCode.InvalidUsage;
+            }
+
+            if (stallSeconds < 0)
+            {
+                cmd.Log.Error("stall-seconds must be zero (no stall check) or greater.");
                 return ExitCode.InvalidUsage;
             }
 
@@ -137,6 +151,7 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
             s_RequestedFrames = frames;
             s_RequestedDeepProfile = deepProfile;
             s_RequestedTimeout = timeoutSeconds;
+            s_RequestedStallSeconds = stallSeconds;
             s_RequestedAreas = requestedAreas;
             s_RequestedCallstacks = requestedCallstacks;
             s_RecordedAreas = null;
@@ -194,7 +209,7 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
             return ExitCode.Success;
         }
 
-        [CliGroupCommand(Group, "Get the status of the last Profiler recording: idle | queued | recording | completed | failed | interrupted.", MainThreadRequired = false, Tags = new[] { "observability/profiling" }, Effect = CommandEffect.ReadOnly)]
+        [CliGroupCommand(Group, "Get the status of the last Profiler recording: idle | queued | recording | completed | failed | interrupted, or unreadable | malformed when the status file could not be read.", MainThreadRequired = false, Tags = new[] { "observability/profiling" }, Effect = CommandEffect.ReadOnly)]
         internal static ExitCode ProfilerRecordStatus(CommandContext cmd)
         {
             cmd.Result.Write(StatusFileReader.ReadOrIdle(StatusFile));
@@ -209,7 +224,7 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
 
         static void UnsubscribeUpdate() => EditorApplication.update -= OnUpdate;
 
-        static void OnUpdate()
+        internal static void OnUpdate()
         {
             if (s_State == State.Recording)
             {
@@ -302,8 +317,12 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
 
                 if (!Enum.TryParse(name, true, out ProfilerMemoryRecordMode flag) || !Enum.IsDefined(typeof(ProfilerMemoryRecordMode), flag))
                 {
-                    var names = Enum.GetValues(typeof(ProfilerMemoryRecordMode)).Cast<ProfilerMemoryRecordMode>()
-                        .Where(v => v != ProfilerMemoryRecordMode.None);
+                    var names = new List<string>();
+                    foreach (ProfilerMemoryRecordMode v in Enum.GetValues(typeof(ProfilerMemoryRecordMode)))
+                    {
+                        if (v != ProfilerMemoryRecordMode.None)
+                            names.Add(v.ToString());
+                    }
                     error = $"Unknown callstack mode '{name}'. Use none, or: {string.Join(", ", names)}.";
                     return false;
                 }
@@ -327,6 +346,30 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
             return true;
         }
 
+        /// <summary>The Profiler category of an area, mirroring the Editor's own area-to-category map. Null when the area has no category.</summary>
+        internal static string ProfilerCategoryName(ProfilerArea area)
+        {
+            switch (area)
+            {
+                case ProfilerArea.CPU: return ProfilerCategory.Scripts.Name;
+                // ProfilerCategory.GPU is internal to the engine, so its registered name is spelled out.
+                case ProfilerArea.GPU: return "GPU";
+                case ProfilerArea.Rendering: return ProfilerCategory.Render.Name;
+                case ProfilerArea.Memory: return ProfilerCategory.Memory.Name;
+                case ProfilerArea.Audio: return ProfilerCategory.Audio.Name;
+                case ProfilerArea.Video: return ProfilerCategory.Video.Name;
+                case ProfilerArea.Physics:
+                case ProfilerArea.Physics2D: return ProfilerCategory.Physics.Name;
+                case ProfilerArea.NetworkMessages:
+                case ProfilerArea.NetworkOperations: return ProfilerCategory.Network.Name;
+                case ProfilerArea.UI:
+                case ProfilerArea.UIDetails: return ProfilerCategory.Gui.Name;
+                case ProfilerArea.GlobalIllumination: return ProfilerCategory.Lighting.Name;
+                case ProfilerArea.VirtualTexturing: return ProfilerCategory.VirtualTexturing.Name;
+                default: return null;
+            }
+        }
+
         static void StartRecording()
         {
             s_Target.VerifyStillSelected();
@@ -335,6 +378,7 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
             var deepProfileError = DeepProfileError(s_Target, s_RequestedDeepProfile);
             if (deepProfileError != null)
                 throw new InvalidOperationException(deepProfileError);
+            ProfilerCategoryToggle.Require();
 
             CaptureOutput.EnsureDirectory(s_Path);
 
@@ -342,12 +386,23 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
             s_PriorProfileEditor = ProfilerDriver.profileEditor;
             s_Started = true;
 
-            // Only the requested modules are touched, and only those are put back afterwards.
+            // An unfocused Editor ticks slowly, and it only takes in frames, its own or a Player's, as it ticks.
+            s_AutoTick = RecordingAutoTick.Acquire();
+
+            // Only the requested modules are touched, and only those are put back afterwards. Every prior
+            // state is read before any change, because areas can share a category.
             s_PriorAreas.Clear();
             foreach (var area in s_RequestedAreas)
-            {
                 s_PriorAreas.Add((area, ProfilerDriver.IsAreaEnabled(area)));
+
+            foreach (var area in s_RequestedAreas)
+            {
                 ProfilerDriver.SetAreaEnabled(area, true);
+                // SetAreaEnabled changes only the Editor's categories. A connected Player is sent the set that
+                // SetCategoryEnabled maintains; without these categories it turns the module off again.
+                var category = ProfilerCategoryName(area);
+                if (category != null)
+                    ProfilerCategoryToggle.Set(category, true);
             }
 
             if (s_RequestedCallstacks.HasValue)
@@ -356,11 +411,31 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
                 ProfilerDriver.memoryRecordMode = s_RequestedCallstacks.Value;
             }
 
-            s_RecordedAreas = Enum.GetValues(typeof(ProfilerArea)).Cast<ProfilerArea>()
-                .Where(ProfilerDriver.IsAreaEnabled).Select(a => a.ToString()).ToArray();
+            // The Editor's own module flags. A Player does not confirm what it applied, so for a Player the
+            // requested areas are reported instead: they are what the Editor sent to it.
+            var recordedAreas = new List<string>();
+            if (s_Target.IsEditor)
+            {
+                foreach (ProfilerArea a in Enum.GetValues(typeof(ProfilerArea)))
+                {
+                    if (ProfilerDriver.IsAreaEnabled(a))
+                        recordedAreas.Add(a.ToString());
+                }
+            }
+            else
+            {
+                foreach (var a in s_RequestedAreas)
+                    recordedAreas.Add(a.ToString());
+            }
+            s_RecordedAreas = recordedAreas.ToArray();
             var memoryMode = ProfilerDriver.memoryRecordMode;
-            s_RecordedCallstacks = Enum.GetValues(typeof(ProfilerMemoryRecordMode)).Cast<ProfilerMemoryRecordMode>()
-                .Where(m => m != ProfilerMemoryRecordMode.None && memoryMode.HasFlag(m)).Select(m => m.ToString()).ToArray();
+            var recordedCallstacks = new List<string>();
+            foreach (ProfilerMemoryRecordMode m in Enum.GetValues(typeof(ProfilerMemoryRecordMode)))
+            {
+                if (m != ProfilerMemoryRecordMode.None && memoryMode.HasFlag(m))
+                    recordedCallstacks.Add(m.ToString());
+            }
+            s_RecordedCallstacks = recordedCallstacks.ToArray();
 
             // Without this an Editor target only records while in Play mode.
             if (s_Target.IsEditor)
@@ -369,8 +444,9 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
             // SaveProfile writes the entire history, so start from an empty one.
             ProfilerDriver.ClearAllFrames();
             s_BaselineFrameIndex = ProfilerDriver.lastFrameIndex;
-            s_StartTime = EditorApplication.timeSinceStartup;
-            s_RecordingNote = s_Target.IsEditor && !EditorApplication.isPlaying ? EditModeRecordingNote : null;
+            s_StartTime = Now;
+            s_Arrival = new FrameArrival(s_BaselineFrameIndex, s_StartTime);
+            s_RecordingNote = !s_Target.IsEditor ? PlayerRecordingNote : null;
             s_State = State.Recording;
 
             ProfilerDriver.enabled = true;
@@ -393,13 +469,24 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
                     return;
                 }
 
-                if (EditorApplication.timeSinceStartup - s_StartTime > s_RequestedTimeout)
+                var now = Now;
+                s_Arrival.Observe(ProfilerDriver.lastFrameIndex, now);
+                if (s_Arrival.IsStalled(now, s_RequestedStallSeconds))
                 {
-                    Finish(recorded, $"Timed out after {s_RequestedTimeout:0}s with {recorded} of {s_RequestedFrames} frames; saved what was recorded.");
+                    if (recorded == 0)
+                        Fail(StallError(s_RequestedStallSeconds, s_Target.IsEditor));
+                    else
+                        Finish(recorded, FormattableString.Invariant($"No new frames for {s_RequestedStallSeconds:0.#}s, so the recording stopped with {recorded} of {s_RequestedFrames} frames; saved what was recorded."));
                     return;
                 }
 
-                if (EditorApplication.timeSinceStartup - s_LastStatusWrite >= StatusWriteIntervalSeconds)
+                if (Now - s_StartTime > s_RequestedTimeout)
+                {
+                    Finish(recorded, FormattableString.Invariant($"Timed out after {s_RequestedTimeout:0}s with {recorded} of {s_RequestedFrames} frames; saved what was recorded."));
+                    return;
+                }
+
+                if (Now - s_LastStatusWrite >= StatusWriteIntervalSeconds)
                     WriteRecordingStatus(recorded);
             }
             catch (Exception ex)
@@ -418,8 +505,8 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
             var saved = RetainedFrames();
             if (saved <= 0)
             {
-                return Fail("No Profiler frames were recorded, so there is nothing to save. For an Editor target " +
-                    "check that the Editor is ticking (" + CommandNames.EditorSetAutoTick + "); for a Player target check it is still connected.");
+                return Fail("No Profiler frames were recorded, so there is nothing to save. For a Player target check it is " +
+                    "still connected (" + CommandNames.DiagnosticsProfilerTargets + ").");
             }
 
             if (saved < recorded)
@@ -458,7 +545,7 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
             var status = BaseStatus("completed");
             status.FramesRecorded = recorded;
             status.FramesSaved = saved;
-            status.ElapsedSeconds = EditorApplication.timeSinceStartup - s_StartTime;
+            status.ElapsedSeconds = Now - s_StartTime;
             status.SizeBytes = CaptureOutput.SizeOf(s_Path);
             status.Message = message;
             WriteStatus(status);
@@ -487,9 +574,30 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
                     ProfilerDriver.profileEditor = s_PriorProfileEditor;
                 foreach (var prior in s_PriorAreas)
                     ProfilerDriver.SetAreaEnabled(prior.Area, prior.Enabled);
+                // A connected Player is sent the category set, so the categories this recording enabled are
+                // removed again. Areas that share a category keep it on if any of them was on before.
+                var categories = new List<string>();
+                var categoryEnabled = new Dictionary<string, bool>();
+                foreach (var prior in s_PriorAreas)
+                {
+                    var category = ProfilerCategoryName(prior.Area);
+                    if (category == null)
+                        continue;
+                    if (categoryEnabled.TryGetValue(category, out var enabled))
+                        categoryEnabled[category] = enabled || prior.Enabled;
+                    else
+                    {
+                        categories.Add(category);
+                        categoryEnabled.Add(category, prior.Enabled);
+                    }
+                }
+                foreach (var category in categories)
+                    ProfilerCategoryToggle.Set(category, categoryEnabled[category]);
                 s_PriorAreas.Clear();
                 if (s_RequestedCallstacks.HasValue)
                     ProfilerDriver.memoryRecordMode = s_PriorMemoryRecordMode;
+                s_AutoTick?.Restore();
+                s_AutoTick = null;
                 s_Started = false;
             }
 
@@ -535,20 +643,37 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
             };
         }
 
+        internal static void ReportArrival(ProfilerRecordStatus status, int recorded, FrameArrival arrival, double now)
+        {
+            status.FramesReceived = recorded;
+            status.SecondsSinceLastFrame = arrival?.SecondsSinceLastFrame(now);
+        }
+
         static void WriteRecordingStatus(int recorded)
         {
             var status = BaseStatus("recording");
             status.FramesRecorded = recorded;
+            ReportArrival(status, recorded, s_Arrival, Now);
             // Frames still in the history, so a caller watching a long recording sees the bounded
             // history biting rather than discovering it only in the completed status.
             status.FramesSaved = RetainedFrames();
-            status.ElapsedSeconds = EditorApplication.timeSinceStartup - s_StartTime;
+            status.ElapsedSeconds = Now - s_StartTime;
             status.Message = s_RecordingNote;
             WriteStatus(status);
-            s_LastStatusWrite = EditorApplication.timeSinceStartup;
+            s_LastStatusWrite = Now;
         }
 
-        static int RecordedFrames() => RecordedFrames(ProfilerDriver.lastFrameIndex, s_BaselineFrameIndex);
+        /// <summary>Why a recording that received no frame within <paramref name="stallSeconds"/> failed.</summary>
+        internal static string StallError(double stallSeconds, bool targetIsEditor)
+        {
+            var cause = targetIsEditor
+                ? "The Editor is not producing Profiler frames: check it is not paused or blocked."
+                : "The Player is probably not connected, or connected but not sending: check " + CommandNames.DiagnosticsProfilerTargets +
+                  ", reconnect with " + CommandNames.DiagnosticsProfilerConnect + " (relaunch the Player if needed), then record again.";
+            return FormattableString.Invariant($"No Profiler frames arrived for {stallSeconds:0.#}s after recording started. {cause}");
+        }
+
+        internal static int RecordedFrames() => RecordedFrames(ProfilerDriver.lastFrameIndex, s_BaselineFrameIndex);
 
         static int RetainedFrames() =>
             RetainedFrames(ProfilerDriver.firstFrameIndex, ProfilerDriver.lastFrameIndex, s_BaselineFrameIndex);
@@ -615,8 +740,62 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
             }
             catch (Exception ex)
             {
-                Debug.LogError($"[ProfilerRecord] Failed to write status file: {ex.Message}");
+                PipelineLog.Warning($"[ProfilerRecord] Failed to write status file: {ex.Message}");
             }
+        }
+    }
+
+    /// <summary>When the Profiler last received a new frame, from its last frame index sampled over time.</summary>
+    sealed class FrameArrival
+    {
+        int m_LastIndex;
+        double m_LastArrival;
+
+        public FrameArrival(int baselineIndex, double now)
+        {
+            m_LastIndex = baselineIndex;
+            m_LastArrival = now;
+        }
+
+        public void Observe(int lastFrameIndex, double now)
+        {
+            if (lastFrameIndex <= m_LastIndex)
+                return;
+
+            m_LastIndex = lastFrameIndex;
+            m_LastArrival = now;
+        }
+
+        public double SecondsSinceLastFrame(double now) => now - m_LastArrival;
+
+        /// <summary>Never true for a zero <paramref name="limitSeconds"/>.</summary>
+        public bool IsStalled(double now, double limitSeconds) => limitSeconds > 0 && SecondsSinceLastFrame(now) >= limitSeconds;
+    }
+
+    /// <summary>
+    /// Keeps the Editor ticking for one recording, then puts auto-tick back as it was. Never persisted,
+    /// so after a domain reload the user's own auto-tick choice applies again.
+    /// </summary>
+    sealed class RecordingAutoTick
+    {
+        readonly bool m_Changed;
+
+        RecordingAutoTick(bool changed) => m_Changed = changed;
+
+        /// <summary>Leaves auto-tick alone when it is already on, so its interval is kept.</summary>
+        public static RecordingAutoTick Acquire()
+        {
+            if (AutoTickCommand.IsEnabled)
+                return new RecordingAutoTick(false);
+
+            // On failure the recording still runs; if the Editor then stalls, the stall check ends it.
+            return new RecordingAutoTick(AutoTickCommand.Set(true, AutoTickCommand.DefaultIntervalMs, persist: false, out _));
+        }
+
+        public void Restore()
+        {
+            if (m_Changed)
+                AutoTickCommand.Set(false, AutoTickCommand.DefaultIntervalMs, persist: false, out _);
         }
     }
 
@@ -644,6 +823,38 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
             {
                 return null;
             }
+        }
+    }
+
+    /// <summary>
+    /// Enables or disables a Profiler category by name. <c>ProfilerDriver.SetAreaEnabled</c> changes only the
+    /// Editor's own categories; a connected Player is sent the set that <c>SetCategoryEnabled</c> maintains.
+    /// That method is internal, so it is reached by reflection, as <see cref="ProfilerCaptureFolder"/> does.
+    /// </summary>
+    static class ProfilerCategoryToggle
+    {
+        static MethodInfo s_SetCategoryEnabled;
+        static bool s_Resolved;
+
+        /// <summary>Throws when this Editor lacks the method, so a recording fails before it changes anything.</summary>
+        public static void Require()
+        {
+            if (!s_Resolved)
+            {
+                s_Resolved = true;
+                // Not a sweep of AppDomain.GetAssemblies(), which trips the UAC0005 analyzer.
+                s_SetCategoryEnabled = typeof(ProfilerDriver).GetMethod("SetCategoryEnabled",
+                    BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic, null, new[] { typeof(string), typeof(bool) }, null);
+            }
+
+            if (s_SetCategoryEnabled == null)
+                throw new InvalidOperationException("This Editor does not provide ProfilerDriver.SetCategoryEnabled, so Profiler categories cannot be sent to a Player.");
+        }
+
+        public static void Set(string categoryName, bool enabled)
+        {
+            Require();
+            s_SetCategoryEnabled.Invoke(null, new object[] { categoryName, enabled });
         }
     }
 
@@ -676,6 +887,14 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
         /// Profiler's bounded history.</summary>
         [JsonProperty("framesSaved", NullValueHandling = NullValueHandling.Ignore)]
         public int? FramesSaved { get; set; }
+
+        /// <summary>Frames the Editor has received since recording started, while recording. Same as framesRecorded.</summary>
+        [JsonProperty("framesReceived", NullValueHandling = NullValueHandling.Ignore)]
+        public int? FramesReceived { get; set; }
+
+        /// <summary>Seconds since the last new frame arrived, or since recording started when none has, while recording.</summary>
+        [JsonProperty("secondsSinceLastFrame", NullValueHandling = NullValueHandling.Ignore)]
+        public double? SecondsSinceLastFrame { get; set; }
 
         [JsonProperty("deepProfile", NullValueHandling = NullValueHandling.Ignore)]
         public bool? DeepProfile { get; set; }

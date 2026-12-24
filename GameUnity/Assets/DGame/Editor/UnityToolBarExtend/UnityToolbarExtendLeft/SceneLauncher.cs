@@ -1,138 +1,69 @@
-﻿#if !UNITY_6000_3_OR_NEWER
-
-using UnityEditor;
+﻿using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
-using UnityEngine.SceneManagement;
 
 namespace DGame
 {
-    public partial class UnityToolbarExtendLeft
+    [InitializeOnLoad]
+    internal static class SceneLauncher
     {
-        private const string PREVIOUS_SCREEN_KEY = "DGame_PreviousScreenPath";
-        private const string IS_LAUNCHER_BUTTON = "DGame_IsLauncher";
+        private const string START_SCENE = "Assets/Scenes/GameStart/GameStart.unity";
+        private const string PREVIOUS_START_SCENE = "DGame.PreviousPlayModeStartScene";
 
-        private static readonly string SceneMain = "GameStart";
-        private static readonly string ButtonStyleName = "Tab middle";
-        private static GUIStyle m_buttonGUIStyle;
-
-        private static void OnToolbarGUI_ScreenLauncher()
+        static SceneLauncher()
         {
-            if (m_buttonGUIStyle == null)
+            EditorApplication.playModeStateChanged += OnPlayModeStateChanged;
+            EditorApplication.quitting += RestoreStartScene;
+        }
+
+        internal static Texture2D Icon =>
+            EditorGUIUtility.IconContent(EditorApplication.isPlaying ? "StopButton" : "PlayButton").image as Texture2D;
+
+        internal static void TogglePlayMode()
+        {
+            if (EditorApplication.isPlaying)
             {
-                m_buttonGUIStyle = new GUIStyle(ButtonStyleName)
-                {
-                    padding = new RectOffset(2, 8, 2, 2),
-                    alignment = TextAnchor.MiddleCenter,
-                    fontStyle = FontStyle.Bold,
-                };
+                EditorApplication.ExitPlaymode();
+                return;
             }
 
-            GUILayout.FlexibleSpace();
-
-            if (GUILayout.Button(
-                    new GUIContent("运行场景", EditorGUIUtility.FindTexture("PlayButton"), "启动场景"), m_buttonGUIStyle))
+            if (EditorApplication.isCompiling || EditorApplication.isPlayingOrWillChangePlaymode)
             {
-                SceneHelper.StartScene(SceneMain);
+                return;
             }
+
+            var startScene = AssetDatabase.LoadAssetAtPath<SceneAsset>(START_SCENE);
+            if (startScene == null)
+            {
+                Debug.LogWarning($"找不到入口场景：{START_SCENE}");
+                return;
+            }
+
+            // 仅本次从入口启动，由 Unity 保留编辑中的场景和未保存改动。
+            var previous = EditorSceneManager.playModeStartScene;
+            SessionState.SetString(PREVIOUS_START_SCENE, previous == null ? string.Empty : AssetDatabase.GetAssetPath(previous));
+            EditorSceneManager.playModeStartScene = startScene;
+            EditorApplication.EnterPlaymode();
         }
 
         private static void OnPlayModeStateChanged(PlayModeStateChange state)
         {
-            if (state == PlayModeStateChange.EnteredEditMode)
+            if (state == PlayModeStateChange.EnteredPlayMode || state == PlayModeStateChange.EnteredEditMode)
             {
-                // 从 EditorPrefs 读取之前的场景路径 并恢复之前的场景
-                var previousScenePath = EditorPrefs.GetString(PREVIOUS_SCREEN_KEY, string.Empty);
-                if (!string.IsNullOrEmpty(previousScenePath) && EditorPrefs.GetBool(IS_LAUNCHER_BUTTON))
-                {
-                    EditorApplication.delayCall += () =>
-                    {
-                        if (EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo())
-                        {
-                            EditorSceneManager.OpenScene(previousScenePath);
-                        }
-                    };
-                }
-
-                EditorPrefs.SetBool(IS_LAUNCHER_BUTTON, false);
+                RestoreStartScene();
             }
         }
 
-        private static void OnEditorQuit()
+        private static void RestoreStartScene()
         {
-            EditorPrefs.SetString(PREVIOUS_SCREEN_KEY, "");
-            EditorPrefs.SetBool(IS_LAUNCHER_BUTTON, false);
-        }
-
-        private static class SceneHelper
-        {
-            private static string m_sceneToOpen;
-
-            public static void StartScene(string sceneName)
+            var previousPath = SessionState.GetString(PREVIOUS_START_SCENE, "-");
+            if (previousPath != "-")
             {
-                if (EditorApplication.isPlaying)
-                {
-                    EditorApplication.isPlaying = false;
-                }
-
-                var activeScene = SceneManager.GetActiveScene();
-
-                // 缓存一下当前正在进行编辑的场景文件
-                if (activeScene.isLoaded && activeScene.name != sceneName)
-                {
-                    EditorPrefs.SetString(PREVIOUS_SCREEN_KEY, activeScene.path);
-                    EditorPrefs.SetBool(IS_LAUNCHER_BUTTON, true);
-                }
-
-                m_sceneToOpen = sceneName;
-                EditorApplication.update += OnUpdate;
-            }
-
-            private static void OnUpdate()
-            {
-                if (string.IsNullOrEmpty(m_sceneToOpen) ||
-                    EditorApplication.isPlaying || EditorApplication.isPaused ||
-                    EditorApplication.isCompiling || EditorApplication.isPlayingOrWillChangePlaymode)
-                {
-                    return;
-                }
-                EditorApplication.update -= OnUpdate;
-
-                if (EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo())
-                {
-                    string[] guids = AssetDatabase.FindAssets("t:scene " + m_sceneToOpen, null);
-
-                    if (guids.Length <= 0)
-                    {
-                        Debug.LogWarning("找不到场景文件");
-                    }
-                    else
-                    {
-                        string scenePath = null;
-
-                        for (int i = 0; i < guids.Length; i++)
-                        {
-                            scenePath = AssetDatabase.GUIDToAssetPath(guids[i]);
-
-                            if (scenePath.EndsWith("/" + m_sceneToOpen + ".unity"))
-                            {
-                                break;
-                            }
-                        }
-
-                        if (string.IsNullOrEmpty(scenePath))
-                        {
-                            scenePath = AssetDatabase.GUIDToAssetPath(guids[0]);
-                        }
-                        EditorSceneManager.OpenScene(scenePath, OpenSceneMode.Single);
-                        EditorApplication.isPlaying = true;
-                    }
-                }
-
-                m_sceneToOpen = null;
+                SessionState.EraseString(PREVIOUS_START_SCENE);
+                EditorSceneManager.playModeStartScene = string.IsNullOrEmpty(previousPath)
+                    ? null
+                    : AssetDatabase.LoadAssetAtPath<SceneAsset>(previousPath);
             }
         }
     }
 }
-
-#endif

@@ -29,16 +29,11 @@ namespace Unity.Pipeline.Compilation
         {
             // Route IlInterpreter registration warnings to the Unity console (the default sink is
             // stderr, which Unity players never surface).
-            IlInterpreter.Interpreter.HostBinding.Warn = msg => Debug.LogWarning(msg);
+            IlInterpreter.Interpreter.HostBinding.Warn = msg => PipelineLog.Warning(msg);
 
             var binding = AddStandardUnity(new IlInterpreter.Interpreter.HostBinding().AllowBcl())
                 .AllowType(typeof(Debug)); // logging from eval/reloaded bodies (eval overlays capture on top)
-            // Demand-time auto-bind: the interpreter resolves every TypeRef a loaded script carries
-            // through this policy, so engine/game types outside the curated surface bind on first use
-            // instead of throwing "not registered". The curated list above stays the fast-path core
-            // (typed delegates, flat structs) — a floor, not a ceiling.
-            // Types the policy declines (see ResolveAutoBindType) are not bindable — the
-            // project-extension seam that could promote them was deferred to a future release.
+            // Types outside the curated surface bind on first use through this policy.
             binding.AutoBindResolver = ResolveAutoBindType;
             return binding;
         }
@@ -55,7 +50,7 @@ namespace Unity.Pipeline.Compilation
         {
             foreach (var asm in PipelineUtils.GetLoadedAssemblies())
             {
-                if (IsAutoBindSkippedAssembly(asm.GetName().Name ?? string.Empty)) continue;
+                if (IsAutoBindSkippedAssembly(PipelineUtils.GetAssemblyName(asm) ?? string.Empty)) continue;
                 Type t = null;
                 try { t = asm.GetType(fullName, throwOnError: false); } catch { }
                 if (t != null) return t;
@@ -75,11 +70,6 @@ namespace Unity.Pipeline.Compilation
             name.StartsWith("nunit.", StringComparison.Ordinal) ||
             name.StartsWith("Unity.Pipeline", StringComparison.Ordinal);
 
-        /// <summary>
-        /// Register the standard UnityEngine type surface onto <paramref name="binding"/> (fluent).
-        /// Private: <see cref="CreateStandard"/> is the only supported way to build the surface,
-        /// closing the compose-it-yourself seam where per-site drift used to enter.
-        /// </summary>
         static IlInterpreter.Interpreter.HostBinding AddStandardUnity(IlInterpreter.Interpreter.HostBinding binding)
         {
             return binding

@@ -2,7 +2,6 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.IO;
-using System.Linq;
 using System.Reflection;
 using System.Text;
 using System.Threading;
@@ -357,9 +356,12 @@ namespace Unity.Pipeline.Editor.Commands.ProjectAudit
             if (requested == null || requested.Count == 0)
                 return null;
 
-            var unknown = requested
-                .Where(r => !validNames.Any(v => string.Equals(v, r, StringComparison.OrdinalIgnoreCase)))
-                .ToList();
+            var unknown = new List<string>();
+            foreach (var r in requested)
+            {
+                if (!ContainsIgnoreCase(validNames, r))
+                    unknown.Add(r);
+            }
             if (unknown.Count == 0)
                 return null;
 
@@ -367,14 +369,28 @@ namespace Unity.Pipeline.Editor.Commands.ProjectAudit
                 $"Valid categories: {string.Join(", ", validNames)}.";
         }
 
+        static bool ContainsIgnoreCase(IReadOnlyCollection<string> names, string name)
+        {
+            foreach (var v in names)
+            {
+                if (string.Equals(v, name, StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+            return false;
+        }
+
         static List<string> ParseCategoryNames(string categories)
         {
+            var names = new List<string>();
             if (string.IsNullOrWhiteSpace(categories))
-                return new List<string>();
-            return categories.Split(',')
-                .Select(c => c.Trim())
-                .Where(c => c.Length > 0)
-                .ToList();
+                return names;
+            foreach (var c in categories.Split(','))
+            {
+                var trimmed = c.Trim();
+                if (trimmed.Length > 0)
+                    names.Add(trimmed);
+            }
+            return names;
         }
 
         /// <summary>Build the array for AnalysisParams.Categories, or null when no filter was requested (= all).</summary>
@@ -441,7 +457,7 @@ namespace Unity.Pipeline.Editor.Commands.ProjectAudit
             }
             catch (Exception ex)
             {
-                Debug.LogError($"[ProjectAudit] Failed to write status file: {ex.Message}");
+                PipelineLog.Warning($"[ProjectAudit] Failed to write status file: {ex.Message}");
             }
         }
 
@@ -559,8 +575,8 @@ namespace Unity.Pipeline.Editor.Commands.ProjectAudit
             var reportItemType = Require(asm, "Unity.ProjectAuditor.Editor.ReportItem");
             var descriptorType = Require(asm, "Unity.ProjectAuditor.Editor.Descriptor");
 
-            AuditAsyncMethod = Require(ProjectAuditorType.GetMethods()
-                .FirstOrDefault(m => m.Name == "AuditAsync" && m.GetParameters().Length == 2), "ProjectAuditor.AuditAsync");
+            AuditAsyncMethod = Require(Array.Find(ProjectAuditorType.GetMethods(),
+                m => m.Name == "AuditAsync" && m.GetParameters().Length == 2), "ProjectAuditor.AuditAsync");
             CategoriesField = Require(AnalysisParamsType.GetField("Categories"), "AnalysisParams.Categories");
             CategoryElementType = Require(CategoriesField.FieldType.GetElementType(), "AnalysisParams.Categories element type");
             CategoryWrapperCtor = CategoryElementType == IssueCategoryType

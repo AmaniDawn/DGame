@@ -7,7 +7,7 @@
     "allowUnsafeCode": true,
     "overrideReferences": false,
     "precompiledReferences": [],
-    "autoReferenced": true,
+    "autoReferenced": false,
     "defineConstraints": [
         "UNITY_EDITOR || ENABLE_PIPELINE_SCENE_PREVIEW"
     ],

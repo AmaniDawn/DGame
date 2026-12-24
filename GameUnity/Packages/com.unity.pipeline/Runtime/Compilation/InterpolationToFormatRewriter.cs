@@ -1,8 +1,8 @@
 // The package bundles Roslyn renamed with a "UnityPipeline." prefix (Runtime/Plugins/CodeAnalysis);
 // the dotnet test projects reference the same DLLs (IlInterpreter/BundledRoslyn.props). Those plugins
-// ship only to the Editor and desktop players, so mobile/console players compile this file out; the
+// ship only to the Editor and Mono desktop players, so mobile, console and IL2CPP players compile this file out; the
 // dotnet harnesses define PIPELINE_HAS_ROSLYN.
-#if UNITY_EDITOR || UNITY_STANDALONE || PIPELINE_HAS_ROSLYN
+#if UNITY_EDITOR || (UNITY_STANDALONE && !ENABLE_IL2CPP) || PIPELINE_HAS_ROSLYN
 using System.Collections.Generic;
 using System.Text;
 using UnityPipeline.Microsoft.CodeAnalysis;

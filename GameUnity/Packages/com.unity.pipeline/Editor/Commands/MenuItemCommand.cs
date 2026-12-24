@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Reflection;
 using Newtonsoft.Json;
 using Unity.Pipeline.Commands;
@@ -12,30 +11,8 @@ using Unity.Scripting.LifecycleManagement;
 namespace Unity.Pipeline.Editor.Commands
 {
     /// <summary>
-    /// Executes an Editor menu item by its path (e.g. "Assets/Reimport All"), or — when called with
-    /// no path — lists the available menu items. Backs the <c>unity menu</c> CLI command (CLI-110):
-    /// <c>unity menu</c> lists options, <c>unity menu "&lt;path&gt;"</c> executes one. The CLI only
-    /// forwards the request; all logic lives here, per the two-commands design.
-    ///
-    /// Named <c>MenuItemCommand</c> (not <c>MenuCommand</c>) to avoid colliding with the built-in
-    /// <see cref="UnityEditor.MenuCommand"/> type, which would make unqualified references ambiguous
-    /// in any file that also imports <c>UnityEditor</c>.
-    ///
-    /// Execution wraps <see cref="EditorApplication.ExecuteMenuItem"/>, which returns <c>false</c>
-    /// when the item could not be invoked — either because the path does not exist or because the
-    /// item is currently disabled (its validation function returned false). The API does not
-    /// distinguish those cases, so a failure is reported as "not found or disabled" with the
-    /// <see cref="ExitCode.NotFound"/> exit code.
-    ///
-    /// Listing reflects the <em>actual</em> Editor menu via the internal
-    /// <c>UnityEditor.Menu.GetMenuItems</c> API (accessed by reflection, mirroring
-    /// <see cref="FocusEditorCommand"/>). Unlike scanning <c>[MenuItem]</c> attributes, this also
-    /// covers menus Unity defines natively (much of <c>GameObject/…</c>, <c>Assets/Create/…</c>,
-    /// <c>File/…</c>, etc.), which carry no attribute and would otherwise be missed.
-    ///
-    /// Note: some menu items are heavy, show a modal confirmation, or trigger a domain reload/quit
-    /// (which tears the server down before it can reply). That is the nature of the invoked item;
-    /// such cases are a known limitation of driving arbitrary menus over a request/response call.
+    /// Named to avoid clashing with <see cref="UnityEditor.MenuCommand"/>. Lists through the internal
+    /// <c>Menu.GetMenuItems</c> by reflection, which includes native menus that have no [MenuItem].
     /// </summary>
 #if UNITY_6000_5_OR_NEWER
     [NoAutoStaticsCleanup]
@@ -161,7 +138,7 @@ namespace Unity.Pipeline.Editor.Commands
             foreach (var root in CollectRoots())
                 CollectItemsUnder(root, paths);
 
-            return paths.ToList();
+            return new List<string>(paths);
         }
 
         /// <summary>
@@ -177,7 +154,7 @@ namespace Unity.Pipeline.Editor.Commands
 
             foreach (var method in TypeCache.GetMethodsWithAttribute<MenuItem>())
             {
-                foreach (var attr in method.GetCustomAttributes(typeof(MenuItem), false).Cast<MenuItem>())
+                foreach (MenuItem attr in method.GetCustomAttributes(typeof(MenuItem), false))
                 {
                     if (attr.validate || string.IsNullOrEmpty(attr.menuItem))
                         continue;

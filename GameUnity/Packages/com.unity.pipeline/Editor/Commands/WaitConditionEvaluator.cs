@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Reflection;
 using Newtonsoft.Json.Linq;
 using Unity.Pipeline;
@@ -105,21 +104,7 @@ namespace Unity.Pipeline.Editor.Commands
     }
 
     /// <summary>
-    /// Reads and compares a member value for the <c>wait_for</c> command (AUTHAPI-25).
-    ///
-    /// Member resolution mirrors the rules AUTHAPI-16's invoke/query surface will use (that shared
-    /// resolver does not exist yet, so this is a self-contained implementation the two can later
-    /// converge on — see PR notes):
-    ///  - <c>target</c> (an <see cref="Unity.Pipeline.Models.ObjectRef"/>) resolves via
-    ///    <see cref="ObjectResolver"/>; the member path then walks instance members from it.
-    ///  - <c>findType</c> resolves a UnityEngine.Object type and walks from a live (non-persistent,
-    ///    unhidden) instance — prefab assets and hidden editor internals are filtered out, scene
-    ///    instances are preferred, and an ambiguous match binds deterministically to the lowest
-    ///    instance id with a note on the result.
-    ///  - Otherwise the member path is a fully-qualified static path (<c>Ns.Type.StaticMember.Nested</c>).
-    ///
-    /// Only readable fields and properties are resolved — write-only members and methods are rejected,
-    /// so the surface is read-only by construction.
+    /// Resolves only readable fields and properties, so the surface is read-only by construction.
     /// </summary>
     internal static class WaitConditionEvaluator
     {
@@ -472,7 +457,7 @@ namespace Unity.Pipeline.Editor.Commands
             }
             catch (ReflectionTypeLoadException ex)
             {
-                return ex.Types?.Where(t => t != null).ToArray() ?? Array.Empty<Type>();
+                return ex.Types == null ? Array.Empty<Type>() : Array.FindAll(ex.Types, t => t != null);
             }
             catch
             {
@@ -519,10 +504,20 @@ namespace Unity.Pipeline.Editor.Commands
             if (candidates.Count == 1)
                 return candidates[0];
 
-            var sceneInstances = candidates.Where(IsSceneInstance).ToList();
+            var sceneInstances = candidates.FindAll(IsSceneInstance);
             var pool = sceneInstances.Count > 0 ? sceneInstances : candidates;
             // Version-stable ids: GetInstanceID() is obsolete-as-error from 6000.4.
-            var chosen = pool.OrderBy(o => PipelineUtils.GetObjectId(o).RawValue).First();
+            var chosen = pool[0];
+            var chosenId = PipelineUtils.GetObjectId(chosen).RawValue;
+            for (var i = 1; i < pool.Count; i++)
+            {
+                var id = PipelineUtils.GetObjectId(pool[i]).RawValue;
+                if (id < chosenId)
+                {
+                    chosen = pool[i];
+                    chosenId = id;
+                }
+            }
             if (pool.Count > 1)
                 note = $"find-type '{type.FullName}' matched {pool.Count} live instances; bound to instanceId {PipelineUtils.GetObjectId(chosen).RawValue} (lowest). Use 'target' to select one explicitly.";
             return chosen;

@@ -1,3 +1,6 @@
+---
+uid: multiplayer-roles
+---
 # Multiplayer Roles commands
 
 Commands to read and change **Multiplayer Roles**: the role the Editor runs as in Play Mode
@@ -53,9 +56,9 @@ No parameters.
 ### `multiplayer.role set_active`
 Set the role the Editor runs as in Play Mode.
 
-| Parameter | Required | Default | Description |
-|-----------|----------|---------|-------------|
-| `role` | yes | `–` | Role to run as. |
+| **Parameter** | **Required** | **Default** | **Description** |
+| :--- | :--- | :--- | :--- |
+| `role` | Yes | `–` | Role to run as. |
 
 **Returns:** `{ activeRole, previousRole }`
 **Notes:** Also updates the Multiplayer Role dropdown in the main toolbar. A warning says when roles are
@@ -66,44 +69,44 @@ disabled, in which case the role strips nothing until they are enabled. Refused 
 ### `multiplayer.role get_game_object`
 Get the roles a GameObject is kept for.
 
-| Parameter | Required | Default | Description |
-|-----------|----------|---------|-------------|
-| `target` | yes | `–` | Handle of a GameObject. A component handle is refused; use [`get_component`](#multiplayerrole-get_component). |
+| **Parameter** | **Required** | **Default** | **Description** |
+| :--- | :--- | :--- | :--- |
+| `target` | Yes | `–` | Handle of a GameObject. A component handle is refused; use [`get_component`](#multiplayerrole-get_component). |
 
 **Returns:** `{ target, role }`, where `target` is the object's canonical identity.
 
 ### `multiplayer.role set_game_object`
 Set the roles a GameObject is kept for. It is stripped from the other roles.
 
-| Parameter | Required | Default | Description |
-|-----------|----------|---------|-------------|
-| `target` | yes | `–` | Handle of a GameObject. A component handle is refused; use [`set_component`](#multiplayerrole-set_component). |
-| `role` | yes | `–` | Roles to keep the GameObject for. |
+| **Parameter** | **Required** | **Default** | **Description** |
+| :--- | :--- | :--- | :--- |
+| `target` | Yes | `–` | Handle of a GameObject. A component handle is refused; use [`set_component`](#multiplayerrole-set_component). |
+| `role` | Yes | `–` | Roles to keep the GameObject for. |
 
 **Returns:** `{ target, role }`
-**Notes:** One Undo step. Marks the object's scene dirty; save the scene to keep the change.
+**Notes:** One Undo step. Refused in Play Mode. Marks the object's scene dirty; save the scene to keep the change.
 
 ### `multiplayer.role get_component`
 Get the roles a component is kept for.
 
-| Parameter | Required | Default | Description |
-|-----------|----------|---------|-------------|
-| `target` | yes | `–` | Handle of the component (for example its GlobalObjectId), or of its GameObject when `type` is given. |
-| `type` | no | `–` | Component type name on the target GameObject. Omit when `target` is a component handle. |
+| **Parameter** | **Required** | **Default** | **Description** |
+| :--- | :--- | :--- | :--- |
+| `target` | Yes | `–` | Handle of the component, such as its `GlobalObjectId`, or of its GameObject when `type` is given. |
+| `type` | No | `–` | Component type name on the target GameObject. Omit when `target` is a component handle. |
 
 **Returns:** `{ target, role }`, where `target` is the component's canonical identity.
 
 ### `multiplayer.role set_component`
 Set the roles a component is kept for. It is stripped from the other roles.
 
-| Parameter | Required | Default | Description |
-|-----------|----------|---------|-------------|
-| `target` | yes | `–` | Handle of the component (for example its GlobalObjectId), or of its GameObject when `type` is given. |
-| `role` | yes | `–` | Roles to keep the component for. |
-| `type` | no | `–` | Component type name on the target GameObject. Omit when `target` is a component handle. |
+| **Parameter** | **Required** | **Default** | **Description** |
+| :--- | :--- | :--- | :--- |
+| `target` | Yes | `–` | Handle of the component, such as its `GlobalObjectId`, or of its GameObject when `type` is given. |
+| `role` | Yes | `–` | Roles to keep the component for. |
+| `type` | No | `–` | Component type name on the target GameObject. Omit when `target` is a component handle. |
 
 **Returns:** `{ target, role }`
-**Notes:** One Undo step. Marks the object's scene dirty; save the scene to keep the change. A
+**Notes:** One Undo step. Refused in Play Mode. Marks the object's scene dirty; save the scene to keep the change. A
 component marked `[MultiplayerRoleRestricted]` is never stripped, so setting its role fails with an error.
 Addressing follows the [`component`](gameobjects-and-components.md) commands: a GameObject
 handle plus `type`, or the component's own handle.
@@ -113,9 +116,9 @@ handle plus `type`, or the component's own handle.
 ### `multiplayer.role get_build`
 Get the role a build profile builds for.
 
-| Parameter | Required | Default | Description |
-|-----------|----------|---------|-------------|
-| `profile` | no | active | Build profile asset path or name, as [`build list_profiles`](build-and-compilation.md) reports it. |
+| **Parameter** | **Required** | **Default** | **Description** |
+| :--- | :--- | :--- | :--- |
+| `profile` | No | active | Build profile asset path or name, as [`build list_profiles`](build-and-compilation.md) reports it. |
 
 **Returns:** `{ profile, target, role }`. `profile` is the profile's asset path; when no profile is
 named and none is active, `profile` is `null` and `target` names the active build target (with its
@@ -124,10 +127,10 @@ standalone subtarget) whose role is reported.
 ### `multiplayer.role set_build`
 Set the role a build profile builds for.
 
-| Parameter | Required | Default | Description |
-|-----------|----------|---------|-------------|
-| `role` | yes | `–` | Role to build for. |
-| `profile` | no | active | Build profile asset path or name. |
+| **Parameter** | **Required** | **Default** | **Description** |
+| :--- | :--- | :--- | :--- |
+| `role` | Yes | `–` | Role to build for. |
+| `profile` | No | active | Build profile asset path or name. |
 
 **Returns:** `{ profile, target, role }`, as `multiplayer.role get_build`.
 **Notes:** Saves the profile asset. Unity rejects a role the platform can't build for, such as
@@ -146,17 +149,23 @@ No parameters.
 ### `multiplayer.role set_component_type`
 Keep every component of a type for the given roles only, project-wide.
 
-| Parameter | Required | Default | Description |
-|-----------|----------|---------|-------------|
-| `type` | yes | `–` | Component type name (e.g. `AudioSource` or `UnityEngine.Camera`). |
-| `role` | yes | `–` | Roles to keep the component type for. `client_and_server` keeps it everywhere. |
+| **Parameter** | **Required** | **Default** | **Description** |
+| :--- | :--- | :--- | :--- |
+| `type` | Yes | `–` | Component type name, such as `AudioSource` or `UnityEngine.Camera`. |
+| `role` | Yes | `–` | Roles to keep the component type for. `client_and_server` keeps it everywhere. |
 
 **Returns:** `{ type, role }`
 **Notes:** Refused in Play Mode. A `type` that doesn't resolve exits `NotFound` (13).
 
 ## Play Mode
 
-Roles are applied when the Editor enters Play Mode, so the commands that change the Editor's role
-or the project's settings (`set_active`, `set_component_type`, and `settings.multiplayer_roles set`) refuse to run in
-Play Mode rather than report a change that would not apply until the next entry. Exit with
+Roles are applied when the Editor enters Play Mode, so the commands that change a role (`set_active`,
+`set_game_object`, `set_component`, `set_component_type`, and `settings.multiplayer_roles set`) refuse
+to run in Play Mode rather than report a change that would not apply until the next entry. Exit with
 `editor.playmode stop` first.
+
+## Additional resources
+
+- [Command reference](../command-reference.md)
+- [Multiplayer Play Mode and instance commands](multiplayer-play-mode.md)
+- [Project settings commands](project-settings.md)

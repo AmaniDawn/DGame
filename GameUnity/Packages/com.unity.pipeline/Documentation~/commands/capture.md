@@ -1,4 +1,9 @@
+---
+uid: capture
+---
 # Capture commands
+
+Explore commands to capture the **Game** view, **Scene** view, or a UI Toolkit element as a PNG image.
 
 Commands that render a camera, the Scene View, or a UI Toolkit element to a PNG and return it base64-encoded so an agent can "see" the editor (or a running player) without a display.
 
@@ -9,20 +14,20 @@ Render the game view to a PNG. Returns it inline as base64, unless `output-path`
 
 `camera` renders a single camera off-screen instead. It works without a Game view window and lets you target a specific camera by name, but overlay canvases composite straight to the screen and never render through a camera. With a Scriptable Render Pipeline (URP or HDRP), the capture draws them on top itself with `ScriptableRenderContext.DrawUIOverlay`. `overlay` controls this: `auto` (default) draws them only for a camera that renders to the screen, never over a camera that feeds a render texture (a minimap, say); `true` draws them for any camera; `false` never. The Built-in Render Pipeline cannot draw them into a camera capture: `overlay=true` then says so in a warning. When the scene has overlay UI to draw, the camera renders at the Game view's size, where that UI is laid out, and the image is then scaled to `width` × `height`, so the UI matches the game; as with `screen`, a different aspect ratio stretches the image. Without overlay UI the camera renders at `width` × `height` directly. Passing `camera=<name>` without a `source` selects `camera` for you, so a named camera is never silently ignored by a screen capture.
 
-Parameter interactions: `include-inline-image` is only meaningful together with `output-path` (without one, the inline image is always returned). `max-resolution` only applies when an inline image is actually returned — i.e. no `output-path`, or `output-path` + `include-inline-image=true`; it has **no effect** when `output-path` is set without `include-inline-image=true`. `camera` is ignored when `source=screen`.
+Parameter interactions: `include-inline-image` is only meaningful together with `output-path` (without one, the inline image is always returned). `max-resolution` only applies when an inline image is actually returned — in other words, no `output-path`, or `output-path` + `include-inline-image=true`; it has **no effect** when `output-path` is set without `include-inline-image=true`. `camera` is ignored when `source=screen`.
 
-| Parameter | Required | Default | Description |
-|-----------|----------|---------|-------------|
-| `width` | no | `1280` | Output width in px (default 1280; capped 4096). |
-| `height` | no | `720` | Output height in px (default 720; capped 4096). |
-| `camera` | no | `–` | Optional camera name (`source=camera` only); defaults to Camera.main, else the first enabled camera. |
-| `output-path` | no | `–` | Optional path to write the PNG: absolute (anywhere on the machine), or relative to the project root (e.g. `Screenshots/foo.png` writes `<project>/Screenshots/foo.png`). Only a path under `Assets/` is imported as an asset and gets a `.meta`; `savedPath` in the result is the absolute file. When set, the result omits the inline base64 image unless `include-inline-image=true`. |
-| `include-inline-image` | no | `false` | Also return the image inline as base64 when `output-path` is set. |
-| `max-resolution` | no | `0` | Cap on the inline image's longest edge (e.g. 512), preserving aspect ratio. No effect when `output-path` is set without `include-inline-image=true`. The `output-path` file keeps the requested resolution; a downscaled inline copy is reported via `inlineWidth`/`inlineHeight`. |
-| `source` | no | `screen` | `screen` captures the game view's own render target — what the Game window shows, incl. Screen Space - Overlay UI in Play Mode. `camera` renders a single camera off-screen instead, with overlay canvases drawn on top on a Scriptable Render Pipeline (see `overlay`). A blank value means the default; the default becomes `camera` when `camera` is set, or when a just-opened Game view has not rendered a frame yet, in which case a warning says so. |
-| `overlay` | no | `auto` | Camera captures only. `auto` draws Screen Space - Overlay UI on top for a camera that renders to the screen, `true` for any camera, `false` never. Needs a Scriptable Render Pipeline (URP or HDRP). |
+| **Parameter** | **Required** | **Default** | **Description** |
+| :--- | :--- | :--- | :--- |
+| `width` | No | `1280` | Output width in px (default 1280; capped 4096). |
+| `height` | No | `720` | Output height in px (default 720; capped 4096). |
+| `camera` | No | `–` | Optional camera name (`source=camera` only); defaults to Camera.main, else the first enabled camera. |
+| `output-path` | No | `–` | Optional path to write the PNG: absolute (anywhere on the machine), or relative to the project root. For example, `Screenshots/foo.png` writes `<project>/Screenshots/foo.png`. Only a path under `Assets/` is imported as an asset and gets a `.meta`; `savedPath` in the result is the absolute file. When set, the result omits the inline base64 image unless `include-inline-image=true`. |
+| `include-inline-image` | No | `false` | Also return the image inline as base64 when `output-path` is set. |
+| `max-resolution` | No | `0` | Cap on the inline image's longest edge, such as `512`, preserving aspect ratio. No effect when `output-path` is set without `include-inline-image=true`. The `output-path` file keeps the requested resolution; a downscaled inline copy is reported via `inlineWidth`/`inlineHeight`. |
+| `source` | No | `screen` | `screen` captures the game view's own render target — what the Game window shows, incl. Screen Space - Overlay UI in Play Mode. `camera` renders a single camera off-screen instead, with overlay canvases drawn on top on a Scriptable Render Pipeline (see `overlay`). A blank value means the default; the default becomes `camera` when `camera` is set, or when a just-opened Game view has not rendered a frame yet, in which case a warning says so. |
+| `overlay` | No | `auto` | Camera captures only. `auto` draws Screen Space - Overlay UI on top for a camera that renders to the screen, `true` for any camera, `false` never. Needs a Scriptable Render Pipeline (URP or HDRP). |
 
-**Returns:** `CaptureResult` — `{ width, height, encoding, base64?, bytes, source, savedPath, inlineWidth?, inlineHeight? }`. What the caller should know about the capture, such as a Game view opened for it or a fallback from `screen` to `camera`, is a warning on stderr. An unknown `source` or `overlay`, or no camera to capture, exits `InvalidUsage`; a screen with nothing to read, or no GPU, exits `Failed`.
+**Returns:** `CaptureResult` — `{ width, height, encoding, base64?, bytes, source, savedPath, inlineWidth?, inlineHeight?, gameViewWidth, gameViewHeight }`. `gameViewWidth` × `gameViewHeight` is the Game view's render target, the screen `runtime simulate_pointer` positions are in. The image is scaled per axis to `width` × `height`, so with `source=screen` a pixel (`px`, `py`) of it, origin top-left, is the position `x = px * gameViewWidth / width`, `y = (height - py) * gameViewHeight / height`. For a downscaled inline copy, use `inlineWidth` and `inlineHeight` in place of `width` and `height`. What the caller should know about the capture, such as a Game view opened for it or a fallback from `screen` to `camera`, is a warning on stderr. An unknown `source` or `overlay`, or no camera to capture, exits `InvalidUsage`; a screen with nothing to read, or no GPU, exits `Failed`.
 
 ### `capture scene_view`
 Capture the active Scene View to a PNG. Same result contract and parameter interactions as `capture game_view`: inline base64, or path-only when `output-path` is set (opt back in with `include-inline-image=true`; `max-resolution` has no effect when `output-path` is set without it).
@@ -37,14 +42,14 @@ unity command capture scene_view --output-path Screenshots/scene.png            
 unity command capture scene_view --source screen --output-path Screenshots/scene.png  # the Scene window as drawn
 ```
 
-| Parameter | Required | Default | Description |
-|-----------|----------|---------|-------------|
-| `source` | no | `camera` | `camera` renders the Scene view camera (the scene only, at `width` × `height`); `screen` captures the Scene window as drawn, with grid, gizmos and toolbars, at the window's size. |
-| `width` | no | `1280` | Output width in px (default 1280; capped 4096). `source=camera` only. |
-| `height` | no | `720` | Output height in px (default 720; capped 4096). `source=camera` only. |
-| `output-path` | no | `–` | Optional path to write the PNG: absolute (anywhere on the machine), or relative to the project root (e.g. `Screenshots/foo.png` writes `<project>/Screenshots/foo.png`). Only a path under `Assets/` is imported as an asset and gets a `.meta`; `savedPath` in the result is the absolute file. When set, the result omits the inline base64 image unless `include-inline-image=true`. |
-| `include-inline-image` | no | `false` | Also return the image inline as base64 when `output-path` is set. |
-| `max-resolution` | no | `0` | Cap on the inline image's longest edge (e.g. 512), preserving aspect ratio. No effect when `output-path` is set without `include-inline-image=true`. The `output-path` file keeps the requested resolution; a downscaled inline copy is reported via `inlineWidth`/`inlineHeight`. |
+| **Parameter** | **Required** | **Default** | **Description** |
+| :--- | :--- | :--- | :--- |
+| `source` | No | `camera` | `camera` renders the Scene view camera (the scene only, at `width` × `height`); `screen` captures the Scene window as drawn, with grid, gizmos and toolbars, at the window's size. |
+| `width` | No | `1280` | Output width in px (default 1280; capped 4096). `source=camera` only. |
+| `height` | No | `720` | Output height in px (default 720; capped 4096). `source=camera` only. |
+| `output-path` | No | `–` | Optional path to write the PNG: absolute (anywhere on the machine), or relative to the project root. For example, `Screenshots/foo.png` writes `<project>/Screenshots/foo.png`. Only a path under `Assets/` is imported as an asset and gets a `.meta`; `savedPath` in the result is the absolute file. When set, the result omits the inline base64 image unless `include-inline-image=true`. |
+| `include-inline-image` | No | `false` | Also return the image inline as base64 when `output-path` is set. |
+| `max-resolution` | No | `0` | Cap on the inline image's longest edge, such as `512`, preserving aspect ratio. No effect when `output-path` is set without `include-inline-image=true`. The `output-path` file keeps the requested resolution; a downscaled inline copy is reported via `inlineWidth`/`inlineHeight`. |
 
 **Returns:** `CaptureResult`, as for `capture game_view`. An unknown `source`, or no active Scene View, exits `InvalidUsage`.
 
@@ -60,23 +65,23 @@ unity command capture editor_window --window Inspector --output-path Screenshots
 unity command capture editor_window --window ConsoleWindow --max-resolution 512   # inline, longest edge capped
 ```
 
-| Parameter | Required | Default | Description |
-|-----------|----------|---------|-------------|
-| `window` | yes | `–` | The window to capture: its title (e.g. Inspector) or its type name (e.g. InspectorWindow). |
-| `output-path` | no | `–` | Optional path to write the PNG: absolute, or relative to the project root, with the same rules as `capture game_view`. When set, the result omits the inline base64 image unless `include-inline-image=true`. |
-| `include-inline-image` | no | `false` | Also return the image inline as base64 when `output-path` is set. |
-| `max-resolution` | no | `0` | Cap on the inline image's longest edge (e.g. 512), preserving aspect ratio. The `output-path` file keeps the window's resolution. |
+| **Parameter** | **Required** | **Default** | **Description** |
+| :--- | :--- | :--- | :--- |
+| `window` | Yes | `–` | The window to capture: its title, such as `Inspector`, or its type name, such as `InspectorWindow`. |
+| `output-path` | No | `–` | Optional path to write the PNG: absolute, or relative to the project root, with the same rules as `capture game_view`. When set, the result omits the inline base64 image unless `include-inline-image=true`. |
+| `include-inline-image` | No | `false` | Also return the image inline as base64 when `output-path` is set. |
+| `max-resolution` | No | `0` | Cap on the inline image's longest edge, such as `512`, preserving aspect ratio. The `output-path` file keeps the window's resolution. |
 
 **Returns:** `CaptureResult`, with `source` set to `window:<title>`. A blank `window` exits `InvalidUsage`, a window that matches nothing exits `NotFound` (the error lists the open windows), and batchmode exits `Failed`.
 
 ### `capture editor_element`
 Capture a UI Toolkit VisualElement (by selector) from an EditorWindow to a PNG; returns path + base64.
 
-| Parameter | Required | Default | Description |
-|-----------|----------|---------|-------------|
-| `window` | yes | `–` | EditorWindow type name (e.g. InspectorWindow) or window title to capture from. |
-| `selector` | yes | `–` | Element selector: '#name', '.class', a type name (e.g. Button), descendant (space) / child ('>') chains, optional pseudo-states (:checked,:hover,:focus,:active,:enabled,:disabled,:not(...)). |
-| `output-path` | no | `–` | Output PNG path (absolute, or relative to the project root). Defaults to a timestamped file under <project>/Temp/pipeline-screenshots/. |
+| **Parameter** | **Required** | **Default** | **Description** |
+| :--- | :--- | :--- | :--- |
+| `window` | Yes | `–` | EditorWindow type name, such as `InspectorWindow`, or window title to capture from. |
+| `selector` | Yes | `–` | Element selector: '#name', '.class', a type name such as `Button`, descendant (space) / child ('>') chains, optional pseudo-states (:checked,:hover,:focus,:active,:enabled,:disabled,:not(...)). |
+| `output-path` | No | `–` | Output PNG path (absolute, or relative to the project root). Defaults to a timestamped file under <project>/Temp/pipeline-screenshots/. |
 
 **Returns:** `object` — `{ selector, source, path, width, height, encoding, base64, bytes }`. A blank `window` or `selector` exits `InvalidUsage`; a window or element that matches nothing exits `NotFound`; a capture that fails exits `Failed`, with the reason on stderr.
 **Notes:** `MainThreadRequired = true`. Unity 6000.7+ only.
@@ -84,14 +89,18 @@ Capture a UI Toolkit VisualElement (by selector) from an EditorWindow to a PNG; 
 ### `capture runtime_element`
 Capture a UI Toolkit VisualElement (by selector) from a live runtime panel (UIDocument or PanelRenderer) to a PNG; returns path + base64.
 
-| Parameter | Required | Default | Description |
-|-----------|----------|---------|-------------|
-| `panel` | no | `–` | Name of the target panel: matches the PanelSettings asset name or the host GameObject name (UIDocument or PanelRenderer). Optional when exactly one panel exists. |
-| `selector` | yes | `–` | Element selector: '#name', '.class', a type name (e.g. Button), descendant (space) / child ('>') chains, optional pseudo-states (:checked,:hover,:focus,:active,:enabled,:disabled,:not(...)). |
-| `output-path` | no | `–` | Output PNG path (absolute, or relative to Application.persistentDataPath). Defaults to a timestamped file under Application.persistentDataPath. |
+| **Parameter** | **Required** | **Default** | **Description** |
+| :--- | :--- | :--- | :--- |
+| `panel` | No | `–` | Name of the target panel: matches the PanelSettings asset name or the host GameObject name (UIDocument or PanelRenderer). Optional when exactly one panel exists. |
+| `selector` | Yes | `–` | Element selector: '#name', '.class', a type name such as `Button`, descendant (space) / child ('>') chains, optional pseudo-states (:checked,:hover,:focus,:active,:enabled,:disabled,:not(...)). |
+| `output-path` | No | `–` | Output PNG path (absolute, or relative to Application.persistentDataPath). Defaults to a timestamped file under Application.persistentDataPath. |
 
 **Returns:** `{ selector, source, path, width, height, encoding, base64, bytes }`: the element's PNG, `base64`-encoded, and the `path` it was written to.
 **Errors:** on stderr, with a non-zero exit code: `InvalidUsage` for an empty `selector`, or no `panel` while several panels exist; `NotFound` when there is no live panel, no panel of that name, or no element matching the selector; `Failed` when the panel has no root yet or the capture fails.
 **Notes:** `MainThreadRequired = true`, tagged `runtime`. Unity 6000.7+ only.
 
-See [Creating commands](../creating-commands.md) and [Connectivity](../connectivity.md).
+## Additional resources
+
+- [Command reference](../command-reference.md)
+- [Connectivity](../connectivity.md)
+- [Introduction to the runtime Pipeline](../runtime-setup.md)

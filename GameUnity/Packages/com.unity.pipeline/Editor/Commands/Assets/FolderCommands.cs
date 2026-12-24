@@ -7,12 +7,6 @@ using UnityEditor;
 
 namespace Unity.Pipeline.Editor.Commands.Assets
 {
-    /// <summary>
-    /// Asset-folder authoring commands. Reference exemplar for the authoring foundation (CLI-190):
-    /// it validates input through the project-path sandbox (<see cref="ProjectPaths"/>) and returns
-    /// the canonical <see cref="AuthoringResult"/> envelope so an agent can reference the created
-    /// folder in follow-up calls.
-    /// </summary>
     static class FolderCommands
     {
         const string Group = "asset";
@@ -46,7 +40,7 @@ namespace Unity.Pipeline.Editor.Commands.Assets
             var parent = Path.GetDirectoryName(assetsPath)?.Replace('\\', '/');
             var name = Path.GetFileName(assetsPath);
             if (string.IsNullOrEmpty(parent) || string.IsNullOrEmpty(name))
-                throw new ArgumentException($"Invalid folder path '{assetsPath}'.");
+                throw new InvalidUsageException($"Invalid folder path '{assetsPath}'.");
 
             if (!AssetDatabase.IsValidFolder(parent))
                 CreateFolderRecursive(parent);

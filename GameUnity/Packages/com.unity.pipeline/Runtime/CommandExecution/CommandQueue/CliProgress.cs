@@ -182,30 +182,7 @@ namespace Unity.Pipeline
     }
 
     /// <summary>
-    /// Structured progress reporting for long-running pipeline commands — the server side of the
-    /// CLI's terminal progress bars (CLI-488, coordinated with CLI-335).
-    ///
-    /// While a command executes over <c>/api/exec</c>, the CLI polls <c>GET /api/progress</c> and
-    /// renders whatever is reported here (a progress bar in a terminal, NDJSON progress frames in
-    /// machine formats). Command authors call <see cref="Report"/> from any thread — including a
-    /// main thread that is blocked inside a long synchronous command, which is exactly the
-    /// <c>EditorUtility.DisplayProgressBar</c> scenario this exists for. The state is read by the
-    /// HTTP listener thread, never the main thread, so progress stays visible even while the
-    /// Editor is busy.
-    ///
-    /// This is a thin static façade over the executing queue's own <see cref="CliProgressState"/>
-    /// (resolved via <see cref="Commands.CommandExecutionContext.Current"/>) so command code — which has
-    /// no reference to "which execution is running me" — can keep calling this the same way
-    /// regardless of which server dispatched it.
-    ///
-    /// Ambient <c>UnityEditor.Progress</c> items are mirrored in by the Editor assembly
-    /// (<c>EditorProgressMirror</c>), targeting the live server directly; an explicit
-    /// <see cref="Report"/> always wins over the ambient mirror. Every execution (a plain
-    /// <c>/api/exec</c> or a detached job) is bracketed with BeginExecution/EndExecution on the
-    /// queue's own <see cref="CliProgressState"/>, which tags who the current explicit report is
-    /// allowed to belong to — so a job queued behind one that just finished never inherits its
-    /// stale progress before making its own first report, no matter how long that job takes to
-    /// get around to reporting anything.
+    /// Reports a running command's progress to the CLI. <see cref="Report"/> may be called from any thread.
     /// </summary>
     public static class CliProgress
     {

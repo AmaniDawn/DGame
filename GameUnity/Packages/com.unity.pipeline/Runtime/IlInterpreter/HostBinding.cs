@@ -482,13 +482,8 @@ internal sealed unsafe class HostBinding
         Allow("IEnumerator`1", "get_Current",   (recv, _) => ((System.Collections.IEnumerator)recv!).Current, 0);
         Allow("IEnumerator`1", "Dispose",       (recv, _) => { (recv as IDisposable)?.Dispose(); return null; }, 0);
 
-        // Dictionary<K,V> — the other workhorse (inventories, lookups, pools). Same non-generic
-        // dispatch strategy as List`1: one shim per member serves every instantiation, AOT-safe,
-        // values stay boxed. `new Dictionary<K,V>()` in a reloaded body is NOT covered (no T at
-        // shim time) — instances come from the host. Keys are COERCED to the dictionary's TKey:
-        // an enum key arrives boxed as int (the I4 slot erased its identity), and the boxed-int
-        // probe would silently miss every entry of a Dictionary<SomeEnum,V> (found by probing —
-        // reads returned zero while writes coerced through the IDictionary cast).
+        // One boxed shim per Dictionary<K,V> member serves every instantiation. Keys are coerced to TKey:
+        // an enum key arrives boxed as int and would otherwise miss every entry.
         static object DictKey(object recv, object? key)
         {
             var t = recv.GetType();
@@ -623,10 +618,7 @@ internal sealed unsafe class HostBinding
         AllowStatic("String", "op_Equality", (_, a) => string.Equals(a[0] as string, a[1] as string) ? 1 : 0, 2);
         AllowStatic("String", "op_Inequality", (_, a) => !string.Equals(a[0] as string, a[1] as string) ? 1 : 0, 2);
         Allow("String", "get_Length", (recv, _) => ((string)recv!).Length, 0);
-        // String indexing `s[i]` lowers to get_Chars. The analyzer permits it (it bans constructs,
-        // not member calls) and get_Length's sibling was missing, so `s[i]` compiled + passed the
-        // analyzer but threw "not registered" at runtime. Returns char -> I4; a bad index throws the
-        // real IndexOutOfRangeException (fault parity). (found by fuzzing char/string indexing.)
+        // `s[i]` lowers to get_Chars, which the analyzer permits; a bad index throws the real exception.
         Allow("String", "get_Chars", (recv, a) => ((string)recv!)[(int)a[0]!], 1);
         // `new string(char[])` — building a string from a char buffer (e.g. NUL-padded name fields).
         AllowConstructor("String", (_, a) => new string((char[])a[0]!), 1);
@@ -1110,10 +1102,8 @@ internal sealed unsafe class HostBinding
             BuildStructLayoutNonGeneric(type);
             if (_structLayoutsByType.ContainsKey(type))
             {
-                // Without generic Fast closures (value-type MakeGenericMethod is off-limits
-                // here), flat args would be pin-boxed per OPERATOR call — costlier than the old
-                // stay-boxed flow. Pure-arithmetic operators sidestep the boundary entirely:
-                // the IL inspection below marks them and the lowerer synthesizes per-field IR.
+                // Value-type MakeGenericMethod is off-limits here, so pure-arithmetic operators become
+                // per-field IR instead of pin-boxing their args on every call.
                 InspectAndMarkOperators(type, warnOnReject: false);
             }
         }
@@ -1381,8 +1371,7 @@ internal sealed unsafe class HostBinding
         BuildStructLayoutCore<T>();
         InstallUnsafeStructFieldAccessors<T>();
         BuildTypedDelegates<T>();
-        // Operator/ctor inlining is verified STRUCTURALLY (component-wise IL match), so it is
-        // always safe to attempt; operatorsArePure now only controls whether rejections warn.
+        // Inlining is verified structurally, so operatorsArePure only controls whether rejections warn.
         InspectAndMarkOperators(typeof(T), warnOnReject: operatorsArePure);
         return this;
     }
@@ -1918,14 +1907,8 @@ internal sealed unsafe class HostBinding
             }
             else
             {
-                // 3+ overloads (StyleLength.op_Implicit(float | Length | StyleKeyword)): the
-                // aliased-pair Fast machinery above doesn't scale past two, so these were
-                // skipped entirely — leaving the operator unbound whenever the call site's
-                // signature didn't decode. Register a name-keyed dispatcher like the same-arity
-                // ctor one: pick by the args' runtime types, coerce boxed ints after the pick.
-                // Deliberately NOT put in _byHandle (no mi): a call site that resolves its exact
-                // MethodInfo synthesizes a per-overload fallback entry instead, and the
-                // Fast/inline builders (which attach per-handle) never see this reflective entry.
+                // 3+ overloads get a dispatcher keyed by name, picking by runtime arg types. It stays out of
+                // _byHandle so an exactly-resolved call site gets its own per-overload entry.
                 var byArity = new Dictionary<int, List<MethodInfo>>();
                 foreach (var m in overloads)
                 {
@@ -2875,11 +2858,8 @@ internal sealed unsafe class HostBinding
                     continue;
                 }
 
-                // () → int or () → bool (e.g. Count, IsValid). FastIsFlat is REQUIRED for
-                // numeric returns: the lowerer allocates a numeric (I4) dst whenever the
-                // method's return type is numeric, so the closure must write numFrame —
-                // a boxed write to refFrame leaves the numeric cell uninitialized (zeros on
-                // Mono, garbage on IL2CPP: the Transform.childCount player bug).
+                // FastIsFlat is required: a numeric return gets an I4 dst, which a boxed write would leave
+                // uninitialized (garbage on IL2CPP).
                 if (ps.Length == 0 && (rt == typeof(int) || rt == typeof(bool)))
                 {
                     if (rt == typeof(bool))

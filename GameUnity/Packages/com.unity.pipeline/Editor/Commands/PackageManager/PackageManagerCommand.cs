@@ -16,36 +16,8 @@ using Unity.Scripting.LifecycleManagement;
 namespace Unity.Pipeline.Editor.Commands.PackageManager
 {
     /// <summary>
-    /// UPM package management over the Client API (CLI-203): list / search / add / remove / resolve.
-    ///
-    /// Threading: UPM <see cref="Client"/> operations are asynchronous (the <see cref="Request"/> only
-    /// progresses while the editor ticks) and their members are main-thread only. Commands that wait on a
-    /// request therefore run off the main thread (<c>MainThreadRequired = false</c>) and marshal every
-    /// UPM touch back onto the main thread via the server dispatcher (<see cref="RunOnMain"/>), so they
-    /// can block without freezing the editor.
-    ///
-    /// Command surface:
-    ///  - <c>package_list</c> (installed scope) reads the resolved set inline; <c>available</c>/<c>all</c>
-    ///    and <c>package_search</c> query the registry and wait for it — all return <b>synchronously</b>.
-    ///  - <c>package_add</c>/<c>package_remove</c> mutate the manifest and trigger a <b>domain reload</b>
-    ///    that tears down the in-flight request and the HTTP connection. They are <b>dual-mode</b>:
-    ///    <list type="bullet">
-    ///    <item><description><b>async (default)</b> — kick the op off, return <c>in_progress</c> immediately, and let
-    ///    an <see cref="EditorApplication.update"/> poller finalize a Temp status file. Poll
-    ///    <c>package_status</c> until <c>completed</c>/<c>failed</c>, then <c>recompile_status</c>. This
-    ///    keeps the (single-request) server responsive and survives the reload.</description></item>
-    ///    <item><description><b>synchronous</b> (<c>wait=true</c>) — block until the request completes and return the
-    ///    full result. The result is captured in one main-thread hop the moment the request completes
-    ///    (before the compile-triggered reload). Reliable for add; for remove the reload can fire fast
-    ///    enough to drop the reply — the status file still settles, so <c>package_status</c> confirms it.</description></item>
-    ///    </list>
-    ///    Both write the status file, so a lost reply (or a reload mid-wait) is recoverable via
-    ///    <c>package_status</c>; <see cref="RecoverInterruptedOperation"/> settles an <c>in_progress</c>
-    ///    file on the next load.
-    ///  - <c>package_resolve</c> records its status too, so <c>package_status</c> validates it.
-    ///
-    /// Mutating commands (add / remove) follow the shared <c>confirm</c>/<c>dry-run</c> convention.
-    /// UPM operations are not part of Unity's Undo.
+    /// UPM requests progress only while the Editor ticks, so waiting commands run off the main thread
+    /// (<see cref="RunOnMain"/>). add/remove reload the domain; their Temp status file survives it.
     /// </summary>
     [InitializeOnLoad]
 #if UNITY_6000_5_OR_NEWER
@@ -249,8 +221,6 @@ namespace Unity.Pipeline.Editor.Commands.PackageManager
             return ExitCode.Success;
         }
 
-        // ---- Mutating operations (dual-mode, CAT-2509 gated) -----------------------------------
-
         // Git and local packages are fetched as they are and their editor code runs on import, so the
         // plan says where that code comes from.
         static string AddPlanText(ParsedPackageId parsed)
@@ -283,7 +253,7 @@ namespace Unity.Pipeline.Editor.Commands.PackageManager
             "follows — poll " + CommandNames.ScriptRecompileStatus + ". Requires confirm=true; use dry-run to preview.",
             MainThreadRequired = false,
             Tags = new[] { "packages" },
-            Effect = CommandEffect.Destructive)]
+            Effect = CommandEffect.Destructive, MayReloadDomain = true)]
         internal static ExitCode Add(CommandContext cmd,
             [CliArg("name", "Package to add: 'com.unity.foo@1.2.3', a git URL, or 'file:../Path'.", Required = true)] string identifier = "",
             [CliArg("confirm", "Apply the change. Without it the call is refused.")] bool confirm = false,
@@ -325,7 +295,7 @@ namespace Unity.Pipeline.Editor.Commands.PackageManager
             "Requires confirm=true; use dry-run to preview.",
             MainThreadRequired = false,
             Tags = new[] { "packages" },
-            Effect = CommandEffect.Destructive)]
+            Effect = CommandEffect.Destructive, MayReloadDomain = true)]
         internal static ExitCode Remove(CommandContext cmd,
             [CliArg("name", "Package name to remove (e.g. com.unity.foo).", Required = true)] string name = "",
             [CliArg("confirm", "Apply the change. Without it the call is refused.")] bool confirm = false,
@@ -364,7 +334,7 @@ namespace Unity.Pipeline.Editor.Commands.PackageManager
             "reload — poll " + CommandNames.ScriptRecompileStatus + ". Its outcome is recorded for " + CommandNames.PackageStatus + ".",
             MainThreadRequired = true,
             Tags = new[] { "packages" },
-            Effect = CommandEffect.Idempotent)]
+            Effect = CommandEffect.Idempotent, MayReloadDomain = true)]
         internal static ExitCode Resolve(CommandContext cmd)
         {
             WriteStatus(new PackageStatus
@@ -591,7 +561,7 @@ namespace Unity.Pipeline.Editor.Commands.PackageManager
                 status.Success = true;
                 status.RequiresRecompile = true;
                 try { status.Package = readPackage?.Invoke(request); }
-                catch (Exception ex) { Debug.LogWarning($"[pipeline] package result projection failed: {ex.Message}"); }
+                catch (Exception ex) { PipelineLog.Warning($"package result projection failed: {ex.Message}"); }
                 status.Message = $"{operation} completed.";
             }
             else
@@ -649,7 +619,7 @@ namespace Unity.Pipeline.Editor.Commands.PackageManager
             }
             catch (Exception ex)
             {
-                Debug.LogWarning($"[pipeline] package status recovery failed: {ex.Message}");
+                PipelineLog.Warning($"package status recovery failed: {ex.Message}");
             }
         }
 
@@ -735,7 +705,7 @@ namespace Unity.Pipeline.Editor.Commands.PackageManager
             }
             catch (Exception ex)
             {
-                Debug.LogError($"[Package] Failed to write status file: {ex.Message}");
+                PipelineLog.Warning($"[Package] Failed to write status file: {ex.Message}");
             }
         }
     }

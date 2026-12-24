@@ -5,10 +5,6 @@ using UnityEngine;
 
 namespace Unity.Pipeline.Editor.Commands.ProjectSettings
 {
-    /// <summary>
-    /// Get/set a representative slice of 3D <see cref="Physics"/> settings (CLI-202): gravity (by
-    /// component), default solver iterations, and the bounce threshold.
-    /// </summary>
     static class PhysicsSettingsCommands
     {
         const string Domain = "physics";
@@ -17,7 +13,7 @@ namespace Unity.Pipeline.Editor.Commands.ProjectSettings
         [CliGroupCommand(Group, "Read Physics settings (gravity, solver iterations, bounce threshold).", MainThreadRequired = true, Tags = new[] { "settings/physics" }, Effect = CommandEffect.ReadOnly)]
         internal static ExitCode Get(CommandContext cmd) => ProjectSettingsCommand.Get(cmd, Domain, Read);
 
-        [CliGroupCommand(Group, "Change Physics settings. Requires confirm=true; use dry-run to preview. Not undoable via Ctrl+Z.", MainThreadRequired = true, Tags = new[] { "settings/physics" }, Effect = CommandEffect.Destructive)]
+        [CliGroupCommand(Group, "Change Physics settings. Requires confirm=true; use dry-run to preview. Not undoable via Ctrl+Z. Not saved to disk until the project is saved.", MainThreadRequired = true, Tags = new[] { "settings/physics" }, Effect = CommandEffect.Destructive)]
         internal static ExitCode Set(CommandContext cmd,
             [CliArg("settings", "Fields to change; omitted fields are left unchanged.")] PhysicsSettingsInput settings = null,
             [CliArg("confirm", "Apply the change. Without it the call is refused.")] bool confirm = false,
@@ -44,17 +40,14 @@ namespace Unity.Pipeline.Editor.Commands.ProjectSettings
             if (changes.Count == 0)
                 return ProjectSettingsCommand.NoChanges(cmd, Domain, Read);
 
-            var planText = "Set physics settings: " + string.Join("; ", changes);
-
             void Apply()
             {
                 Physics.gravity = newGravity;
                 if (settings.DefaultSolverIterations.HasValue) Physics.defaultSolverIterations = settings.DefaultSolverIterations.Value;
                 if (settings.BounceThreshold.HasValue) Physics.bounceThreshold = settings.BounceThreshold.Value;
-                AssetDatabase.SaveAssets();
             }
 
-            return ProjectSettingsCommand.Apply(cmd, Domain, confirm, dryRun, settings, () => planText, Apply, Read);
+            return ProjectSettingsCommand.Apply(cmd, Domain, confirm, dryRun, settings, "Set physics settings", changes, Apply, Read);
         }
 
         static Dictionary<string, object> Read()

@@ -61,12 +61,8 @@ namespace Unity.Pipeline
 
             try
             {
-                // DateParseHandling.None so every value passes through exactly as the file holds it.
-                // Newtonsoft's default turns an ISO-8601 string into a Date token, and reading that
-                // back as a string yields a local, timezone-less format ("09/16/2026 21:43:58") that
-                // no longer round-trips: that is how build_status came to report elapsedMs 0 in any
-                // non-UTC timezone — the reparsed instant lost its UTC kind, ToUniversalTime() shifted
-                // it by the local offset, and the Math.Max(0, ...) clamp hid the negative result.
+                // Newtonsoft's default Date token reads back as a local, timezone-less string that
+                // does not round-trip, so values pass through as the file holds them.
                 using (var reader = new JsonTextReader(new StringReader(text))
                        {
                            DateParseHandling = DateParseHandling.None

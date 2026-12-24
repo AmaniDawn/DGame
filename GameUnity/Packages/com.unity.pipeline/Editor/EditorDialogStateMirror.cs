@@ -1,6 +1,6 @@
 #if UNITY_6000_7_OR_NEWER
 using System;
-using System.Linq;
+using System.Collections.Generic;
 using UnityEditor;
 
 namespace Unity.Pipeline.Editor
@@ -42,7 +42,17 @@ namespace Unity.Pipeline.Editor
             server.SnapshotStatusForDialogGate();
 
             server.Dialogs.OnShown(info.Id, info.Source.ToString(), info.Title, info.Message,
-                info.ButtonLabels?.ToArray(), info.Level?.ToString(), info.OpenedAtUtc);
+                CopyLabels(info.ButtonLabels), info.Level?.ToString(), info.OpenedAtUtc);
+        }
+
+        static string[] CopyLabels(IReadOnlyList<string> labels)
+        {
+            if (labels == null)
+                return null;
+            var copy = new string[labels.Count];
+            for (var i = 0; i < copy.Length; i++)
+                copy[i] = labels[i];
+            return copy;
         }
 
         static void OnDialogDismissed(DialogEventInfo info)

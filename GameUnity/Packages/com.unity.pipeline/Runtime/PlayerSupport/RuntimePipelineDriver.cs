@@ -35,7 +35,12 @@ namespace Unity.Pipeline
         // disable the overlay.
         private const bool ShowReloadOverlay = true;
 
+#if UNITY_EDITOR || UNITY_STANDALONE
         private RuntimePipelineServer m_Server;
+#else
+        // Device players carry no server, so method reload gets a dispatcher of its own.
+        private readonly Threading.Dispatcher m_ReloadDispatcher = new Threading.Dispatcher();
+#endif
         private RuntimePipelineConfig m_Config;
         private IReadOnlyList<string> m_AllowedReloadRoots = Array.Empty<string>();
 
@@ -49,24 +54,26 @@ namespace Unity.Pipeline
         // Restored by StopServer so Play Mode exit doesn't leave the user's setting overridden.
         private bool m_PreviousRunInBackground;
 
-        // True only between something overriding Application.runInBackground (StartServer, or
-        // DrainPendingReloads reacting to a method-reload push that arrived with no HTTP server
-        // running) and StopServer restoring it. Both writers check this before saving
-        // m_PreviousRunInBackground, so whichever gets there first "owns" the saved value — the
-        // other must not clobber it with the already-overridden "true". Gating the restore on this
-        // (rather than m_Server.IsRunning) also means it still happens even if the listener already
-        // died on its own before StopServer runs — otherwise runInBackground would stay stuck on,
-        // reproducing a narrower version of the bug this ownership move fixed in the first place.
+        // Set while runInBackground is overridden: the first writer owns m_PreviousRunInBackground, and the
+        // restore runs even if the listener already died.
         private bool m_RunInBackgroundOverridden;
 
+#if UNITY_EDITOR || UNITY_STANDALONE
         /// <summary>Get the runtime server instance if it's running.</summary>
         internal RuntimePipelineServer Server => m_Server;
 
-        /// <summary>Whether the server is currently running.</summary>
+        /// <summary>Whether the server is currently running. Always false in a device player.</summary>
         public bool IsServerRunning => m_Server != null && m_Server.IsRunning;
 
-        /// <summary>Get the actual port the server is running on.</summary>
+        /// <summary>Get the actual port the server is running on. Always 0 in a device player.</summary>
         public int ActualPort => m_Server?.Port ?? 0;
+#else
+        /// <summary>Whether the server is currently running. Always false in a device player.</summary>
+        public bool IsServerRunning => false;
+
+        /// <summary>Get the actual port the server is running on. Always 0 in a device player.</summary>
+        public int ActualPort => 0;
+#endif
 
         /// <summary>The configuration this driver was initialized with.</summary>
         internal RuntimePipelineConfig Config => m_Config;
@@ -126,45 +133,34 @@ namespace Unity.Pipeline
 
         void Start()
         {
+#if UNITY_EDITOR || UNITY_STANDALONE
             if (m_Config != null && m_Config.autoStart)
             {
                 StartServer();
             }
+#else
+            m_ReloadDispatcher.Initialize();
+            MethodReloadRegistry.Dispatcher = m_ReloadDispatcher;
+#endif
 
 #if (UNITY_EDITOR || ENABLE_PROFILER || ENABLE_RUNTIME_PIPELINE)
             // Independent of the HTTP server: method-reload IL pushed from the editor arrives over
             // PlayerConnection (the Profiler's channel — no open port needed, tunnels over USB).
             RegisterReloadReceiver();
 
-            if (ShowReloadOverlay && GetComponent<MethodReloadStatusOverlay>() == null)
-                gameObject.AddComponent<MethodReloadStatusOverlay>();
+            if (ShowReloadOverlay && !TryGetComponent(out m_ReloadOverlay))
+                m_ReloadOverlay = gameObject.AddComponent<MethodReloadStatusOverlay>();
 #endif
         }
 
-        // Guards the scan and its "already ran" latch. Discovery can now be reached from two
-        // directions at once — eagerly from Awake / the bootstrap on the main thread, and on demand
-        // from the reload path, which compiles on a background thread — and the registry's
-        // per-id method lists are not themselves thread-safe to append to.
-        //
-        // Like the registry it describes, the latch is cleared only by a domain reload, never on
-        // Play Mode entry (see MethodReloadRegistry's remarks) — a latch that outlived the registry
-        // would claim targets are registered after they had been wiped. The lock object only has
-        // to exist; it carries no state across sessions.
+        // Discovery can run from the main thread and a background reload at once, and the registry's lists are
+        // not thread-safe. Only a domain reload clears the latch, as it does the registry.
         private static readonly object s_DiscoveryLock = new object();
         private static bool s_Discovered;
 
         /// <summary>
-        /// Register the project's reload targets unless a scan already did it this session.
-        ///
-        /// Called from the reload path, so a reload finds its targets whether or not anything
-        /// discovered them first. Eager discovery only happens on Play Mode entry (Awake, or
-        /// RuntimePipelineBootstrap when it creates no driver), and an editor reload does not
-        /// require Play Mode: without this, applying a reload from Edit Mode found an empty
-        /// registry and reported every target as missing.
-        ///
-        /// Deliberately does NOT consult <c>Application.isPlaying</c> to skip Edit Mode — reloads
-        /// compile on a background thread, where that property throws. Whether a reload makes sense
-        /// in the current play state is the caller's question to ask, on the main thread.
+        /// Registers reload targets unless already done, so an Edit Mode reload finds them. Does not read
+        /// Application.isPlaying: it runs on a background thread, where that throws.
         /// </summary>
         internal static void EnsureDiscoveredMethodReloadMethods()
         {
@@ -304,7 +300,7 @@ namespace Unity.Pipeline
             if (assembly.IsDynamic)
                 return false;
 
-            var name = assembly.GetName().Name;
+            var name = PipelineUtils.GetAssemblyName(assembly);
             if (string.IsNullOrEmpty(name))
                 return false;
 
@@ -349,6 +345,7 @@ namespace Unity.Pipeline
             // reported fps reflects real frame pacing regardless of Time.timeScale.
             FrameStatsSampler.Shared?.Sample(Time.unscaledDeltaTime);
 
+#if UNITY_EDITOR || UNITY_STANDALONE
             // Pump this server's own dispatcher for main-thread operations (player builds have no
             // EditorApplication.update to auto-pump it).
             m_Server?.Dispatcher.ProcessWorkQueue(CurrentMaxWorkItemsPerFrame);
@@ -356,9 +353,14 @@ namespace Unity.Pipeline
             // Drive the watchdog (player builds have no EditorApplication.update). No-op unless the
             // server's watchdog is enabled and armed.
             m_Server?.WatchdogTick();
+#else
+            m_ReloadDispatcher.ProcessWorkQueue(CurrentMaxWorkItemsPerFrame);
+#endif
 
 #if (UNITY_EDITOR || ENABLE_PROFILER || ENABLE_RUNTIME_PIPELINE)
             DrainPendingReloads();
+            if (m_ReloadOverlay != null)
+                m_ReloadOverlay.Tick();
 #endif
         }
 
@@ -370,6 +372,11 @@ namespace Unity.Pipeline
         void OnDestroy()
         {
             StopServer();
+#if !(UNITY_EDITOR || UNITY_STANDALONE)
+            if (MethodReloadRegistry.Dispatcher == m_ReloadDispatcher)
+                MethodReloadRegistry.Dispatcher = null;
+            m_ReloadDispatcher.Shutdown();
+#endif
 
             if (RuntimePipelineBootstrap.Instance == this)
                 RuntimePipelineBootstrap.Instance = null;
@@ -392,6 +399,7 @@ namespace Unity.Pipeline
         // apply in Update() where the interpreter + Unity APIs are safe to touch.
         private readonly List<byte[]> m_PendingReloads = new List<byte[]>();
         private bool m_ReloadReceiverRegistered;
+        private MethodReloadStatusOverlay m_ReloadOverlay;
 
         // Push-signing session state. The nonce is fresh per receiver lifetime and announced to the
         // editor via HandshakeMsg; every accepted push must be signed over it (see PushEnvelope).
@@ -421,16 +429,16 @@ namespace Unity.Pipeline
                     m_PushVerifier = new PushVerifier(m_PushPublicKey, m_PushSessionNonce);
                     var fingerprint = PushEnvelope.Fingerprint(m_PushPublicKey);
                     if (PushEnvelope.VerifySelfTest(m_PushPublicKey, out var selfTestError))
-                        Debug.Log($"Pipeline: PlayerConnection method-reload receiver ready — signed pushes only (key {fingerprint}, verify self-test OK). Push IL from the editor via '{CommandNames.ScriptMethodreloadReloadPlayer}'.");
+                        PipelineLog.Info($"PlayerConnection method-reload receiver ready — signed pushes only (key {fingerprint}, verify self-test OK). Push IL from the editor via '{CommandNames.ScriptMethodreloadReloadPlayer}'.");
                     else
-                        Debug.LogError($"Pipeline: push-signature verify self-test FAILED on this platform ({selfTestError}) — every push will be rejected as CryptoUnavailable.");
+                        PipelineLog.Error($"push-signature verify self-test FAILED on this platform ({selfTestError}) — every push will be rejected as CryptoUnavailable.");
                 }
                 else
                 {
                     // Strict policy: a receiver without a baked key accepts nothing. The only way to
                     // get here is a build whose RuntimePipelineBuildInfo carries no key (e.g. an older
                     // build, or one produced without the build processor running).
-                    Debug.LogWarning("Pipeline: method-reload push receiver has NO baked signing key — all pushes will be rejected. " +
+                    PipelineLog.Warning("method-reload push receiver has NO baked signing key — all pushes will be rejected. " +
                         "Rebuild with the Pipeline build processor enabled (it generates the key and bakes the public half into RuntimePipelineBuildInfo).");
                 }
 #endif
@@ -438,7 +446,7 @@ namespace Unity.Pipeline
             }
             catch (Exception ex)
             {
-                Debug.LogWarning($"Pipeline: PlayerConnection register failed: {ex.Message}");
+                PipelineLog.Warning($"PlayerConnection register failed: {ex.Message}");
             }
         }
 
@@ -508,7 +516,7 @@ namespace Unity.Pipeline
                 m_PreviousRunInBackground = Application.runInBackground;
                 Application.runInBackground = true;
                 m_RunInBackgroundOverridden = true;
-                Debug.Log("Pipeline: forced Application.runInBackground = true (method-reload push received)");
+                PipelineLog.Info("forced Application.runInBackground = true (method-reload push received)");
             }
 
             foreach (var data in batch)
@@ -544,8 +552,7 @@ namespace Unity.Pipeline
                         var status = m_PushVerifier.Verify(data, out payload);
                         if (status != PushVerifyStatus.Ok)
                         {
-                            // Q10 diagnostics: a legacy (pre-signing) editor sends a raw payload, which
-                            // is the one failure the sender can actually fix without touching the build.
+                            // A legacy unsigned push is the one failure the sender can fix without rebuilding.
                             if (status == PushVerifyStatus.Malformed && !PushEnvelope.LooksLikeEnvelope(data))
                             {
                                 LogPushReject("unsigned legacy push — the sending editor's com.unity.pipeline package predates push signing");
@@ -575,13 +582,13 @@ namespace Unity.Pipeline
                         // Full warning text (unbound host members) goes to the device log; the ack
                         // summary the editor shows carries just the count so it stays one line.
                         foreach (var w in warnings)
-                            Debug.LogWarning($"Pipeline: method-reload {typeName} — {w}");
+                            PipelineLog.Warning($"method-reload {typeName} — {w}");
                         // Same for per-method skip reasons: the summary carries only the count, but a
                         // method that didn't apply (e.g. SetupUI referencing a member the running
                         // build stripped) is only diagnosable if the reason reaches the device log —
                         // "skipped 1" alone gives the user nothing to act on.
                         foreach (var s in skipped)
-                            Debug.LogWarning($"Pipeline: method-reload {typeName} — skipped {s}");
+                            PipelineLog.Warning($"method-reload {typeName} — skipped {s}");
                         ok = registered.Count > 0;
                         summary = ok
                             ? $"applied {registered.Count} method(s) on {typeName}" +
@@ -605,7 +612,7 @@ namespace Unity.Pipeline
                     summary = $"apply failed: {root.GetType().Name}: {root.Message}";
                 }
 
-                Debug.Log($"Pipeline: method-reload push — {summary}");
+                PipelineLog.Info($"method-reload push — {summary}");
                 if (ok) MethodReloadActivity.ReportApplied(summary);
                 else MethodReloadActivity.ReportFailed(summary);
                 try
@@ -639,14 +646,14 @@ namespace Unity.Pipeline
             m_RejectsInWindow++;
             if (m_RejectsInWindow <= RejectLogBurst)
             {
-                Debug.LogWarning($"Pipeline: method-reload push rejected — {detail}");
+                PipelineLog.Warning($"method-reload push rejected — {detail}");
                 return;
             }
 
             m_SuppressedRejects++;
             if (now - m_LastRejectSummaryTime >= RejectWindowSeconds)
             {
-                Debug.LogWarning($"Pipeline: {m_SuppressedRejects} further method-reload push(es) rejected in the last minute " +
+                PipelineLog.Warning($"{m_SuppressedRejects} further method-reload push(es) rejected in the last minute " +
                     $"(possible probing on this network); most recent: {detail}");
                 m_LastRejectSummaryTime = now;
                 m_SuppressedRejects = 0;
@@ -657,32 +664,35 @@ namespace Unity.Pipeline
         /// <summary>Manually start the Pipeline server.</summary>
         public void StartServer()
         {
+#if !(UNITY_EDITOR || UNITY_STANDALONE)
+            PipelineLog.Warning("The runtime server runs only in desktop players.");
+#else
             if (m_Server != null && m_Server.IsRunning)
             {
-                Debug.LogWarning("Pipeline: Server already started or initialization attempted.");
+                PipelineLog.Warning("Server already started or initialization attempted.");
                 return;
             }
 
             try
             {
-                System.Console.WriteLine("Pipeline: Starting runtime server from RuntimePipelineDriver...");
+                PipelineLogFile.Write("Starting the runtime server");
 
                 if (m_Config == null)
                 {
-                    Debug.LogWarning("Pipeline: Runtime server has no configuration to start from");
+                    PipelineLog.Warning("Runtime server has no configuration to start from");
                     return;
                 }
 
                 var validation = m_Config.Validate();
                 if (!validation.IsValid)
                 {
-                    Debug.LogError($"Pipeline: Invalid runtime configuration: {validation.Message}");
+                    PipelineLog.Error($"Invalid runtime configuration: {validation.Message}");
                     return;
                 }
 
                 if (validation.Level == "warning")
                 {
-                    Debug.LogWarning($"Pipeline: Runtime configuration warning: {validation.Message}");
+                    PipelineLog.Warning($"Runtime configuration warning: {validation.Message}");
                 }
 
                 m_Server = new RuntimePipelineServer(m_Config);
@@ -714,28 +724,29 @@ namespace Unity.Pipeline
                     // incoming files are inside the project before compiling and injecting them.
                     MethodReloadRegistry.AllowedReloadRoots = m_AllowedReloadRoots;
 
-                    System.Console.WriteLine($"Pipeline: Runtime server started successfully on port {m_Server.Port}");
+                    PipelineLogFile.Write($"Runtime server started on port {m_Server.Port}");
                 }
                 else
                 {
-                    Debug.LogError("Pipeline: Failed to start runtime server");
+                    PipelineLog.Error("Failed to start runtime server");
                 }
             }
             catch (Exception ex)
             {
-                Debug.LogError($"Pipeline: Runtime initialization failed: {ex.Message}");
-                Debug.LogError($"Pipeline: Stack trace: {ex.StackTrace}");
+                PipelineLog.Error($"Runtime initialization failed: {ex}");
             }
+#endif
         }
 
         /// <summary>Manually stop the Pipeline server.</summary>
         public void StopServer()
         {
+#if UNITY_EDITOR || UNITY_STANDALONE
             try
             {
                 if (m_Server != null && m_Server.IsRunning)
                 {
-                    System.Console.WriteLine("Pipeline: Stopping runtime server...");
+                    PipelineLogFile.Write("Runtime server stopped");
                     // Drop the registry's reference to this server's (about to be shut down) dispatcher.
                     if (MethodReloadRegistry.Dispatcher == m_Server.Dispatcher)
                         MethodReloadRegistry.Dispatcher = null;
@@ -744,8 +755,9 @@ namespace Unity.Pipeline
             }
             catch (Exception ex)
             {
-                Debug.LogError($"Pipeline: Runtime shutdown error: {ex.Message}");
+                PipelineLog.Warning($"Runtime shutdown error: {ex}");
             }
+#endif
 
             // Independent of whether the listener was still alive above: if we overrode
             // runInBackground, restore it regardless, so a listener that already died on its own

@@ -30,29 +30,39 @@ $taskExpectedVersion = (Get-Content -LiteralPath '.agents/scripts/tool-versions.
 
 Workflow 构建预览要求显式给出 `target`、`output-path` 和非空 `scenes`。无效输入返回非零退出码；成功回执须为 `status=dry_run`、`valid=true`，且目标与有序场景列表和请求一致，不得带验证错误。审批后执行前再次预检。
 
+## Pipeline 包
+
+DGame 在 Unity 2022.3 内嵌了适配版 Pipeline。版本见 [package.json](../../../../GameUnity/Packages/com.unity.pipeline/package.json)，[锁文件](../../../../GameUnity/Packages/packages-lock.json) 中应为 `source: embedded`。用 `package list --scope installed` 核对实际版本、`source=Embedded` 和工程内的 `resolvedPath`。升级时保留 2022.3 兼容处理，注册表依赖无法覆盖内嵌包。
+
+用 `package search --query com.unity.pipeline` 查询发行版本。获授权添加注册表包时，用 `package add --name <包名@版本> --dry-run true` 预览。应用后检查 `package status`、重载后的工程路径和编译状态，再核对已安装列表、清单和锁文件。
+
 ## 编译与测试
 
 MCP 使用对应工具；CLI 复用上面的绝对路径，按阶段执行以下命令，每次检查响应后才继续：
 
 ```powershell
 & $taskCliPath command --project-path $taskProjectPath test status --format json --no-log-proxy
-& $taskCliPath command --project-path $taskProjectPath script recompile --format json --no-log-proxy
-& $taskCliPath command --project-path $taskProjectPath script recompile_status --format json --no-log-proxy
+$compile = & $taskCliPath command --project-path $taskProjectPath script recompile --format json --no-log-proxy | ConvertFrom-Json
+& $taskCliPath command --project-path $taskProjectPath script recompile_status --id $compile.operation.id --format json --no-log-proxy
 & $taskCliPath command --project-path $taskProjectPath test list --mode editor --format json --no-log-proxy
 & $taskCliPath command --project-path $taskProjectPath test status --format json --no-log-proxy
-& $taskCliPath command --project-path $taskProjectPath test run --mode editor --filter GameLogic --filter-type assembly --async-tests true --format json --no-log-proxy
-& $taskCliPath command --project-path $taskProjectPath test status --format json --no-log-proxy
+$run = & $taskCliPath command --project-path $taskProjectPath test run --mode editor --filter GameLogic --filter-type assembly --async-tests true --format json --no-log-proxy | ConvertFrom-Json
+& $taskCliPath command --project-path $taskProjectPath test status --id $run.operation.id --format json --no-log-proxy
 ```
 
 `script recompile` 和 `test run` 前分别检查 `test status`（MCP 为 `test_status`）。返回 `running` 时只轮询已有测试，不发送新编译或测试，不调用 `test cancel`；已有测试结束后重新核对工程身份和 Editor 状态，再继续自己的验证。无法确定测试状态时报告 blocked。`editor_status=ready` 不表示测试空闲，新 `test run` 会使旧收集器失效。
 
 每个阶段完成后才开始下一阶段。调用方记录总体截止时间：编译、单轮测试或等待已有测试默认各 300 秒，从触发阶段开始（等待已有测试从首次观察到 running 开始）计时；任务明确需要更长时间时提前确定期限。每次查询成功或收到相同状态不重置期限，轮询间隔 1–5 秒。编译需 `completed` / `up_to_date` 且无编译错误；明确失败、取消或错误时立即记录对应结果并停止依赖阶段。域重载期间仅重试查询，最多连续 5 次连接失败且仍受总体期限约束，重连后核对工程身份，不重发触发命令。
 
-异步测试使用调用方的总体期限；CLI 请求超时不能当作后台测试已结束。总体期限到期后报告 blocked/结果未知，记录最后状态与耗时，保留现场；不自动取消测试、删除状态文件或换入口重放。无需为此新增执行脚本。
+以上带 `--id` 的示例只适用于返回 `operation` 的异步任务。核对 `operation.status.command` 与预期命令一致，且 `operation.status.args.id`、`operation.id` 和最终状态的 `id` 相同。`resolving` 仍在解析包，继续等待。操作被替换（`superseded`）、身份不明或超时均报告 blocked，保留现场，不取消或重发。同步完成时直接核对本次回执。
+
+CLI 1.4 配合 Pipeline 1.2 时，也可以在直接命令上用 `--wait --timeout 300` 跨域重载等待。Workflow 自行轮询，不额外传 `--wait`。重连后核对目标和终态。
 
 `GameLogic` 是筛选示例，先从 `test list` 的记录数组找到真实用例。异步 `test run` 成功时可以没有输出：核对退出码，轮询 `test status`，确认本次状态文件已更新、用例身份和计数与发现结果一致。空输出、旧结果、零用例或全跳过不能证明通过。需要两个模式时分别串行执行。
 
 ## 写入与结果
+
+Pipeline 1.2 返回的 `instanceId` 是十进制字符串，保留原值。`settings.* set` 预览看 `changes`，应用后检查 `saved`。`saved=false` 时变更尚未全部落盘。`editor save_project` 会连带保存其他脏资源，未经授权不要自动调用。
 
 先读取目标，明确工程、参数及影响范围；支持 `dry_run` 时直接预览，例如：
 

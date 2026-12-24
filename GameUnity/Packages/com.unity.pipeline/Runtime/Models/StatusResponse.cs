@@ -51,6 +51,26 @@ namespace Unity.Pipeline.Models
         public string PlayMode { get; set; }
 
         /// <summary>
+        /// Whether an open scene or the open prefab stage has unsaved changes. Always present in
+        /// editor status.
+        /// </summary>
+        [JsonProperty("sceneDirty")]
+        public bool SceneDirty { get; set; }
+
+        /// <summary>
+        /// Whether the Editor is the OS foreground app. Always present in editor status.
+        /// </summary>
+        [JsonProperty("foreground")]
+        public bool Foreground { get; set; }
+
+        /// <summary>
+        /// Whether the Game view has play mode focus (<c>Application.isFocused</c>), present only in
+        /// Play mode. Simulated input is held back while it is false.
+        /// </summary>
+        [JsonProperty("playModeGameViewFocused", NullValueHandling = NullValueHandling.Ignore)]
+        public bool? PlayModeGameViewFocused { get; set; }
+
+        /// <summary>
         /// <c>Time.frameCount</c> as last sampled, present only in Play mode. Two reads within one
         /// frame can match on a healthy loop, so read <see cref="PlayerLoopTicking"/> for the verdict,
         /// or compare reads at least a second apart.
@@ -73,6 +93,18 @@ namespace Unity.Pipeline.Models
         /// </summary>
         [JsonProperty("runInBackground")]
         public bool RunInBackground { get; set; }
+
+        /// <summary>
+        /// Whether auto-tick keeps the Editor ticking while unfocused. Always present in editor status.
+        /// </summary>
+        [JsonProperty("autoTick")]
+        public bool AutoTick { get; set; }
+
+        /// <summary>
+        /// Minimum milliseconds between auto-tick's forced ticks, present only while auto-tick is on.
+        /// </summary>
+        [JsonProperty("autoTickIntervalMs", NullValueHandling = NullValueHandling.Ignore)]
+        public long? AutoTickIntervalMs { get; set; }
 
         /// <summary>
         /// When this response was produced (UTC). Not the descriptor's <c>lastHeartbeat</c>, which is

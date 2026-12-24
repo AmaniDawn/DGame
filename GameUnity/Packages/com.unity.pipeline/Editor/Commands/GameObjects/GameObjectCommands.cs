@@ -1,31 +1,16 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using Unity.Pipeline.Commands;
 using Unity.Pipeline.Editor.Authoring;
 using Unity.Pipeline.Models;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
-using UnityEngine.SceneManagement;
 using Object = UnityEngine.Object;
 using static Unity.Pipeline.Editor.Commands.CommandFailure;
 
 namespace Unity.Pipeline.Editor.Commands.GameObjects
 {
-    /// <summary>
-    /// GameObject authoring commands (CLI-192): creating GameObjects, querying the scene hierarchy,
-    /// and mutating the core GameObject/Transform surface (parenting, transform, active state, tag,
-    /// layer, name, deletion).
-    ///
-    /// WHY these go through the same conventions as the rest of the authoring foundation:
-    /// every mutation is wrapped in an <see cref="AuthoringUndoScope"/> and registered with Unity's
-    /// Undo system so an agent's multi-step action reverts as a single collapsible step. Each
-    /// mutated object is marked dirty (and its scene flagged dirty) so the change survives a Save and
-    /// is visible to the rest of the Editor. Results come back as the canonical
-    /// <see cref="AuthoringResult"/> envelope (via <see cref="ObjectResolver.Describe"/>) so the
-    /// agent can address the same object in a follow-up call.
-    /// </summary>
     static class GameObjectCommands
     {
         const string Group = "gameobject";
@@ -42,7 +27,7 @@ namespace Unity.Pipeline.Editor.Commands.GameObjects
         [CliGroupCommand(Group,
             "Create an empty GameObject or a built-in primitive (cube/sphere/capsule/cylinder/plane/quad) in the active scene.",
             Tags = new[] { "gameobjects" },
-            Effect = CommandEffect.Additive)]
+            Effect = CommandEffect.Additive, Revertible = true)]
         internal static ExitCode Create(CommandContext cmd,
             [CliArg("name", "Name for the new GameObject. Defaults to 'GameObject' (or the primitive name).")] string name = null,
             [CliArg("primitive", "Optional primitive type: cube, sphere, capsule, cylinder, plane, quad. Omit for an empty GameObject.")] string primitive = null,
@@ -65,26 +50,10 @@ namespace Unity.Pipeline.Editor.Commands.GameObjects
             return ExitCode.Success;
         }
 
-        /// <summary>
-        /// Create N GameObjects (empty or a primitive) in one server round-trip (CLI-223).
-        ///
-        /// WHY a separate plural command rather than overloading <see cref="Create"/>: the
-        /// single command's contract — one call writes one <see cref="AuthoringResult"/> — is relied
-        /// on by existing callers and tests, so it is left untouched. This plural command is the batch
-        /// surface and writes one <see cref="AuthoringResult"/> record per created object, in creation
-        /// order. When <paramref name="count"/> &gt; 1 and no explicit name array is supplied, each
-        /// object is suffixed Name1..NameN so they remain individually addressable.
-        ///
-        /// Per-index <paramref name="positions"/>/<paramref name="rotations"/>/<paramref name="scales"/>
-        /// are arrays of [x,y,z] vectors. When a vectors array is supplied its length MUST equal
-        /// <paramref name="count"/> (a mismatch is a validation error). Omitted channels leave the
-        /// object at its creation default (origin / identity / unit scale). The whole batch is wrapped
-        /// in ONE <see cref="AuthoringUndoScope"/> so it reverts as a single Undo step.
-        /// </summary>
         [CliGroupCommand(Group,
             "Batch-create N empty GameObjects or primitives in one call. Optional positions/rotations/scales are arrays of [x,y,z] (length must equal count). Returns the created identities.",
             Tags = new[] { "gameobjects" },
-            Effect = CommandEffect.Additive)]
+            Effect = CommandEffect.Additive, Revertible = true)]
         internal static ExitCode CreateMany(CommandContext cmd,
             [CliArg("name", "Base name. With count>1 and no explicit names, objects are suffixed Name1..NameN.")] string name = null,
             [CliArg("primitive", "Optional primitive type: cube, sphere, capsule, cylinder, plane, quad. Omit for empty GameObjects.")] string primitive = null,
@@ -135,7 +104,7 @@ namespace Unity.Pipeline.Editor.Commands.GameObjects
         }
 
         /// <summary>
-        /// Find GameObjects in the loaded scenes by name, tag, component type, and/or hierarchy path.
+        /// Find GameObjects in the loaded scenes and the open prefab stage by name, tag, component type, and/or hierarchy path.
         /// All supplied filters are combined (AND). Writes the canonical identity of each match as a
         /// record so an agent can act on the results without a second lookup.
         ///
@@ -144,7 +113,7 @@ namespace Unity.Pipeline.Editor.Commands.GameObjects
         /// <see cref="AuthoringResult"/> identities used everywhere else.
         /// </summary>
         [CliGroupCommand(Group,
-            "Find GameObjects in loaded scenes by name, tag, component type, and/or hierarchy path (filters are combined). Returns structured identities.",
+            "Find GameObjects in loaded scenes and the prefab open in Prefab Mode by name, tag, component type, and/or hierarchy path (filters are combined). Returns structured identities.",
             Tags = new[] { "gameobjects" },
             Effect = CommandEffect.ReadOnly)]
         internal static ExitCode Find(CommandContext cmd,
@@ -203,9 +172,9 @@ namespace Unity.Pipeline.Editor.Commands.GameObjects
         /// on the Transform so the change is reversible and recorded as a prefab override where relevant.
         /// </summary>
         [CliGroupCommand(Group,
-            "Set a GameObject's local position/rotation(euler)/scale. Omitted channels are left unchanged.",
+            "Set a GameObject's local position/rotation(euler)/scale. Omitted channels are left unchanged. A GameObject in a prefab asset is saved to the prefab file; Ctrl+Z reverts it in memory, not the saved file.",
             Tags = new[] { "gameobjects" },
-            Effect = CommandEffect.Idempotent)]
+            Effect = CommandEffect.Idempotent, Revertible = true)]
         internal static ExitCode SetTransform(CommandContext cmd,
             [CliArg("target", "Handle of the GameObject to modify.", Required = true)] ObjectRef target,
             [CliArg("position", "Local position as [x,y,z].")] float[] position = null,
@@ -220,6 +189,10 @@ namespace Unity.Pipeline.Editor.Commands.GameObjects
             var code = TryResolveGameObject(target, "target", out var go, out error);
             if (code != ExitCode.Success)
                 return Fail(cmd, code, error);
+
+            var refusal = AssetTargets.Refusal(CommandNames.GameobjectSetTransform, go);
+            if (refusal != null)
+                return Fail(cmd, ExitCode.InvalidUsage, refusal);
 
             using (new AuthoringUndoScope("Set Transform"))
             {
@@ -236,6 +209,7 @@ namespace Unity.Pipeline.Editor.Commands.GameObjects
                 MarkDirty(go);
                 cmd.Result.Write(ObjectResolver.Describe(go));
             }
+            AssetTargets.SaveIfAsset(go);
 
             return ExitCode.Success;
         }
@@ -249,7 +223,7 @@ namespace Unity.Pipeline.Editor.Commands.GameObjects
         [CliGroupCommand(Group,
             "Reparent a GameObject under a new parent, or detach it to scene root when no parent is given.",
             Tags = new[] { "gameobjects" },
-            Effect = CommandEffect.Additive)]
+            Effect = CommandEffect.Additive, Revertible = true)]
         internal static ExitCode SetParent(CommandContext cmd,
             [CliArg("target", "Handle of the GameObject to reparent.", Required = true)] ObjectRef target,
             [CliArg("parent", "Handle of the new parent. Omit (or empty) to move the object to the scene root.")] ObjectRef parent = null,
@@ -258,9 +232,25 @@ namespace Unity.Pipeline.Editor.Commands.GameObjects
             var code = TryResolveGameObject(target, "target", out var go, out var error);
             if (code != ExitCode.Success)
                 return Fail(cmd, code, error);
+            error = AssetRestructureRefusal(go);
+            if (error != null)
+                return Fail(cmd, ExitCode.InvalidUsage, error);
             code = TryResolveParent(parent, out var parentTransform, out error);
             if (code != ExitCode.Success)
                 return Fail(cmd, code, error);
+
+            if (PrefabUtility.IsPartOfPrefabInstance(go) && !PrefabUtility.IsOutermostPrefabInstanceRoot(go))
+            {
+                var root = PrefabUtility.GetOutermostPrefabInstanceRoot(go);
+                return Fail(cmd, ExitCode.Failed,
+                    $"Cannot move '{go.name}': it is part of the prefab instance '{root.name}', which the Editor doesn't restructure. " +
+                    $"Unpack the instance ({CommandNames.PrefabUnpack}, with completely=true for nested prefabs) or edit the prefab asset instead.");
+            }
+
+            // Undo.SetTransformParent refuses this and the prefab case silently, after recording an undo step.
+            if (parentTransform != null && parentTransform.IsChildOf(go.transform))
+                return Fail(cmd, ExitCode.Failed,
+                    $"Cannot move '{go.name}' under '{parentTransform.name}': it is '{go.name}' itself or one of its children.");
 
             using (new AuthoringUndoScope("Set Parent"))
             {
@@ -273,7 +263,7 @@ namespace Unity.Pipeline.Editor.Commands.GameObjects
         }
 
         /// <summary>Set a GameObject's active self-state.</summary>
-        [CliGroupCommand(Group, "Set a GameObject's active self-state (activeSelf).", Tags = new[] { "gameobjects" }, Effect = CommandEffect.Idempotent)]
+        [CliGroupCommand(Group, "Set a GameObject's active self-state (activeSelf). A GameObject in a prefab asset is saved to the prefab file; Ctrl+Z reverts it in memory, not the saved file.", Tags = new[] { "gameobjects" }, Effect = CommandEffect.Idempotent, Revertible = true)]
         internal static ExitCode SetActive(CommandContext cmd,
             [CliArg("target", "Handle of the GameObject.", Required = true)] ObjectRef target,
             [CliArg("active", "Desired active state.", Required = true)] bool active)
@@ -282,6 +272,10 @@ namespace Unity.Pipeline.Editor.Commands.GameObjects
             if (code != ExitCode.Success)
                 return Fail(cmd, code, error);
 
+            var refusal = AssetTargets.Refusal(CommandNames.GameobjectSetActive, go);
+            if (refusal != null)
+                return Fail(cmd, ExitCode.InvalidUsage, refusal);
+
             using (new AuthoringUndoScope("Set Active"))
             {
                 Undo.RegisterCompleteObjectUndo(go, "Set Active");
@@ -289,6 +283,7 @@ namespace Unity.Pipeline.Editor.Commands.GameObjects
                 MarkDirty(go);
                 cmd.Result.Write(ObjectResolver.Describe(go));
             }
+            AssetTargets.SaveIfAsset(go);
 
             return ExitCode.Success;
         }
@@ -298,7 +293,7 @@ namespace Unity.Pipeline.Editor.Commands.GameObjects
         /// tag fails with a clear error rather than silently creating one (tag creation is a project
         /// settings mutation outside this command's scope).
         /// </summary>
-        [CliGroupCommand(Group, "Set a GameObject's tag (the tag must already exist in the project).", Tags = new[] { "gameobjects" }, Effect = CommandEffect.Idempotent)]
+        [CliGroupCommand(Group, "Set a GameObject's tag (the tag must already exist in the project). A GameObject in a prefab asset is saved to the prefab file; Ctrl+Z reverts it in memory, not the saved file.", Tags = new[] { "gameobjects" }, Effect = CommandEffect.Idempotent, Revertible = true)]
         internal static ExitCode SetTag(CommandContext cmd,
             [CliArg("target", "Handle of the GameObject.", Required = true)] ObjectRef target,
             [CliArg("tag", "Tag to assign (must exist in the Tag Manager).", Required = true)] string tag)
@@ -306,6 +301,10 @@ namespace Unity.Pipeline.Editor.Commands.GameObjects
             var code = TryResolveGameObject(target, "target", out var go, out var error);
             if (code != ExitCode.Success)
                 return Fail(cmd, code, error);
+
+            var refusal = AssetTargets.Refusal(CommandNames.GameobjectSetTag, go);
+            if (refusal != null)
+                return Fail(cmd, ExitCode.InvalidUsage, refusal);
             if (!InternalEditorTagExists(tag))
                 return Fail(cmd, ExitCode.NotFound, $"Tag '{tag}' does not exist in the project. Add it via the Tag Manager first.");
 
@@ -316,6 +315,7 @@ namespace Unity.Pipeline.Editor.Commands.GameObjects
                 MarkDirty(go);
                 cmd.Result.Write(ObjectResolver.Describe(go));
             }
+            AssetTargets.SaveIfAsset(go);
 
             return ExitCode.Success;
         }
@@ -324,7 +324,7 @@ namespace Unity.Pipeline.Editor.Commands.GameObjects
         /// Set a GameObject's layer by name or numeric index. A name is resolved via
         /// <see cref="LayerMask.NameToLayer"/>; an out-of-range index or unknown name is rejected.
         /// </summary>
-        [CliGroupCommand(Group, "Set a GameObject's layer by name or numeric index (0-31).", Tags = new[] { "gameobjects" }, Effect = CommandEffect.Idempotent)]
+        [CliGroupCommand(Group, "Set a GameObject's layer by name or numeric index (0-31). A GameObject in a prefab asset is saved to the prefab file; Ctrl+Z reverts it in memory, not the saved file.", Tags = new[] { "gameobjects" }, Effect = CommandEffect.Idempotent, Revertible = true)]
         internal static ExitCode SetLayer(CommandContext cmd,
             [CliArg("target", "Handle of the GameObject.", Required = true)] ObjectRef target,
             [CliArg("layer", "Layer name (e.g. 'UI') or numeric index 0-31.", Required = true)] string layer)
@@ -332,6 +332,10 @@ namespace Unity.Pipeline.Editor.Commands.GameObjects
             var code = TryResolveGameObject(target, "target", out var go, out var error);
             if (code != ExitCode.Success)
                 return Fail(cmd, code, error);
+
+            var refusal = AssetTargets.Refusal(CommandNames.GameobjectSetLayer, go);
+            if (refusal != null)
+                return Fail(cmd, ExitCode.InvalidUsage, refusal);
             code = TryResolveLayer(layer, out var layerIndex, out error);
             if (code != ExitCode.Success)
                 return Fail(cmd, code, error);
@@ -343,12 +347,13 @@ namespace Unity.Pipeline.Editor.Commands.GameObjects
                 MarkDirty(go);
                 cmd.Result.Write(ObjectResolver.Describe(go));
             }
+            AssetTargets.SaveIfAsset(go);
 
             return ExitCode.Success;
         }
 
         /// <summary>Rename a GameObject.</summary>
-        [CliGroupCommand(Group, "Rename a GameObject.", Tags = new[] { "gameobjects" }, Effect = CommandEffect.Additive)]
+        [CliGroupCommand(Group, "Rename a GameObject. A GameObject in a prefab asset is saved to the prefab file; Ctrl+Z reverts it in memory, not the saved file.", Tags = new[] { "gameobjects" }, Effect = CommandEffect.Additive, Revertible = true)]
         internal static ExitCode Rename(CommandContext cmd,
             [CliArg("target", "Handle of the GameObject.", Required = true)] ObjectRef target,
             [CliArg("name", "New name.", Required = true)] string name)
@@ -360,6 +365,10 @@ namespace Unity.Pipeline.Editor.Commands.GameObjects
             if (code != ExitCode.Success)
                 return Fail(cmd, code, error);
 
+            var refusal = AssetTargets.Refusal(CommandNames.GameobjectRename, go);
+            if (refusal != null)
+                return Fail(cmd, ExitCode.InvalidUsage, refusal);
+
             using (new AuthoringUndoScope("Rename GameObject"))
             {
                 Undo.RegisterCompleteObjectUndo(go, "Rename GameObject");
@@ -367,6 +376,7 @@ namespace Unity.Pipeline.Editor.Commands.GameObjects
                 MarkDirty(go);
                 cmd.Result.Write(ObjectResolver.Describe(go));
             }
+            AssetTargets.SaveIfAsset(go);
 
             return ExitCode.Success;
         }
@@ -376,7 +386,7 @@ namespace Unity.Pipeline.Editor.Commands.GameObjects
         /// deletion is reversible. The result describes the object's identity captured *before*
         /// destruction (the live object is gone afterwards).
         /// </summary>
-        [CliGroupCommand(Group, "Delete a GameObject from the scene (reversible via Undo).", Tags = new[] { "gameobjects" }, Effect = CommandEffect.Destructive)]
+        [CliGroupCommand(Group, "Delete a GameObject from the scene (reversible via Undo).", Tags = new[] { "gameobjects" }, Effect = CommandEffect.Destructive, Revertible = true)]
         internal static ExitCode Delete(CommandContext cmd,
             [CliArg("target", "Handle of the GameObject to delete.", Required = true)] ObjectRef target)
         {
@@ -391,8 +401,7 @@ namespace Unity.Pipeline.Editor.Commands.GameObjects
             using (new AuthoringUndoScope("Delete GameObject"))
             {
                 Undo.DestroyObjectImmediate(go);
-                if (scene.IsValid())
-                    EditorSceneManager.MarkSceneDirty(scene);
+                AuthoringScene.MarkDirty(scene);
             }
 
             cmd.Result.Write(described);
@@ -438,8 +447,7 @@ namespace Unity.Pipeline.Editor.Commands.GameObjects
         internal static void MarkDirty(GameObject go)
         {
             EditorUtility.SetDirty(go);
-            if (go.scene.IsValid())
-                EditorSceneManager.MarkSceneDirty(go.scene);
+            AuthoringScene.MarkDirty(go.scene);
         }
 
 
@@ -478,9 +486,25 @@ namespace Unity.Pipeline.Editor.Commands.GameObjects
                 return ExitCode.Success;
 
             var code = TryResolveGameObject(parent, "parent", out var go, out error);
-            if (code == ExitCode.Success)
-                parentTransform = go.transform;
+            if (code != ExitCode.Success)
+                return code;
+            error = AssetRestructureRefusal(go);
+            if (error != null)
+                return ExitCode.InvalidUsage;
+            parentTransform = go.transform;
             return code;
+        }
+
+        /// <summary>Why <paramref name="go"/> can't be moved or given children, or null when it isn't in an asset.</summary>
+        private static string AssetRestructureRefusal(GameObject go)
+        {
+            if (!EditorUtility.IsPersistent(go))
+                return null;
+            var path = AssetDatabase.GetAssetPath(go);
+            if (PrefabUtility.GetPrefabAssetType(go) == PrefabAssetType.Model)
+                return $"'{go.name}' is in the model '{path}', whose hierarchy comes from its import, so the Editor can't change it.";
+            return $"'{go.name}' is in the prefab asset '{path}', whose hierarchy the Editor doesn't change in place. " +
+                $"Use {CommandNames.PrefabSaveContents} to change it.";
         }
 
         /// <summary>
@@ -563,17 +587,13 @@ namespace Unity.Pipeline.Editor.Commands.GameObjects
 
         private static bool InternalEditorTagExists(string tag)
         {
-            return UnityEditorInternal.InternalEditorUtility.tags.Contains(tag);
+            return Array.IndexOf(UnityEditorInternal.InternalEditorUtility.tags, tag) >= 0;
         }
 
         private static IEnumerable<GameObject> EnumerateSceneGameObjects(bool includeInactive)
         {
-            for (int s = 0; s < SceneManager.sceneCount; s++)
+            foreach (var scene in ObjectResolver.SearchedScenes())
             {
-                var scene = SceneManager.GetSceneAt(s);
-                if (!scene.isLoaded)
-                    continue;
-
                 foreach (var root in scene.GetRootGameObjects())
                 {
                     foreach (var go in EnumerateRecursive(root, includeInactive))

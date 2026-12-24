@@ -3,11 +3,6 @@ using Newtonsoft.Json;
 
 namespace Unity.Pipeline.Editor.Commands.Batch
 {
-    /// <summary>
-    /// Result envelope for the <c>batch</c> command (AUTHAPI-27). Carries a per-operation result in
-    /// input order, how many ops were applied, whether a transactional rollback occurred, and the
-    /// Editor Undo group the whole batch collapsed into.
-    /// </summary>
     sealed class BatchResult
     {
         /// <summary>Per-operation results, in the same order as the input operations.</summary>
@@ -44,6 +39,10 @@ namespace Unity.Pipeline.Editor.Commands.Batch
         /// <summary>Dry run only: whether every operation validated without error.</summary>
         [JsonProperty("valid", NullValueHandling = NullValueHandling.Ignore)]
         public bool? Valid { get; set; }
+
+        /// <summary>The <c>result-fields</c> keys that select no operation; unset when every key selects one.</summary>
+        [JsonProperty("unmatchedResultFieldKeys", NullValueHandling = NullValueHandling.Ignore)]
+        public List<string> UnmatchedResultFieldKeys { get; set; }
     }
 
     /// <summary>Result of a single operation within a <see cref="BatchResult"/>.</summary>
@@ -95,6 +94,10 @@ namespace Unity.Pipeline.Editor.Commands.Batch
         /// <summary>True when the result was replaced by a truncation marker, or its output, log or error was cut (payload economy).</summary>
         [JsonProperty("resultTruncated", NullValueHandling = NullValueHandling.Ignore)]
         public bool? ResultTruncated { get; set; }
+
+        /// <summary>The <c>result-fields</c> paths that selected nothing in the result; unset when every path selected something.</summary>
+        [JsonProperty("unmatchedResultFields", NullValueHandling = NullValueHandling.Ignore)]
+        public List<string> UnmatchedResultFields { get; set; }
 
         /// <summary>
         /// Whether a transactional rollback can revert this operation's mutations. False for commands

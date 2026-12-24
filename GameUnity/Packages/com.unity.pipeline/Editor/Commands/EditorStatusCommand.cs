@@ -3,6 +3,7 @@ using System.IO;
 using Unity.Pipeline.Commands;
 using Unity.Pipeline.Models;
 using UnityEditor;
+using UnityEditorInternal;
 using UnityEngine;
 
 namespace Unity.Pipeline.Editor.Commands
@@ -42,9 +43,14 @@ namespace Unity.Pipeline.Editor.Commands
                 CodeLoadCount = PipelineServerStartup.CodeLoadCount,
                 AutoRefresh = GetAutoRefreshMode(),
                 PlayMode = GetPlayModeStatus(),
+                SceneDirty = EditorQuit.AnyUnsavedChanges(),
+                Foreground = InternalEditorUtility.isApplicationActive,
+                PlayModeGameViewFocused = EditorApplication.isPlaying ? Application.isFocused : (bool?)null,
                 FrameCount = playerLoop.Playing ? playerLoop.FrameCount : (int?)null,
                 PlayerLoopTicking = playerLoop.Playing ? playerLoop.Ticking : (bool?)null,
                 RunInBackground = Application.runInBackground,
+                AutoTick = AutoTickCommand.IsTicking,
+                AutoTickIntervalMs = AutoTickCommand.IsTicking ? AutoTickCommand.EffectiveIntervalMs : (long?)null,
                 LastHeartbeat = DateTime.UtcNow,
                 ProjectPath = Path.GetDirectoryName(Application.dataPath),
                 UnityVersion = Application.unityVersion,

@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.Linq;
 using System.Text;
 using Newtonsoft.Json.Linq;
 
@@ -79,17 +78,32 @@ namespace Unity.Pipeline.Commands
             switch (kind)
             {
                 case Kind.Groups:
-                    return Array(catalog, "groups").OfType<JObject>();
+                    return Objects(Array(catalog, "groups"));
                 case Kind.Tags:
-                    return Array(catalog, "tags").OfType<JObject>();
+                    return Objects(Array(catalog, "tags"));
                 default:
                     var commands = new List<JObject>();
                     if (catalog["groups"] is JArray groups)
                         FlattenGroups(groups, commands);
                     else
-                        commands.AddRange(Array(catalog, "commands").OfType<JObject>());
-                    return commands.Select(WithParsedSchema);
+                        commands.AddRange(Objects(Array(catalog, "commands")));
+                    return WithParsedSchemas(commands);
             }
+        }
+
+        static IEnumerable<JObject> Objects(JArray array)
+        {
+            foreach (var item in array)
+            {
+                if (item is JObject obj)
+                    yield return obj;
+            }
+        }
+
+        static IEnumerable<JObject> WithParsedSchemas(List<JObject> commands)
+        {
+            foreach (var command in commands)
+                yield return WithParsedSchema(command);
         }
 
         /// <summary>
@@ -151,14 +165,20 @@ namespace Unity.Pipeline.Commands
         /// </summary>
         static List<string> IndexGridLines(JArray rows, string nameKey, bool color)
         {
-            var cells = rows.Select(row => (Name: Cell(Display(Field(row, nameKey))), Count: Cell(Display(Field(row, "count")))))
-                .ToList();
+            var cells = new List<(string Name, string Count)>(rows.Count);
+            foreach (var row in rows)
+                cells.Add((Name: Cell(Display(Field(row, nameKey))), Count: Cell(Display(Field(row, "count")))));
             var lines = new List<string>();
             if (cells.Count == 0)
                 return lines;
 
-            var nameWidth = cells.Max(c => c.Name.Length);
-            var countWidth = cells.Max(c => c.Count.Length);
+            var nameWidth = 0;
+            var countWidth = 0;
+            foreach (var c in cells)
+            {
+                nameWidth = Math.Max(nameWidth, c.Name.Length);
+                countWidth = Math.Max(countWidth, c.Count.Length);
+            }
             var rowCount = (cells.Count + 1) / 2;
             string GridCell((string Name, string Count) cell) =>
                 Paint(cell.Name.PadRight(nameWidth), Cyan, color) + "  " + Paint(cell.Count.PadLeft(countWidth), Dim, color);
@@ -208,10 +228,18 @@ namespace Unity.Pipeline.Commands
             }
 
             // The examples use listed commands, in the form they run in.
-            writer.Line(UsageHint(writer, commands.Any(c => HasGroup(c as JObject))));
-            var example = commands.OfType<JObject>().FirstOrDefault(HasGroup);
+            writer.Line(UsageHint(writer, AnyHasGroup(commands)));
+            JObject example = null;
+            JObject withParameters = null;
+            foreach (var command in Objects(commands))
+            {
+                if (example == null && HasGroup(command))
+                    example = command;
+                if (withParameters == null && Array(command, "parameters").Count > 0)
+                    withParameters = command;
+            }
+
             writer.Line(Example(writer, example != null ? "unity command " + CliForm(example) : "unity command editor_play"));
-            var withParameters = commands.OfType<JObject>().FirstOrDefault(c => Array(c, "parameters").Count > 0);
             if (withParameters != null)
             {
                 var parameter = Array(withParameters, "parameters")[0];
@@ -249,7 +277,7 @@ namespace Unity.Pipeline.Commands
             var parameters = Array(command, "parameters");
             var headerParameters = parameters.Count == 0
                 ? ""
-                : "  " + Paint(string.Join(" ", parameters.Select(p => "--" + Display(Field(p, "name")) + (IsRequired(p) ? "" : "?"))), Cyan, color);
+                : "  " + Paint(string.Join(" ", ParameterFlags(parameters)), Cyan, color);
 
             var leadWidth = indexLabel.Length + 1;
             var nameIndent = new string(' ', 2 + leadWidth);
@@ -260,18 +288,52 @@ namespace Unity.Pipeline.Commands
                 "  " + Paint(indexLabel, Dim, color) + " " + Paint(Paint(CliForm(command), Cyan, color), Bold, color) + headerParameters,
                 nameIndent + Paint(Description(command), Dim, color),
             };
+            var parameterSchemas = ParameterSchemas(command);
             foreach (var parameter in parameters)
             {
                 var fields = parameter as JObject;
+                var name = Display(Field(parameter, "name"));
                 var required = IsRequired(parameter) ? " (required)" : "";
                 var defaultValue = fields != null && fields.ContainsKey("defaultValue")
                     ? $" [default: {Display(fields["defaultValue"])}]"
                     : "";
                 var detail = NonEmpty(Field(parameter, "description")) ?? Display(Field(parameter, "type"));
-                lines.Add(parameterIndent + Paint("--" + Display(Field(parameter, "name")), Cyan, color)
+                lines.Add(parameterIndent + Paint("--" + name, Cyan, color)
                     + Paint($": {detail}{required}{defaultValue}", Dim, color));
+
+                foreach (var key in StructuredKeys(parameterSchemas, name))
+                {
+                    var keyDetail = NonEmpty(Field(key.Value, "description")) ?? Display(Field(key.Value, "type"));
+                    lines.Add(parameterIndent + "  " + Paint(key.Name, Cyan, color) + Paint($": {keyDetail}", Dim, color));
+                }
             }
             return lines;
+        }
+
+        /// <summary>The schema of each of the command's parameters, by name, from its <c>schema</c>; null when it has none.</summary>
+        static JObject ParameterSchemas(JObject command)
+        {
+            var schema = command?["schema"];
+            if (schema is JValue text && text.Type == JTokenType.String)
+                schema = JToken.Parse((string)text);
+            return Field(schema, "properties") as JObject;
+        }
+
+        /// <summary>The keys of a structured parameter, or of each element of an array of them; none for any other.</summary>
+        static IEnumerable<JProperty> StructuredKeys(JObject parameterSchemas, string name)
+        {
+            var schema = Field(parameterSchemas, name);
+            if (Field(schema, "items") is JObject items)
+                schema = items;
+            return Field(schema, "properties") is JObject keys ? keys.Properties() : System.Array.Empty<JProperty>();
+        }
+
+        static List<string> ParameterFlags(JArray parameters)
+        {
+            var flags = new List<string>(parameters.Count);
+            foreach (var p in parameters)
+                flags.Add("--" + Display(Field(p, "name")) + (IsRequired(p) ? "" : "?"));
+            return flags;
         }
 
         /// <summary>Each group's own commands, then its children's.</summary>
@@ -279,7 +341,7 @@ namespace Unity.Pipeline.Commands
         {
             foreach (var group in groups)
             {
-                commands.AddRange(Array(group, "commands").OfType<JObject>());
+                commands.AddRange(Objects(Array(group, "commands")));
                 FlattenGroups(Array(group, "children"), commands);
             }
         }
@@ -301,8 +363,25 @@ namespace Unity.Pipeline.Commands
 
         static bool HasGroup(JObject command) => NonEmpty(command?["group"]) != null;
 
-        static bool AnyTreeEntryHasGroup(JArray groups) => groups.OfType<JObject>().Any(group =>
-            Array(group, "commands").Any(c => HasGroup(c as JObject)) || AnyTreeEntryHasGroup(Array(group, "children")));
+        static bool AnyHasGroup(JArray commands)
+        {
+            foreach (var c in commands)
+            {
+                if (HasGroup(c as JObject))
+                    return true;
+            }
+            return false;
+        }
+
+        static bool AnyTreeEntryHasGroup(JArray groups)
+        {
+            foreach (var group in Objects(groups))
+            {
+                if (AnyHasGroup(Array(group, "commands")) || AnyTreeEntryHasGroup(Array(group, "children")))
+                    return true;
+            }
+            return false;
+        }
 
         /// <summary>A group_by node's name: its package, its group, or its tag (the untagged one for an empty tag).</summary>
         static string GroupLabel(JObject group)
@@ -352,7 +431,10 @@ namespace Unity.Pipeline.Commands
                 case JTokenType.Float:
                     return ((double)value).ToString("R", CultureInfo.InvariantCulture);
                 case JTokenType.Array:
-                    return string.Join(",", value.Select(item => item.Type == JTokenType.Null ? "" : Display(item)));
+                    var items = new List<string>();
+                    foreach (var item in value)
+                        items.Add(item.Type == JTokenType.Null ? "" : Display(item));
+                    return string.Join(",", items);
                 case JTokenType.Object:
                     return "[object Object]";
                 default:

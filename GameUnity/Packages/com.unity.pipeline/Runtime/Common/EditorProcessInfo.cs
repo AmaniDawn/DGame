@@ -31,12 +31,7 @@ namespace Unity.Pipeline
             return ProcessService.level == ProcessLevel.Main;
         }
 
-        /// <summary>
-        /// Whether this Editor is a virtual project clone, such as a Multiplayer Play Mode virtual
-        /// player. A clone shares the main Editor's project settings, so it must not bind the HTTP
-        /// port the main Editor already owns (UUM-151576).
-        /// </summary>
-        /// <returns>True in a clone Editor.</returns>
+        /// <summary>Whether this Editor is a virtual project clone, which must not bind the main Editor's HTTP port.</summary>
         internal static bool IsVirtualProjectClone()
         {
 #if UNITY_6000_5_OR_NEWER
@@ -62,17 +57,7 @@ namespace Unity.Pipeline
             return false;
         }
 
-        /// <summary>
-        /// Whether the Editor was launched with -automated. A Unity console warning for this fact
-        /// is unactionable (nobody watches the console in an agent-driven workflow) and, worse, was
-        /// logged once per constructed server instance — the isolated test servers built per test
-        /// (see TestEditorPipelineServer) spammed it dozens of times per suite run. The fact is
-        /// instead surfaced as structured data on the instance descriptor (see
-        /// <see cref="PipelineDescriptorPublisher"/>) — the one thing every client reads before it can
-        /// connect at all (UUM-149977).
-        /// </summary>
-        /// <param name="commandLineArgs">The process's command line arguments.</param>
-        /// <returns>True if <c>-automated</c> is one of them.</returns>
+        /// <summary>Whether <paramref name="commandLineArgs"/> contains <c>-automated</c>.</summary>
         internal static bool IsAutomated(string[] commandLineArgs)
         {
             foreach (var arg in commandLineArgs)

@@ -137,8 +137,6 @@ namespace Unity.Pipeline.Editor
                 return;
 
             var changed = PipelineDefineSymbols.SetForAllTargets(symbol, next);
-            if (next && symbol == PipelineBuildSymbols.Release)
-                RuntimePipelineSettingsMigration.MarkCurrentVersion();
             m_LastWriteReport = changed.Length == 0
                 ? $"{symbol} was already {(next ? "defined" : "undefined")} for every installed build target."
                 : $"{(next ? "Defined" : "Undefined")} {symbol} for: {string.Join(", ", changed)}.";
@@ -178,7 +176,7 @@ namespace Unity.Pipeline.Editor
                 if (GUILayout.Button(summary == null ? "Generate link.xml" : "Regenerate link.xml"))
                 {
                     var stats = MethodReloadLinkXml.Generate();
-                    Debug.Log($"Pipeline: wrote {MethodReloadLinkXml.FileRelativePath} — {stats}");
+                    PipelineLog.Info($"wrote {MethodReloadLinkXml.FileRelativePath} — {stats}");
                 }
                 using (new EditorGUI.DisabledScope(summary == null))
                 {

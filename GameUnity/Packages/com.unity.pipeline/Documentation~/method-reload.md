@@ -1,17 +1,21 @@
-# Reloading Code
+---
+uid: method-reload
+---
+# Reloading code
 
 Update C# methods with the `[MethodReload]` attribute without restarting Play Mode in the editor or rebuilding the Player. Two backends are supported:
 
-| Command | Backend | Where | Language | Pipeline server needed in player |
-|---------|---------|-------|----------|----------------------------------|
+| **Command** | **Backend** | **Where** | **Language** | **Pipeline server needed in Player** |
+| :--- | :--- | :--- | :--- | :--- |
 | `script.methodreload reload` | `Assembly.Load` (default) | Editor Play Mode, Desktop Mono dev builds | Full C# | yes |
-| `script.methodreload reload_editor`, `script.methodreload reload_player` | IlInterpreter | Any dev build, **including IL2CPP** | A C# subset (see [constraints](#interpreter-constraints)) | no |
+| `script.methodreload reload_editor` | IlInterpreter | Editor Play Mode, Desktop Mono dev builds | A C# subset (refer to [Interpreter constraints](#interpreter-constraints)) | yes |
+| `script.methodreload reload_player` | IlInterpreter | Any dev build, **including IL2CPP** | A C# subset (refer to [Interpreter constraints](#interpreter-constraints)) | no |
 
 The watch UI and device pushes always use the interpreter: an IL2CPP player has no Roslyn and no `Assembly.Load`, so the editor compiles and the device interprets. Method reload lives in the `Unity.Pipeline` assembly, which is only compiled into the builds the Project Settings → Pipeline → Runtime toggles select, so a build with those off contains none of it (see `runtime-setup.md`). `[MethodReload]` itself lives in the unconstrained `Unity.Pipeline.Attributes` assembly, so a tagged method still compiles for a release build; it simply runs its original body, with no dispatch prologue woven in.
 
 > **Working examples:** the `Method Reload Examples` sample ships in the separate
 > `com.unity.pipeline.samples` package — a minimal in-place reload and a reloadable Pong game.
-> See [Samples](samples.md).
+> For more information, refer to [Import the Pipeline samples](samples.md).
 
 ## Tagging a method
 
@@ -33,11 +37,15 @@ public class Spinner : MonoBehaviour
 }
 ```
 
-The attribute must be there before entering Play Mode or building a player, because the dispatch check is woven in at compile time (see [How it works](#how-it-works)). Edit the body of `Update`, then apply the file with one of the commands below. The running instance picks up the new body.
+The attribute must be there before entering Play mode or building a player, because the dispatch check is woven in at compile time (refer to [How it works](#how-it-works)). Edit the body of `Update`, then apply the file with one of the commands below. The running instance picks up the new body.
 
-**Constraints.** The `[MethodReload]` method must be **`public`** (instance **or static**) and must return **`void` or `System.Collections.IEnumerator`** (a coroutine). Methods returning anything else are skipped at build time with a warning. The `Assembly.Load` backend adds one more rule, described in its section: the body may only touch public members of its host type.
+If the method's assembly has an asmdef, it must reference both `Unity.Pipeline.Attributes` and `Unity.Pipeline`: the check is only woven into assemblies compiled against `Unity.Pipeline`. A method in an assembly that references only `Unity.Pipeline.Attributes` isn't counted as reloadable by `script.methodreload status`, and a reload of it fails, naming the asmdef to fix. Scripts without an asmdef reference both automatically.
+
+**Constraints.** The `[MethodReload]` method can be instance **or static**, with any access modifier and any return type except a `ref` return, `IEnumerable`, `IEnumerable<T>` and `IEnumerator<T>`; a coroutine returns `System.Collections.IEnumerator`. On the interpreter backends its type and parameter types can be `internal`. The `Assembly.Load` backend adds one more rule, described in its section: the body may only touch public members of its host type.
 
 ### Supported changes
+
+**Return values:** a value-returning method's reloaded body returns its result to compiled callers, block- or expression-bodied (`=> expr`). Changing the return type is not supported: the reload reports the method as not applied and the original body keeps running. As with `void` methods, a call where the reloaded body throws falls back to the original body.
 
 **New methods:** a reload can declare a method the compiled type doesn't have yet and call it from a reloaded body (instance and static methods, expression bodies included; not generics, properties, or fields). A new method cannot be a reload *entry point* — nothing compiled calls it until the next real compile — so tagging it `[MethodReload]` registers nothing for it (the reload response says so) while the rest of the file still applies.
 
@@ -73,11 +81,11 @@ unity command script.methodreload reload "<absolute path>/Spinner.cs" --pdb
 
 `script.methodreload reload` parameters:
 
-| Arg | Default | Meaning |
-|-----|---------|---------|
-| `filename` | *(required)* | Source file containing `[MethodReload]` methods. |
+| **Arg** | **Default** | **Meaning** |
+| :--- | :--- | :--- |
+| `filename` | *(required)* | Source file containing `[MethodReload]` methods. A relative path is tried under `Assets/`, then `Assets/Scripts/`, then against the working directory (the project root in the Editor). |
 | `timeout` | `60` | Compilation timeout (seconds). |
-| `assembly-dir` | `null` | Optional directory to also save the compiled assembly to disk (default: in-memory only). |
+| `assembly-dir` | `null` | Optional directory to also save the compiled assembly to disk (default: in-memory only). A relative path resolves against the working directory (the project root in the Editor). |
 | `pdb` | `false` | Emit a portable PDB mapped to the original source so debugger breakpoints bind. Compiles unoptimized. |
 
 **Public members only.** The reloaded body may only access public members of its host type. The compiled code loads as a separate assembly and Mono enforces accessibility, so a private field or method would fail at dispatch; the reload rejects it up front with the offending members listed.
@@ -85,6 +93,8 @@ unity command script.methodreload reload "<absolute path>/Spinner.cs" --pdb
 ## Interpreter backend: the `reload_editor` and `reload_player` commands
 
 The editor compiles the edited file to IL, and the IlInterpreter runs that IL where the reload lands: in the editor process, or in a connected player. No `Assembly.Load` is involved, so this backend works in IL2CPP players. Both commands compile in the editor, so reloading a player needs the editor running and the player connected.
+
+`Unity.Pipeline.IlInterpreter` isn't auto-referenced. To use its types, such as `ScriptException`, put your script in an assembly definition that references `Unity.Pipeline.IlInterpreter` and has the same define constraints as that assembly.
 
 ### Editor interpreter
 
@@ -115,8 +125,8 @@ The parameters are listed in the [command reference](commands/runtime.md#scriptm
 Points to know:
 
 - The push compiles with the **player's** preprocessor defines, not the editor's.
-- The player needs the runtime Pipeline driver enabled (see [Runtime connection & setup](runtime-setup.md)); the HTTP server is not required.
-- The response reports the compile result and any host-surface members the pushed code uses that the player does not expose (see [Available APIs](#interpreter-constraints)). The player acks the apply asynchronously to the editor console.
+- The Player needs the runtime Pipeline driver enabled (refer to [Introduction to the runtime Pipeline](runtime-setup.md)); the HTTP server is not required.
+- The response reports the compile result and any host-surface members the pushed code uses that the Player does not expose (refer to [Interpreter constraints](#interpreter-constraints)). The command waits for each Player's ack and fails when a Player rejects the push or does not answer.
 - Unlike the watcher, the command pushes every tagged method in the file, not just the ones that changed. That is the escape hatch when the connected player was not built from the sources you are editing.
 
 ### Interpreter constraints
@@ -139,7 +149,7 @@ The `Assembly.Load` backend runs plain C# — anything Roslyn compiles works. Th
 1. Open **Project Settings → Pipeline → Runtime** and, in the **Method Reload** section, click **Generate link.xml** (or run `script.methodreload generate_link_xml`).
 2. Rebuild the player.
 
-The file keeps every member of the types your game already uses, so reloaded code can call any of them. It does not keep types the game never touches; for those, add your own `link.xml` under `Assets/`. Regenerate the file after larger code changes; a build for a different platform than the one it was generated for refreshes it on its own. Details, including where the file lives and when it applies, are in [Runtime connection & setup](runtime-setup.md#method-reload-on-il2cpp-devices-and-managed-stripping).
+The file keeps every member of the types your game already uses, so reloaded code can call any of them. It does not keep types the game never touches; for those, add your own `link.xml` under `Assets/`. Regenerate the file after larger code changes; a build for a different platform than the one it was generated for refreshes it on its own. Details, including where the file lives and when it applies, are in [Introduction to the runtime Pipeline](runtime-setup.md#method-reload-and-code-stripping).
 
 ### Watching for changes
 
@@ -161,7 +171,7 @@ The workflow: start the watch, enter Play Mode, edit `[MethodReload]` bodies, sa
 - The watch **survives domain reloads**, re-applies reloads that a Play Mode domain reload wiped, and re-pushes state to a player that reconnects (a restarted player boots the original code) — governed by the **Re-push On Connect** setting.
 - The inspector shows liveness: watcher event count, last apply, and the resolved target. Compile errors and binding warnings land in the Console.
 
-To push once without a watch, run `script.methodreload reload_player` directly (see [Player interpreter](#player-interpreter)).
+To push once without a watch, run `script.methodreload reload_player` directly (refer to [Player interpreter](#player-interpreter)).
 
 ## How it works
 
@@ -174,8 +184,8 @@ An applied reload compiles the edited source **in memory**; nothing is written t
 - `script.methodreload status` — list which methods currently have a reload applied.
 - `script.methodreload cleanup` — delete saved reload assemblies and revert every method to its compiled body.
 
-## See also
+## Additional resources
 
-- [Runtime connection & setup](runtime-setup.md) — enabling method reload in a Player build.
-- [Method reload on IL2CPP devices and managed stripping](runtime-setup.md#method-reload-on-il2cpp-devices-and-managed-stripping) — the generated `link.xml` that keeps more code reachable on a device.
-- [Command reference](commands/runtime.md)
+- [Introduction to the runtime Pipeline](runtime-setup.md)
+- [Method reload and code stripping](runtime-setup.md#method-reload-and-code-stripping)
+- [Command reference](command-reference.md)

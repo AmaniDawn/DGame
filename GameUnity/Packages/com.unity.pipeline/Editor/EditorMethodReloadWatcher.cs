@@ -2,7 +2,6 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
-using System.Linq;
 using Unity.Pipeline.Editor.Commands;
 using Unity.Pipeline.MethodReload;
 using UnityEditor;
@@ -144,7 +143,7 @@ namespace Unity.Pipeline.Editor
         {
             if (string.IsNullOrEmpty(path) || (isFolder ? !Directory.Exists(path) : !File.Exists(path)))
             {
-                Debug.LogError($"[MethodReloadWatch] Cannot watch — {(isFolder ? "folder" : "file")} not found: {path}");
+                PipelineLog.Error($"[MethodReloadWatch] Cannot watch — {(isFolder ? "folder" : "file")} not found: {path}");
                 return;
             }
 
@@ -180,7 +179,7 @@ namespace Unity.Pipeline.Editor
             if (!isFolder)
                 Apply(s_WatchPath);
 
-            Debug.Log($"[MethodReloadWatch] Watching {(isFolder ? "folder " : "")}{s_WatchPath} " +
+            PipelineLog.Info($"[MethodReloadWatch] Watching {(isFolder ? "folder " : "")}{s_WatchPath} " +
                 $"[{DescribeTarget()}]; auto-refresh off" + (baselines != null ? $"; {baselines}" : "") +
                 ". Stop from Project Settings > Pipeline > Editor.");
         }
@@ -206,7 +205,7 @@ namespace Unity.Pipeline.Editor
             EditorPrefs.DeleteKey(PkIsFolder);
             EditorPrefs.DeleteKey(PkPrevAutoRefresh);
             EditorPrefs.DeleteKey(PkPrevAutoRefreshMode);
-            Debug.Log("[MethodReloadWatch] Watch stopped; auto-refresh restored.");
+            PipelineLog.Info("[MethodReloadWatch] Watch stopped; auto-refresh restored.");
         }
 
         private static void ResumeWatchIfPersisted()
@@ -260,7 +259,7 @@ namespace Unity.Pipeline.Editor
                     s_Pending[f] = now;
             }
             // One line per domain reload: what is watched, plus what this resume does about it.
-            Debug.Log($"[MethodReloadWatch] Resumed watching {path} after domain reload" +
+            PipelineLog.Info($"[MethodReloadWatch] Resumed watching {path} after domain reload" +
                 (reapply.Count > 0 ? $"; re-applying {reapply.Count} method-reload override(s) the play-mode reload wiped" : "") +
                 (baselines != null ? $"; {baselines}" : "") + ".");
         }
@@ -312,7 +311,7 @@ namespace Unity.Pipeline.Editor
             }
             catch (Exception ex)
             {
-                Debug.LogError($"[MethodReloadWatch] Failed to start file watcher on {s_WatchPath}: {ex.Message}");
+                PipelineLog.Error($"[MethodReloadWatch] Failed to start file watcher on {s_WatchPath}: {ex.Message}");
             }
         }
 
@@ -332,7 +331,7 @@ namespace Unity.Pipeline.Editor
             }
             catch (Exception ex)
             {
-                Debug.LogWarning($"[MethodReloadWatch] Could not hook player connections (reconnect re-push disabled): {ex.Message}");
+                PipelineLog.Warning($"[MethodReloadWatch] Could not hook player connections (reconnect re-push disabled): {ex.Message}");
             }
             finally
             {
@@ -373,7 +372,7 @@ namespace Unity.Pipeline.Editor
             }
 
             s_PendingReconnectPushes.Add((EditorApplication.timeSinceStartup + ReconnectPushDelaySeconds, playerId));
-            Debug.Log($"[MethodReloadWatch] Player {playerId} connected — re-pushing watched method-reload state " +
+            PipelineLog.Info($"[MethodReloadWatch] Player {playerId} connected — re-pushing watched method-reload state " +
                 $"in {ReconnectPushDelaySeconds:0}s (a restarted player has none of the previously pushed overrides).");
         }
 
@@ -405,7 +404,7 @@ namespace Unity.Pipeline.Editor
             if (s_WatcherFaulted)
             {
                 s_WatcherFaulted = false;
-                Debug.LogWarning($"[MethodReloadWatch] File watcher faulted ({s_WatcherFaultMessage}); " +
+                PipelineLog.Warning($"[MethodReloadWatch] File watcher faulted ({s_WatcherFaultMessage}); " +
                     "recreating it. Changes saved in the meantime may have been missed — save again to re-apply.");
                 CreateWatcher();
             }
@@ -531,11 +530,11 @@ namespace Unity.Pipeline.Editor
                     MethodReloadRegistry.InvokeReloadCallbacks(
                         result.RevertedMethods.Count == 0
                             ? result.RegisteredMethods
-                            : result.RegisteredMethods.Concat(result.RevertedMethods));
+                            : Combined(result.RegisteredMethods, result.RevertedMethods));
 
                     if (result.AllUpToDate)
                     {
-                        Debug.Log($"[MethodReloadWatch] {Path.GetFileName(path)} is up to date — " +
+                        PipelineLog.Info($"[MethodReloadWatch] {Path.GetFileName(path)} is up to date — " +
                             $"{result.UpToDateMethods.Count} method(s) already match compiled code" +
                             (result.RevertedMethods.Count > 0
                                 ? $"; removed {result.RevertedMethods.Count} stale override(s)" : "") + ".");
@@ -548,7 +547,7 @@ namespace Unity.Pipeline.Editor
                         var reasons = result.CompilationDiagnostics != null && result.CompilationDiagnostics.Count > 0
                             ? ":\n- " + string.Join("\n- ", result.CompilationDiagnostics)
                             : ". Is the runtime Pipeline driver active (in play mode)?";
-                        Debug.LogWarning($"[MethodReloadWatch] Compiled {Path.GetFileName(path)} " +
+                        PipelineLog.Warning($"[MethodReloadWatch] Compiled {Path.GetFileName(path)} " +
                             $"but bound 0 method(s){reasons}");
                     }
                     else
@@ -556,7 +555,7 @@ namespace Unity.Pipeline.Editor
                         // Journal it so the next play-mode domain reload (which wipes the registry
                         // while auto-refresh keeps the compiled code stale) re-applies this file.
                         JournalAppliedFile(path);
-                        Debug.Log($"[MethodReloadWatch] Applied {Path.GetFileName(path)}: " +
+                        PipelineLog.Info($"[MethodReloadWatch] Applied {Path.GetFileName(path)}: " +
                             $"{result.RegisteredMethods.Count} method(s)" +
                             (result.UpToDateMethods.Count > 0
                                 ? $" ({result.UpToDateMethods.Count} up to date, left compiled)" : "") + ".");
@@ -569,12 +568,12 @@ namespace Unity.Pipeline.Editor
                     var details = result.CompilationDiagnostics != null && result.CompilationDiagnostics.Count > 0
                         ? ":\n- " + string.Join("\n- ", result.CompilationDiagnostics)
                         : "";
-                    Debug.LogError($"[MethodReloadWatch] Reload failed for {Path.GetFileName(path)}: {result.ErrorMessage}{details}");
+                    PipelineLog.Error($"[MethodReloadWatch] Reload failed for {Path.GetFileName(path)}: {result.ErrorMessage}{details}");
                 }
             }
             catch (Exception ex)
             {
-                Debug.LogError($"[MethodReloadWatch] Reload error for {Path.GetFileName(path)}: {ex.Message}");
+                PipelineLog.Error($"[MethodReloadWatch] Reload error for {Path.GetFileName(path)}: {ex}");
             }
         }
 
@@ -584,6 +583,14 @@ namespace Unity.Pipeline.Editor
         // file. SessionState-backed for the same reason as the applied-files journal: the play-mode
         // domain reload wipes the store while disk keeps the user's edits.
         private const string SkMethodBaselines = "Pipeline.MethodReloadWatch.MethodBaselines";
+
+        private static List<string> Combined(List<string> first, List<string> second)
+        {
+            var combined = new List<string>(first.Count + second.Count);
+            combined.AddRange(first);
+            combined.AddRange(second);
+            return combined;
+        }
 
         /// <summary>Snapshot the compiled method bodies of the watched files. Returns a short clause
         /// for the caller's log line (null when nothing was captured), so a watch start or resume
@@ -596,11 +603,13 @@ namespace Unity.Pipeline.Editor
             {
                 var files = s_IsFolder
                     ? Directory.EnumerateFiles(s_WatchPath, "*.cs", SearchOption.AllDirectories)
-                        .Where(PushReloadCommand.FileMentionsMethodReload)
                     : (IEnumerable<string>)new[] { s_WatchPath };
 
                 foreach (var f in files)
                 {
+                    if (s_IsFolder && !PushReloadCommand.FileMentionsMethodReload(f))
+                        continue;
+
                     // A source newer than its compiled assembly was edited without a recompile —
                     // snapshotting it would bless those edits as "compiled" and silently skip them
                     // on the next save. Leave it baseline-less: every method reloads, like before.
@@ -621,7 +630,7 @@ namespace Unity.Pipeline.Editor
             }
             catch (Exception ex)
             {
-                Debug.LogWarning($"[MethodReloadWatch] Baseline capture failed ({ex.Message}); " +
+                PipelineLog.Warning($"[MethodReloadWatch] Baseline capture failed ({ex.Message}); " +
                     "saves will reload every [MethodReload] method in a file.");
             }
 

@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using Newtonsoft.Json;
 using Unity.Pipeline.Commands;
 using Unity.Pipeline.Editor.Authoring;
@@ -12,14 +11,6 @@ using Object = UnityEngine.Object;
 
 namespace Unity.Pipeline.Editor.Commands.Navigation
 {
-    /// <summary>
-    /// Navigation and targeting commands (CLI-200): read and drive the Editor selection, and run
-    /// Unity Search queries. The selection commands write one record per selected object, each the
-    /// canonical <see cref="AuthoringResult"/> identity (via <see cref="ObjectResolver.Describe"/>) so
-    /// an agent can reference it in a follow-up call; search writes one record per hit. All commands
-    /// are read-only or non-destructive (set_selection only changes the Editor selection, which carries
-    /// no undo/safety policy), and run on the main thread.
-    /// </summary>
     static class NavigationCommands
     {
         const string Group = "gameobject";
@@ -35,13 +26,7 @@ namespace Unity.Pipeline.Editor.Commands.Navigation
         }
 
         /// <summary>
-        /// <para>Set the Editor selection from instance ids and/or asset paths.</para>
-        /// <para>
-        /// We accept simple <paramref name="instanceIds"/> / <paramref name="paths"/> rather than full
-        /// <see cref="ObjectRef"/>[] handles because nested-object parameter schemas (arrays of objects)
-        /// are pending CAT-2508. Once that lands this can take an <see cref="ObjectRef"/>[] and route
-        /// each through <see cref="ObjectResolver.TryResolve"/> for the full handle surface.
-        /// </para>
+        /// Takes ids and paths rather than <see cref="ObjectRef"/>[] because parameter schemas don't support arrays of objects.
         /// </summary>
         [CliGroupCommand(Group, "Set the Editor selection to the given assets/scene objects.", Tags = new[] { "navigation" }, Effect = CommandEffect.Idempotent)]
         internal static ExitCode SetSelection(CommandContext cmd,
@@ -94,7 +79,7 @@ namespace Unity.Pipeline.Editor.Commands.Navigation
 
             // No inputs at all is a valid request to clear the selection.
             Selection.objects = resolved.ToArray();
-            Selection.activeObject = resolved.FirstOrDefault();
+            Selection.activeObject = resolved.Count > 0 ? resolved[0] : null;
 
             WriteSelection(cmd);
             return ExitCode.Success;

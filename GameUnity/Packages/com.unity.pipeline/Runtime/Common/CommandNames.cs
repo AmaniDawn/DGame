@@ -36,6 +36,7 @@ namespace Unity.Pipeline.Commands
         internal const string AssetImport = "asset import";
         internal const string AssetMove = "asset move";
         internal const string AssetReadText = "asset read_text";
+        internal const string AssetRefresh = "asset refresh";
         internal const string AssetRename = "asset rename";
         internal const string AssetSetImportSettings = "asset set_import_settings";
         internal const string AssetWriteText = "asset write_text";
@@ -44,8 +45,10 @@ namespace Unity.Pipeline.Commands
         internal const string AuthoringSetRoot = "authoring set_root";
 
         // build
+        internal const string BuildActivateProfile = "build activate_profile";
         internal const string BuildCreateProfile = "build create_profile";
         internal const string BuildGetSettings = "build get_settings";
+        internal const string BuildExportStatus = "build export_status";
         internal const string BuildListPlatforms = "build list_platforms";
         internal const string BuildListProfiles = "build list_profiles";
         internal const string BuildRun = "build run";
@@ -82,6 +85,7 @@ namespace Unity.Pipeline.Commands
 
         // diagnostics
         internal const string DiagnosticsAuditStatus = "diagnostics audit_status";
+        internal const string DiagnosticsCommandLog = "diagnostics command_log";
         internal const string DiagnosticsGetPerformance = "diagnostics get_performance";
         internal const string DiagnosticsMemorySnapshot = "diagnostics memory_snapshot";
         internal const string DiagnosticsMemorySnapshotStatus = "diagnostics memory_snapshot_status";
@@ -99,7 +103,6 @@ namespace Unity.Pipeline.Commands
         internal const string DiagnosticsProfilerTargets = "diagnostics profiler_targets";
         internal const string DiagnosticsRecentAnalytics = "diagnostics recent_analytics";
         internal const string DiagnosticsRecordAnalytics = "diagnostics record_analytics";
-        internal const string DiagnosticsReportEvals = "diagnostics report_evals";
         internal const string DiagnosticsRunAudit = "diagnostics run_audit";
 
         // editor
@@ -107,8 +110,10 @@ namespace Unity.Pipeline.Commands
         internal const string EditorInvokeMenu = "editor invoke_menu";
         internal const string EditorQuit = "editor quit";
         internal const string EditorSaveAll = "editor save_all";
+        internal const string EditorSaveProject = "editor save_project";
         internal const string EditorSearch = "editor search";
         internal const string EditorSetAutoTick = "editor set_auto_tick";
+        internal const string EditorSkillInfo = "editor skill_info";
         internal const string EditorStatus = "editor status";
 
         // editor.playmode
@@ -124,7 +129,9 @@ namespace Unity.Pipeline.Commands
         internal const string GameobjectGetSelection = "gameobject get_selection";
         internal const string GameobjectRename = "gameobject rename";
         internal const string GameobjectSetActive = "gameobject set_active";
+        internal const string GameobjectSetLayer = "gameobject set_layer";
         internal const string GameobjectSetParent = "gameobject set_parent";
+        internal const string GameobjectSetTag = "gameobject set_tag";
         internal const string GameobjectSetTransform = "gameobject set_transform";
 
         // job
@@ -177,6 +184,7 @@ namespace Unity.Pipeline.Commands
         internal const string PrefabCreateVariant = "prefab create_variant";
         internal const string PrefabInstantiate = "prefab instantiate";
         internal const string PrefabSaveContents = "prefab save_contents";
+        internal const string PrefabUnpack = "prefab unpack";
 
         // runtime
         internal const string RuntimeQuit = "runtime quit";
@@ -242,6 +250,16 @@ namespace Unity.Pipeline.Commands
 
         // settings.time
         internal const string SettingsTimeSet = "settings.time set";
+
+#if PIPELINE_HAS_TERRAIN_MODULE && PIPELINE_HAS_TERRAIN_EDIT_API
+        // terrain: the commands exist only when the project has the Terrain module (com.unity.modules.terrain) and the
+        // Editor has its editing API (Unity 7000.0.0a12 and later)
+        internal const string TerrainDeleteSnapshots = "terrain delete_snapshots";
+        internal const string TerrainListSnapshots = "terrain list_snapshots";
+        internal const string TerrainMeasure = "terrain measure";
+        internal const string TerrainRestore = "terrain restore";
+        internal const string TerrainSnapshot = "terrain snapshot";
+#endif
 
         // test
         internal const string TestCancel = "test cancel";

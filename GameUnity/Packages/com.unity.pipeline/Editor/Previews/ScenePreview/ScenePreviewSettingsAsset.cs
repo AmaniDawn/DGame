@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.Linq;
 using UnityEngine;
 
 namespace Unity.Pipeline.Editor.Previews
@@ -27,7 +26,11 @@ namespace Unity.Pipeline.Editor.Previews
         /// <summary>The assemblies a preview may contain and the preview player preserves. Empty means no filtering.</summary>
         internal IReadOnlyList<string> PreservedAssemblies => m_PreservedAssemblies;
 
-        internal void SetPreservedAssemblies(IEnumerable<string> assemblies) =>
-            m_PreservedAssemblies = assemblies.Distinct().OrderBy(name => name, System.StringComparer.Ordinal).ToList();
+        internal void SetPreservedAssemblies(IEnumerable<string> assemblies)
+        {
+            var preserved = new List<string>(new HashSet<string>(assemblies));
+            preserved.Sort(System.StringComparer.Ordinal);
+            m_PreservedAssemblies = preserved;
+        }
     }
 }

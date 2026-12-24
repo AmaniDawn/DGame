@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using Newtonsoft.Json.Linq;
 using Unity.Pipeline.Commands;
 using Unity.Pipeline.Editor.Authoring;
@@ -13,23 +12,6 @@ using static Unity.Pipeline.Editor.Commands.CommandFailure;
 
 namespace Unity.Pipeline.Editor.Commands.Materials
 {
-    /// <summary>
-    /// Materials authoring commands (CLI-213): read and write a material's shader, shader properties
-    /// (floats, colors, vectors, textures, ints), keywords, and render queue.
-    ///
-    /// These sit on the CLI-190 authoring foundation:
-    /// - the material is addressed with an <see cref="ObjectRef"/> resolved by <see cref="ObjectResolver"/>
-    ///   and confined to the authoring root (a GUID/globalId handle can't edit a material outside the sandbox),
-    /// - texture property values are <see cref="ObjectRef"/>s likewise confined to the root,
-    /// - writes are wrapped in an <see cref="AuthoringUndoScope"/> with <see cref="Undo.RecordObject"/>
-    ///   (material property changes ARE covered by Undo.RecordObject, unlike AssetDatabase ops), then
-    ///   <see cref="EditorUtility.SetDirty"/> + <see cref="AssetDatabase.SaveAssetIfDirty"/> persist them,
-    /// - unknown property names and type mismatches are reported in <c>unknown[]</c> rather than failing
-    ///   the whole call (as long as at least one input applied).
-    ///
-    /// Material CREATION already exists in <c>create_asset</c> (CLI-221); this command set is the
-    /// read/write surface on top of an existing material.
-    /// </summary>
     static class MaterialCommands
     {
         const string Group = "material";
@@ -114,8 +96,7 @@ namespace Unity.Pipeline.Editor.Commands.Materials
             if (code != ExitCode.Success)
                 return Fail(cmd, code, error);
 
-            // Resolve the (optional) replacement shader UP FRONT so dry-run validates it too, and a
-            // missing shader writes nothing (acceptance #9).
+            // Resolved up front so dry-run validates it and a missing shader writes nothing.
             Shader newShader = null;
             if (shader != null)
             {
@@ -320,11 +301,13 @@ namespace Unity.Pipeline.Editor.Commands.Materials
         private static void AddKeywordTokens(List<string> applied, string[] enable, string[] disable)
         {
             if (enable != null)
-                foreach (var keyword in enable.Where(k => !string.IsNullOrWhiteSpace(k)))
-                    applied.Add($"+keyword:{keyword}");
+                foreach (var keyword in enable)
+                    if (!string.IsNullOrWhiteSpace(keyword))
+                        applied.Add($"+keyword:{keyword}");
             if (disable != null)
-                foreach (var keyword in disable.Where(k => !string.IsNullOrWhiteSpace(k)))
-                    applied.Add($"-keyword:{keyword}");
+                foreach (var keyword in disable)
+                    if (!string.IsNullOrWhiteSpace(keyword))
+                        applied.Add($"-keyword:{keyword}");
         }
 
         /// <summary>

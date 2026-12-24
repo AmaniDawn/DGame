@@ -1,6 +1,6 @@
 #if UNITY_6000_6_OR_NEWER
 using System;
-using System.Linq;
+using System.Collections.Generic;
 using Unity.Multiplayer;
 using Unity.Multiplayer.Editor;
 using Unity.Pipeline.Commands;
@@ -96,12 +96,14 @@ namespace Unity.Pipeline.Editor.Commands
         [CliGroupCommand(Group,
             "Set the roles a GameObject is kept for; it is stripped from the others. Undoable. For one of its components, use multiplayer.role set_component. role: " + RoleValues + ".",
             Tags = new[] { "multiplayer/roles", "gameobjects" },
-            Effect = CommandEffect.Idempotent)]
+            Effect = CommandEffect.Idempotent, Revertible = true)]
         internal static ExitCode SetGameObject(CommandContext cmd,
             [CliArg("target", "Handle of the GameObject.", Required = true)] ObjectRef target,
             [CliArg("role", "Roles to keep the GameObject for: " + RoleValues + ".", Required = true)] string role)
         {
             var mask = ParseRole(role);
+            if (RefuseWhilePlaying(cmd, Group + " set_game_object"))
+                return ExitCode.Failed;
             var code = ResolveRoleGameObject(cmd, target, out var go);
             if (code != ExitCode.Success)
                 return code;
@@ -137,13 +139,15 @@ namespace Unity.Pipeline.Editor.Commands
         [CliGroupCommand(Group,
             "Set the roles a component is kept for; it is stripped from the others. Address it by component handle (e.g. its GlobalObjectId), or by GameObject handle + type. Undoable. role: " + RoleValues + ".",
             Tags = new[] { "multiplayer/roles", "gameobjects/components" },
-            Effect = CommandEffect.Idempotent)]
+            Effect = CommandEffect.Idempotent, Revertible = true)]
         internal static ExitCode SetComponent(CommandContext cmd,
             [CliArg("target", "Handle of the component, OR of its GameObject when 'type' is given.", Required = true)] ObjectRef target,
             [CliArg("role", "Roles to keep the component for: " + RoleValues + ".", Required = true)] string role,
             [CliArg("type", "Component type name on the target GameObject (omit when 'target' is a component handle).")] string type = null)
         {
             var mask = ParseRole(role);
+            if (RefuseWhilePlaying(cmd, Group + " set_component"))
+                return ExitCode.Failed;
             var code = ResolveRoleComponent(cmd, target, type, out var component);
             if (code != ExitCode.Success)
                 return code;
@@ -218,12 +222,18 @@ namespace Unity.Pipeline.Editor.Commands
             Effect = CommandEffect.ReadOnly)]
         internal static ExitCode ListComponentTypes(CommandContext cmd)
         {
-            var types = EditorMultiplayerRolesManager.AutomaticSelection.GetCustomComponents()
-                .Select(entry => new { type = entry.Key.FullName, role = entry.Value.ToString() })
-                .OrderBy(entry => entry.type, StringComparer.Ordinal);
+            var types = new List<(string type, string role)>();
+            foreach (var entry in EditorMultiplayerRolesManager.AutomaticSelection.GetCustomComponents())
+            {
+                var item = (type: entry.Key.FullName, role: entry.Value.ToString());
+                var i = types.Count;
+                while (i > 0 && string.CompareOrdinal(types[i - 1].type, item.type) > 0)
+                    i--;
+                types.Insert(i, item);
+            }
 
-            foreach (var type in types)
-                cmd.Result.WriteRecord(type);
+            foreach (var (type, role) in types)
+                cmd.Result.WriteRecord(new { type, role });
 
             return ExitCode.Success;
         }
@@ -263,9 +273,13 @@ namespace Unity.Pipeline.Editor.Commands
         // including the flags' numeric values, is rejected.
         internal static MultiplayerRoleFlags ParseRole(string role)
         {
-            var key = new string((role ?? string.Empty)
-                .Where(c => !char.IsWhiteSpace(c) && c != '_' && c != '-')
-                .ToArray());
+            var keyBuilder = new System.Text.StringBuilder();
+            foreach (var c in role ?? string.Empty)
+            {
+                if (!char.IsWhiteSpace(c) && c != '_' && c != '-')
+                    keyBuilder.Append(c);
+            }
+            var key = keyBuilder.ToString();
 
             foreach (MultiplayerRoleFlags candidate in Enum.GetValues(typeof(MultiplayerRoleFlags)))
             {
@@ -273,7 +287,7 @@ namespace Unity.Pipeline.Editor.Commands
                     return candidate;
             }
 
-            throw new ArgumentException($"Unknown multiplayer role '{role}'. Use {RoleValues}.");
+            throw new InvalidUsageException($"Unknown multiplayer role '{role}'. Use {RoleValues}.");
         }
 
         static ExitCode ResolveRoleGameObject(CommandContext cmd, ObjectRef target, out GameObject go)

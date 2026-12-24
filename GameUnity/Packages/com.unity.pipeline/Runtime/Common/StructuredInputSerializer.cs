@@ -1,5 +1,5 @@
 using System;
-using System.Linq;
+using System.Collections.Generic;
 using System.Reflection;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
@@ -29,12 +29,7 @@ namespace Unity.Pipeline.Commands
             return typeof(IStructuredCommandInput).IsAssignableFrom(type);
         }
 
-        /// <summary>
-        /// Throws when <paramref name="token"/>, read as <paramref name="type"/>, carries a key the
-        /// structured input does not declare, at any depth. Newtonsoft drops such a key, so a misspelled
-        /// or renamed one would leave its member at the default: <c>{"fixedDeltaTime": 0.01}</c> sent to
-        /// <c>settings.time set</c> changed nothing. Keys match exactly, as top-level parameters do.
-        /// </summary>
+        /// <summary>Throws on a key, at any depth, that <paramref name="type"/> does not declare; Newtonsoft would drop it.</summary>
         internal static void RejectUnknownKeys(JToken token, Type type) => RejectUnknownKeys(token, type, null);
 
         static void RejectUnknownKeys(JToken token, Type type, string path)
@@ -51,21 +46,32 @@ namespace Unity.Pipeline.Commands
                 return;
 
             var contract = (JsonObjectContract)Instance.ContractResolver.ResolveContract(type);
-            var members = contract.Properties.Where(p => !p.Ignored && p.Writable).ToList();
+            var members = new List<JsonProperty>();
+            foreach (var p in contract.Properties)
+            {
+                if (!p.Ignored && p.Writable)
+                    members.Add(p);
+            }
             foreach (var key in obj.Properties())
             {
                 var keyPath = path == null ? key.Name : $"{path}.{key.Name}";
-                var member = members.FirstOrDefault(p => string.Equals(p.PropertyName, key.Name, StringComparison.Ordinal));
+                var member = members.Find(p => string.Equals(p.PropertyName, key.Name, StringComparison.Ordinal));
                 if (member == null)
                 {
-                    var suggestion = CommandLineBinder.SuggestClosestName(key.Name, members.Select(p => p.PropertyName));
-                    throw new ArgumentException(suggestion != null
-                        ? $"unknown key '{keyPath}'. Did you mean '{suggestion}'?"
-                        : $"unknown key '{keyPath}'. Valid keys: {string.Join(", ", members.Select(p => p.PropertyName))}.");
+                    var names = members.ConvertAll(p => p.PropertyName);
+                    var suggestion = CommandLineBinder.SuggestClosestName(key.Name, names);
+                    var didYouMean = suggestion != null ? $" Did you mean '{suggestion}'?" : "";
+                    throw new UnknownKeyException($"unknown key '{keyPath}'.{didYouMean} Valid keys: {string.Join(", ", names)}.");
                 }
 
                 RejectUnknownKeys(key.Value, member.PropertyType, keyPath);
             }
+        }
+
+        /// <summary>A structured input holds a key its type does not declare.</summary>
+        internal sealed class UnknownKeyException : ArgumentException
+        {
+            public UnknownKeyException(string message) : base(message) { }
         }
 
         class CliArgContractResolver : DefaultContractResolver

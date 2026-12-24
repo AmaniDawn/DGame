@@ -89,7 +89,7 @@ namespace Unity.Pipeline.Runtime.Commands
         public static byte[] CaptureElementToPng(VisualElement element, out int width, out int height)
         {
             if (element == null)
-                throw new ArgumentNullException(nameof(element));
+                throw new InvalidOperationException("No element to capture.");
 
             var rt = element.CaptureToRenderTexture();
             var prevActive = RenderTexture.active;

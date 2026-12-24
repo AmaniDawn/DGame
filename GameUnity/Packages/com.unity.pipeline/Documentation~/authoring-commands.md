@@ -1,8 +1,11 @@
+---
+uid: authoring-commands
+---
 # Creating authoring commands
 
 *Authoring commands* are the subset of commands that **create or mutate project content** — assets,
 scenes, GameObjects, components — on behalf of an agent. They build on the base command API in
-[Creating commands](creating-commands.md); this page covers the four concerns that are specific to
+[Custom commands](creating-commands.md); this page covers the four concerns that are specific to
 content authoring:
 
 - **The authoring root** — the sandbox that bare paths resolve against and writes are confined to,
@@ -16,7 +19,7 @@ Together these let one command's output feed the next command's input, so an age
 handling a raw Unity object itself. If you want to support a content type the package doesn't cover
 yet (materials, audio, lighting, terrain, …), this is the pattern to follow.
 
-Read [Creating commands](creating-commands.md) first — this page assumes you know how `[CliGroupCommand]`,
+Read [Custom commands](creating-commands.md) first — this page assumes you know how `[CliGroupCommand]`,
 `[CliArg]`, `MainThreadRequired`, and the response envelope work.
 
 ## Authoring vs. management commands
@@ -29,25 +32,25 @@ GameObjects, components) and hand the agent back an object identity.
 project settings (`Editor/Commands/ProjectSettings/`), builds (`Build/`), and packages
 (`PackageManager/`). They are a **different category** and deliberately do
 **not** follow the full authoring contract. They share only the cross-cutting safety conventions
-(the `confirm`/`dry-run` gate and, where relevant, `ObjectResolver`/`ProjectPaths`) — see
-[Safety & mutations](safety-and-mutations.md).
+(the `confirm`/`dry-run` gate and, where relevant, `ObjectResolver`/`ProjectPaths`) — refer to
+[Safety conventions for mutating commands](safety-and-mutations.md).
 
-| Concern | Authoring command | Management command |
-|---|---|---|
-| Object input | `ObjectRef` → `ObjectResolver.TryResolve` | same, when it references an object (e.g. a scene in the build list) |
-| Path input | `ProjectPaths.Resolve` (confined to the authoring root and embedded/local packages) | as needed; may be unconfined by design (e.g. a build output path) |
-| Undo | scene/object mutations wrapped in `AuthoringUndoScope` + registered `Undo` APIs | **none** — settings / AssetDatabase / UPM writes don't participate in Undo, so no scope; note `Not undoable via Ctrl+Z.` in the description instead |
+| **Concern** | **Authoring command** | **Management command** |
+| :--- | :--- | :--- |
+| Object input | `ObjectRef` → `ObjectResolver.TryResolve` | Same, when it references an object, such as a scene in the build list |
+| Path input | `ProjectPaths.Resolve` (confined to the authoring root and embedded/local packages) | As needed; may be unconfined by design, such as a build output path |
+| Undo | Scene/object mutations wrapped in `AuthoringUndoScope` + registered `Undo` APIs | **None** — settings / AssetDatabase / UPM writes don't participate in Undo, so no scope; note `Not undoable via Ctrl+Z.` in the description instead |
 | Destructive gate | `confirm`/`dry-run` where destructive | `confirm`/`dry-run` where destructive (same convention) |
-| Result | `cmd.Result.Write(AuthoringResult)` via `ObjectResolver.Describe`; one `WriteRecord` per object for several | a domain model (e.g. `ProjectSettingsResponse`, `PackageMutationResponse`) or a plain result object, with no success or message fields |
-| Failure | `cmd.Log.Error` and a non-zero `ExitCode` (`InvalidUsage`, `NotFound`, `Failed`); a shared helper may throw | the same |
+| Result | `cmd.Result.Write(AuthoringResult)` via `ObjectResolver.Describe`; one `WriteRecord` per object for several | A domain model, such as `ProjectSettingsResponse` or `PackageMutationResponse`, or a plain result object, with no success or message fields |
+| Failure | `cmd.Log.Error` and a non-zero `ExitCode` (`InvalidUsage`, `NotFound`, `Failed`), or `InvalidUsageException` for a wrong input; no other exception leaves the command (refer to [Report how the command ended](write-command-handler.md#report-how-the-command-ended)) | The same |
 
 If you're adding a config/build/package command, follow the management column and the shared safety
 conventions; the checklist below is for content-authoring commands.
 
 ## The building blocks
 
-| Type | Namespace | Role |
-|------|-----------|------|
+| **Type** | **Namespace** | **Role** |
+| :--- | :--- | :--- |
 | `ProjectPaths` | `Unity.Pipeline.Editor.Authoring` | Resolve/confine agent-supplied paths to the authoring root and embedded/local packages. |
 | `ObjectRef` | `Unity.Pipeline.Models` | Input handle to an existing object (asset or scene object). |
 | `AuthoringResult` | `Unity.Pipeline.Models` | Output identity of an object your command created or acted on. |
@@ -77,9 +80,15 @@ internal static ExitCode SetRoot(
     CommandContext cmd,
     [CliArg("root", "Project-relative folder under Assets/, e.g. Assets/AgentWork. Use 'Assets' to allow the whole project.", Required = true)] string root)
 {
-    // Throws ArgumentException for invalid roots (outside Assets/ or containing ".."); the
-    // pipeline logs its message as an error and exits with InvalidUsage.
-    ProjectPaths.AuthoringRoot = root;
+    try
+    {
+        ProjectPaths.AuthoringRoot = root;
+    }
+    catch (ArgumentException ex) // a root outside Assets/ or containing ".."
+    {
+        cmd.Log.Error($"Can't use '{root}' as the authoring root: {ex.Message}");
+        return ExitCode.InvalidUsage;
+    }
     cmd.Result.Write(new { root = ProjectPaths.AuthoringRoot });
     return ExitCode.Success;
 }
@@ -114,19 +123,30 @@ Resolution rules (`Editor/Authoring/ProjectPaths.cs`):
 
 When a command needs to act on an object that *already* exists, take an `ObjectRef` parameter. The
 agent supplies **one** of several forms; `ObjectResolver.TryResolve` tries them in order — `globalId`,
-`path`, `guid` (+ optional `fileId`), `instanceId`, `hierarchyPath` — and hands you the live object:
+`path`, `guid` (+ optional `fileId`), `instanceId`, `hierarchyPath` — and hands you the live object.
+`assetPath` is read as `path` when no `guid` is given, so an `AuthoringResult` a command returned can be passed back as is:
 
 ```csharp
-public static Renderer ResolveRenderer(ObjectRef target)
+static bool TryResolveRenderer(CommandContext cmd, ObjectRef target, out Renderer renderer, out ExitCode failure)
 {
+    renderer = null;
     if (!ObjectResolver.TryResolve(target, out var obj, out var error))
-        throw new ArgumentException(error);
+    {
+        cmd.Log.Error(error);
+        failure = ExitCode.NotFound;
+        return false;
+    }
 
     var go = obj as GameObject ?? (obj as Component)?.gameObject;
-    var renderer = go != null ? go.GetComponent<Renderer>() : null;
+    renderer = go != null ? go.GetComponent<Renderer>() : null;
     if (renderer == null)
-        throw new ArgumentException($"Object '{target}' has no Renderer.");
-    return renderer;
+    {
+        cmd.Log.Error($"Object '{target}' has no Renderer.");
+        failure = ExitCode.InvalidUsage;
+        return false;
+    }
+    failure = ExitCode.Success;
+    return true;
 }
 ```
 
@@ -134,15 +154,22 @@ Resolve **outside** any undo scope / before mutating, so a bad handle fails befo
 changes anything (see `gameobject create`, which resolves its `parent` before entering the scope).
 
 When the handle is a plain string (the usual agent input), a value with a file extension and no
-leading `/` — e.g. `"Materials/Floor.mat"` — is taken as an asset path and normalized under the
+leading `/` — for example, `"Materials/Floor.mat"` — is taken as an asset path and normalized under the
 authoring root, so the `Assets/` prefix is optional (mirroring path-taking commands). A leading `/`
 or an extension-less value stays a `hierarchyPath`; a dotted scene name like `"Cube.001"` still
 resolves because the `path` branch falls back to a hierarchy lookup.
 
+While a prefab is open in Prefab Mode, a hierarchy lookup searches the prefab's contents first, then the
+open scenes, so the `hierarchyPath` a command returned for a GameObject in the prefab resolves to it.
+
 A `path` of the form `<asset>:<child path>` addresses a GameObject inside a prefab or model asset,
-e.g. `"Assets/UI/Screen.prefab:Canvas/Header"`. The child path is relative to the asset's root and
-may start with the root's name; naming only the root returns the root. The object is the asset's
-own, so a change to it edits the prefab, not a scene instance.
+for example, `"Assets/UI/Screen.prefab:Canvas/Header"`. The object is the asset's own, so a change to it
+edits the prefab, not a scene instance.
+
+The child path is relative to the asset's root and may start with the root's name; naming only the root
+returns the root. A child path that starts with `/` and the root's name, such as a `hierarchyPath` that
+`scene get_hierarchy` returns for a prefab, is read from the root first, so a child named like the root
+doesn't shadow it.
 
 ## Returning objects: `AuthoringResult`
 
@@ -152,6 +179,10 @@ the right fields for the object kind:
 
 - **Assets** get `assetPath`, `guid`, `fileId`, `type` (+ `globalId`).
 - **Scene / loaded objects** get `instanceId`, `hierarchyPath`, `type` (+ `globalId`).
+
+`instanceId` is a JSON string holding the id in decimal. From Unity 6000.4 the id is a 64-bit EntityId, which can
+exceed 2^53, the largest integer that JSON readers holding numbers as doubles keep exact. An `ObjectRef` takes it as
+a string or a number.
 
 ```csharp
 var result = ObjectResolver.Describe(asset) ?? new AuthoringResult { Type = nameof(Material) };
@@ -163,7 +194,7 @@ return ExitCode.Success;
 `AuthoringResult` is **identity only** — no success flag, no message. How the command ended is its
 exit code. To report a failure, log it with `cmd.Log.Error` and return `ExitCode.InvalidUsage` for bad
 input, `ExitCode.NotFound` for a handle or path that doesn't resolve, or `ExitCode.Failed` for an
-operation that failed (see [Creating commands → Exit codes](creating-commands.md#exit-codes)). A
+operation that failed (refer to [Exit codes](command-results-reference.md#exit-codes)). A
 command that creates several objects writes one `AuthoringResult` record per object.
 
 ## Undo/redo
@@ -177,14 +208,15 @@ using (new AuthoringUndoScope("Set Material"))
 {
     Undo.RecordObject(renderer, "Set Material");   // record BEFORE mutating
     renderer.sharedMaterial = material;
-    EditorSceneManager.MarkSceneDirty(renderer.gameObject.scene);
+    if (!EditorApplication.isPlaying)               // MarkSceneDirty throws in Play Mode
+        EditorSceneManager.MarkSceneDirty(renderer.gameObject.scene);
 }
 ```
 
 Which `Undo` call to use:
 
-| Mutation | Call |
-|----------|------|
+| **Mutation** | **Call** |
+| :--- | :--- |
 | New scene object | `Undo.RegisterCreatedObjectUndo(obj, name)` |
 | Change fields on an existing object | `Undo.RecordObject(obj, name)` / `RegisterCompleteObjectUndo` (before the change) |
 | Add a component | `Undo.AddComponent(go, type)` |
@@ -247,8 +279,7 @@ namespace Unity.Pipeline.Editor.Commands.Rendering
             // 2. Do the work (AssetDatabase op — no undo scope; it wouldn't be undoable anyway).
             EnsureParentFolder(normalized);
             var material = new Material(found);
-            AssetDatabase.CreateAsset(material, normalized);
-            AssetDatabase.SaveAssets();
+            AssetDatabase.CreateAsset(material, normalized); // writes the file; no save needed
 
             // 3. Write the created object's identity so the agent can reference it next.
             var result = ObjectResolver.Describe(material) ?? new AuthoringResult { Type = nameof(Material) };
@@ -264,7 +295,8 @@ namespace Unity.Pipeline.Editor.Commands.Rendering
             [CliArg("material", "Handle of the material asset to assign (path/guid/globalId).", Required = true)] ObjectRef material)
         {
             // Resolve both handles up front, before mutating, so a bad handle changes nothing.
-            var renderer = ResolveRenderer(target);
+            if (!TryResolveRenderer(cmd, target, out var renderer, out var failure))
+                return failure;
             if (!ObjectResolver.TryResolve(material, out var matObj, out var matError))
             {
                 cmd.Log.Error(matError);
@@ -280,25 +312,36 @@ namespace Unity.Pipeline.Editor.Commands.Rendering
             {
                 Undo.RecordObject(renderer, "Set Material");   // record BEFORE the change
                 renderer.sharedMaterial = mat;
-                EditorSceneManager.MarkSceneDirty(renderer.gameObject.scene);
+                if (!EditorApplication.isPlaying)   // MarkSceneDirty throws in Play Mode
+                    EditorSceneManager.MarkSceneDirty(renderer.gameObject.scene);
             }
 
             cmd.Result.Write(ObjectResolver.Describe(renderer));
             return ExitCode.Success;
         }
 
-        // A shared helper may throw: the pipeline logs the message as an error, and an
-        // ArgumentException exits with InvalidUsage.
-        private static Renderer ResolveRenderer(ObjectRef target)
+        // A helper reports a bad input by logging it and handing the command its exit code;
+        // an exception leaving the command would end it as Failed.
+        private static bool TryResolveRenderer(CommandContext cmd, ObjectRef target, out Renderer renderer, out ExitCode failure)
         {
+            renderer = null;
             if (!ObjectResolver.TryResolve(target, out var obj, out var error))
-                throw new ArgumentException(error);
+            {
+                cmd.Log.Error(error);
+                failure = ExitCode.NotFound;
+                return false;
+            }
 
             var go = obj as GameObject ?? (obj as Component)?.gameObject;
-            var renderer = go != null ? go.GetComponent<Renderer>() : null;
+            renderer = go != null ? go.GetComponent<Renderer>() : null;
             if (renderer == null)
-                throw new ArgumentException($"Object '{target}' has no Renderer.");
-            return renderer;
+            {
+                cmd.Log.Error($"Object '{target}' has no Renderer.");
+                failure = ExitCode.InvalidUsage;
+                return false;
+            }
+            failure = ExitCode.Success;
+            return true;
         }
 
         // Mirrors the shared helper used by the built-in asset commands.
@@ -334,14 +377,16 @@ For *content-authoring* commands. Config/build/package commands follow the light
 - [ ] Every path parameter resolved through `ProjectPaths.Resolve` (never concatenated).
 - [ ] Existing-object inputs taken as `ObjectRef`, resolved via `ObjectResolver.TryResolve`; resolve **before** mutating.
 - [ ] Scene/object mutations wrapped in an `AuthoringUndoScope` and registered with the matching `Undo` API.
+- [ ] `Revertible = true` on the attribute when every change goes through `Undo` and nothing is written to disk, so a transactional `job batch` can run it. Check the Unity API records Undo: one called with `InteractionMode.AutomatedAction` doesn't.
 - [ ] `AssetDatabase` writes noted as non-undoable in the description; validate before writing.
+- [ ] Saves only the asset it changed, with `AssetDatabase.SaveAssetIfDirty(asset)`. Never `AssetDatabase.SaveAssets()`: it also writes every other unsaved asset the user has open. `CreateAsset` and `SaveAsPrefabAsset` already write their file.
 - [ ] Writes `AuthoringResult` (via `ObjectResolver.Describe`) with `cmd.Result.Write`, or one record per object with `cmd.Result.WriteRecord`.
 - [ ] Reports failures with `cmd.Log.Error` and a non-zero `ExitCode`; never writes a success flag or message into the result.
 
 ## Build & verify
 
-New commands register automatically after the next recompile (see
-[Creating commands → Discovery](creating-commands.md#discovery)). Drive the live editor to verify:
+New commands register automatically after the next recompile (refer to
+[How the pipeline discovers commands](introduction-custom-commands.md#how-the-pipeline-discovers-commands)). Drive the live editor to verify:
 
 ```
 command script recompile
@@ -349,8 +394,8 @@ command script recompile_status          # poll until done
 command rendering create_material --path Materials/Stone
 ```
 
-## See also
+## Additional resources
 
-- [Creating commands](creating-commands.md) — the base command API this page builds on.
-- [Asset & file commands](commands/assets-and-files.md) — reference for the built-in asset commands.
-- [GameObject & component commands](commands/gameobjects-and-components.md) — the scene-mutation commands.
+- [Custom commands](creating-commands.md)
+- [Asset and file commands](commands/assets-and-files.md)
+- [GameObject and component commands](commands/gameobjects-and-components.md)

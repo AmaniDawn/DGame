@@ -16,13 +16,7 @@ namespace Unity.Pipeline.Models
         [JsonProperty("message")]
         public string Message { get; set; }
 
-        /// <summary>
-        /// Machine-actionable warnings for the caller: things the server dropped, coerced, or
-        /// wants the agent to correct (e.g. an unrecognized option value), without failing the
-        /// request. Null when there is nothing to say, and omitted from the JSON in EVERY mode
-        /// (an empty warnings array carries no information — attribute-level gating, so this
-        /// holds on all endpoints and in verbose serialization too). (AUTHAPI-21)
-        /// </summary>
+        /// <summary>Non-fatal warnings for the caller; null when there are none.</summary>
         [JsonProperty("warnings", NullValueHandling = NullValueHandling.Ignore)]
         public List<string> Warnings { get; set; }
 
@@ -38,14 +32,7 @@ namespace Unity.Pipeline.Models
         [JsonProperty("errorDetails")]
         public string ErrorDetails { get; set; }
 
-        /// <summary>
-        /// When was the response created.
-        /// </summary>
-        /// <remarks>
-        /// On the /api/exec wire this is emitted only in verbose mode — the lean/verbose gating lives
-        /// in <c>ExecResponseSerializer</c>, NOT here, so every other serialization of this type
-        /// (status endpoints, logs, tests) keeps the field. (AUTHAPI-21)
-        /// </remarks>
+        /// <summary>When the response was created.</summary>
         [JsonProperty("executedAt")]
         public DateTime ExecutedAt { get; set; }
 

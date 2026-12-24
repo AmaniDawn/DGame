@@ -3,16 +3,7 @@ using UnityEditor;
 namespace Unity.Pipeline.Editor
 {
     /// <summary>
-    /// Mirrors running <see cref="UnityEditor.Progress"/> items into <see cref="CliProgress"/> so
-    /// background Editor tasks (async imports, bakes, anything instrumented with
-    /// <c>Progress.Report</c>) surface on <c>GET /api/progress</c> with no explicit
-    /// <see cref="CliProgress"/> calls (CLI-488).
-    ///
-    /// The Progress events fire on the main thread, so this mirror only advances while the main
-    /// thread is pumping. A long SYNCHRONOUS main-thread task never yields — code inside such a
-    /// task should call <see cref="CliProgress.Report"/> (or the
-    /// <see cref="CliEditorProgress"/> wrappers) directly; that path records from within the
-    /// blocked call and is what the HTTP listener thread serves.
+    /// Advances only while the main thread pumps; a blocking task must call <see cref="CliProgress.Report"/> directly.
     /// </summary>
     [InitializeOnLoad]
     internal static class EditorProgressMirror

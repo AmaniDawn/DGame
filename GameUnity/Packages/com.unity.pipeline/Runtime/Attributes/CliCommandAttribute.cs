@@ -46,6 +46,13 @@ namespace Unity.Pipeline.Commands
         public CommandEffect Effect { get; set; }
 
         /// <summary>
+        /// Whether Undo can take back every change the command makes, so a transactional
+        /// <c>job batch</c> may run it. Default: false, and a transactional batch refuses the command
+        /// unless its <see cref="Effect"/> is <see cref="CommandEffect.ReadOnly"/>.
+        /// </summary>
+        public bool Revertible { get; set; }
+
+        /// <summary>
         /// Optional hierarchical tags used to browse commands across groups (e.g. "runtime" for the
         /// Player command surface). Path-style: a '/' separates tag from subtag (e.g. "assets/import").
         /// Default: empty (untagged).

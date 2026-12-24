@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Reflection;
 using Unity.Pipeline.Commands;
 using Unity.Pipeline.Editor.Authoring;
@@ -11,16 +10,6 @@ using Unity.Scripting.LifecycleManagement;
 
 namespace Unity.Pipeline.Editor.Commands.Build
 {
-    /// <summary>
-    /// Build Profile authoring for agents (AUTHAPI-82): discover the platforms a profile can target, create
-    /// a profile for one, and edit an existing profile's platform-neutral settings. Listing profiles and
-    /// activating one for a build stay with <c>list_build_profiles</c> and <c>build --profile-name</c>, and
-    /// switching the build target stays with <c>switch_build_target</c>.
-    /// <para>
-    /// Everything here goes through the reflection shims <see cref="BuildProfiles"/> and
-    /// <see cref="BuildProfilePlatforms"/>, since most of the Build Profile API is internal.
-    /// </para>
-    /// </summary>
 #if UNITY_6000_5_OR_NEWER
     [NoAutoStaticsCleanup]
 #endif
@@ -78,10 +67,10 @@ namespace Unity.Pipeline.Editor.Commands.Build
             var profileName = ValidateProfileName(name);
 
             if (!BuildProfilePlatforms.TryResolve(platform, subtarget, out var resolved, out var platformError))
-                throw new ArgumentException(platformError);
+                throw new InvalidUsageException(platformError);
 
             if (!resolved.IsInstalled)
-                throw new ArgumentException(
+                throw new InvalidUsageException(
                     $"Build support for '{resolved.DisplayName}' is not installed in this editor, so the profile would be unusable. " +
                     "Install the platform module via the Unity Hub, or pick an installed platform from " + CommandNames.BuildListPlatforms + ".");
 
@@ -92,14 +81,14 @@ namespace Unity.Pipeline.Editor.Commands.Build
             // "<name> 1.asset", leaving a stray sibling and a profile at the wrong path.
             var exists = IsPathOccupied(assetPath);
             if (exists && !confirm)
-                throw new ArgumentException($"Something already exists at '{assetPath}'. Pass confirm=true to overwrite it.");
+                throw new InvalidUsageException($"Something already exists at '{assetPath}'. Pass confirm=true to overwrite it.");
 
             // Overwriting copies onto the existing asset, which only works profile-to-profile. Checked here
             // rather than at write time so that dry-run reports it too.
             if (exists && AssetDatabase.LoadAssetAtPath(assetPath, BuildProfiles.ProfileType) == null)
             {
                 var mainType = AssetDatabase.GetMainAssetTypeAtPath(assetPath);
-                throw new ArgumentException(mainType != null
+                throw new InvalidUsageException(mainType != null
                     ? $"The asset at '{assetPath}' is a {mainType.Name}, not a Build Profile, so it cannot be overwritten with one. Choose another name or folder."
                     : $"'{assetPath}' exists but Unity cannot load it as a Build Profile (it may be corrupt, or not imported yet), " +
                       "so it cannot be overwritten. Remove or repair it, or choose another name or folder.");
@@ -115,8 +104,11 @@ namespace Unity.Pipeline.Editor.Commands.Build
 
             if (dryRun)
             {
-                cmd.Log.Info($"Dry run — would create a '{resolved.DisplayName}' Build Profile at '{assetPath}'" +
-                             (exists ? " (overwriting the existing asset)." : "."));
+                cmd.Log.Info(!exists
+                    ? $"Dry run — would create a '{resolved.DisplayName}' Build Profile at '{assetPath}'."
+                    : Targets(AssetDatabase.LoadAssetAtPath(assetPath, BuildProfiles.ProfileType), resolved)
+                        ? $"Dry run — the Build Profile at '{assetPath}' already targets '{resolved.DisplayName}', so nothing would change."
+                        : $"Dry run — would change the Build Profile at '{assetPath}' to '{resolved.DisplayName}', keeping its scene list and scripting defines.");
                 cmd.Result.Write(new CreateBuildProfileResult
                 {
                     DryRun = true,
@@ -128,8 +120,9 @@ namespace Unity.Pipeline.Editor.Commands.Build
 
             EnsureParentFolder(assetPath);
 
+            var replaced = false;
             if (exists)
-                ReplaceProfileAsset(resolved, assetPath);
+                replaced = ReplaceProfileAsset(resolved, assetPath);
             else
                 BuildProfilePlatforms.CreateAsset(resolved, assetPath);
             AssetDatabase.ImportAsset(assetPath);
@@ -155,7 +148,12 @@ namespace Unity.Pipeline.Editor.Commands.Build
                 created.IsActive = activated;
             }
 
-            cmd.Log.Info($"Created the '{resolved.DisplayName}' Build Profile at '{assetPath}'." + (activated ? " It is now active." : ""));
+            cmd.Log.Info((!exists
+                             ? $"Created the '{resolved.DisplayName}' Build Profile at '{assetPath}'."
+                             : replaced
+                                 ? $"Changed the Build Profile at '{assetPath}' to '{resolved.DisplayName}', keeping its scene list and scripting defines."
+                                 : $"The Build Profile at '{assetPath}' already targets '{resolved.DisplayName}'; left it unchanged.")
+                         + (activated ? " It is now active." : ""));
             if (activate && !activated)
                 cmd.Log.Warning($"The '{resolved.DisplayName}' Build Profile was created but could not be activated" +
                                 (activationError != null ? $": {activationError}" : "."));
@@ -193,7 +191,7 @@ namespace Unity.Pipeline.Editor.Commands.Build
             }
 
             if (overrideGlobalScenes == null && scenes == null && scriptingDefines == null)
-                throw new ArgumentException("Nothing to change. Pass at least one of override-global-scenes, scenes or scripting-defines.");
+                throw new InvalidUsageException("Nothing to change. Pass at least one of override-global-scenes, scenes or scripting-defines.");
 
             var assetPath = ResolveExistingProfile(name, folder);
             var profile = AssetDatabase.LoadAssetAtPath(assetPath, BuildProfiles.ProfileType);
@@ -237,19 +235,19 @@ namespace Unity.Pipeline.Editor.Commands.Build
                 var current = (EditorBuildSettingsScene[])scenesProperty.GetValue(profile) ?? Array.Empty<EditorBuildSettingsScene>();
                 if (!SameScenes(current, requestedScenes))
                 {
-                    result.Applied["scenes"] = requestedScenes.Select(s => s.path).ToArray();
+                    result.Applied["scenes"] = ScenePaths(requestedScenes);
                     writes.Add(() => scenesProperty.SetValue(profile, requestedScenes));
                 }
                 else
                 {
-                    result.Skipped["scenes"] = current.Select(s => s.path).ToArray();
+                    result.Skipped["scenes"] = ScenePaths(current);
                 }
             }
 
             if (requestedDefines != null)
             {
                 var current = (string[])definesProperty.GetValue(profile) ?? Array.Empty<string>();
-                if (!current.SequenceEqual(requestedDefines, StringComparer.Ordinal))
+                if (!SameDefines(current, requestedDefines))
                 {
                     result.Applied["scripting-defines"] = requestedDefines;
                     writes.Add(() => definesProperty.SetValue(profile, requestedDefines));
@@ -287,7 +285,111 @@ namespace Unity.Pipeline.Editor.Commands.Build
             return ExitCode.Success;
         }
 
+        [CliGroupCommand(Group,
+            "Make a Build Profile the active one, without building (Unity 6 only). Refused when activating it would switch the " +
+            "build target, which " + CommandNames.BuildTargetSwitch + " switches first, or the standalone subtarget, which only the " +
+            "Build Profiles window switches. Fails on earlier versions.",
+            MainThreadRequired = true,
+            Tags = new[] { "build/settings" },
+            Effect = CommandEffect.Idempotent,
+            MayReloadDomain = true)]
+        internal static ExitCode ActivateProfile(CommandContext cmd,
+            [CliArg("profile", "Build Profile asset path, or a name from " + CommandNames.BuildListProfiles + ".", Required = true)] string profile = "",
+            [CliArg("dry-run", "Check that the profile can be activated and report it, without activating it.")] bool dryRun = false)
+        {
+            if (!BuildProfiles.IsSupported)
+            {
+                cmd.Log.Error("Build Profiles require Unity 6 (6000.0) or later.");
+                return ExitCode.Failed;
+            }
+
+            if (string.IsNullOrWhiteSpace(profile))
+                throw new InvalidUsageException($"A 'profile' is required: a Build Profile asset path, or a name from {CommandNames.BuildListProfiles}.");
+
+            if (!TryFindProfile(profile.Trim(), out var info))
+            {
+                cmd.Log.Error($"No Build Profile '{profile}'. Pass an asset path, or a name from {CommandNames.BuildListProfiles}.");
+                return ExitCode.NotFound;
+            }
+
+            var assetPath = AssetDatabase.GUIDToAssetPath(info.Guid);
+            var risk = ActivationRiskOf(info, out var platform, out var change);
+            if (risk != ActivationRisk.None)
+            {
+                cmd.Log.Error(risk == ActivationRisk.UnknownSubtarget
+                    ? $"This editor cannot tell whether Build Profile '{info.Name}' is a Player or a Server profile, so activating it " +
+                      "could switch the standalone subtarget, a full reimport and domain reload. Activate it from the Build Profiles window."
+                    : $"Activating Build Profile '{info.Name}' would switch {change}, a full reimport and domain reload. " +
+                      (risk == ActivationRisk.TargetSwitch
+                          ? $"Run {CommandNames.BuildTargetSwitch} with target={platform.BuildTarget} and confirm=true first, wait for " +
+                            $"{CommandNames.BuildTargetSwitchStatus} to report completion, then activate the profile."
+                          : "Switch the subtarget from the Build Profiles window."));
+                return ExitCode.InvalidUsage;
+            }
+
+            var result = new ActivateBuildProfileResult { DryRun = dryRun, AssetPath = assetPath, Profile = info };
+            if (info.IsActive || dryRun)
+            {
+                cmd.Log.Info(info.IsActive
+                    ? $"Build Profile '{info.Name}' at '{assetPath}' is already active."
+                    : $"Dry run — would activate Build Profile '{info.Name}' at '{assetPath}'.");
+                cmd.Result.Write(result);
+                return ExitCode.Success;
+            }
+
+            var previousDefines = DefinesOf(BuildProfiles.GetActive());
+            bool activated;
+            try
+            {
+                activated = BuildProfiles.TrySetActive(info);
+            }
+            catch (Exception e)
+            {
+                cmd.Log.Error($"Couldn't activate Build Profile '{info.Name}' at '{assetPath}': {e.Message}");
+                return ExitCode.Failed;
+            }
+            if (!activated)
+            {
+                cmd.Log.Error($"Couldn't activate Build Profile '{info.Name}' at '{assetPath}': this editor's BuildProfile offers no way to set the active profile.");
+                return ExitCode.Failed;
+            }
+
+            result.Activated = true;
+            result.Profile = BuildProfiles.FindByPath(assetPath);
+            cmd.Log.Info($"Activated Build Profile '{info.Name}' at '{assetPath}'.");
+            if (!SameDefines(previousDefines, DefinesOf(BuildProfiles.Load(info))))
+                cmd.Log.Warning("Its scripting defines differ from the previously active profile's, so scripts recompile; check " +
+                                CommandNames.ScriptRecompileStatus + " before relying on them.");
+            cmd.Result.Write(result);
+            return ExitCode.Success;
+        }
+
         // ---- Helpers ---------------------------------------------------------------------------
+
+        /// <summary>
+        /// The Build Profile <paramref name="profile"/> names, by asset path and then by name, as the multiplayer role
+        /// commands find one. False when none matches; a name several profiles share is refused, not resolved to one.
+        /// </summary>
+        static bool TryFindProfile(string profile, out BuildProfileInfo info)
+        {
+            info = BuildProfiles.FindByPath(profile);
+            if (info != null)
+                return true;
+
+            var matches = BuildProfiles.List().FindAll(p => string.Equals(p.Name, profile, StringComparison.OrdinalIgnoreCase));
+            if (matches.Count > 1)
+                throw new InvalidUsageException(
+                    $"Several Build Profiles are named '{profile}': {string.Join(", ", matches.ConvertAll(p => $"'{AssetDatabase.GUIDToAssetPath(p.Guid)}'"))}. " +
+                    "Pass the asset path of the one to activate.");
+
+            info = matches.Count == 1 ? matches[0] : null;
+            return info != null;
+        }
+
+        /// <summary>The scripting defines of <paramref name="profile"/>; none for no profile, or an editor that cannot read them.</summary>
+        static string[] DefinesOf(UnityEngine.Object profile) =>
+            (profile == null ? null : BuildProfiles.ProfileType.GetProperty("scriptingDefines", BindingFlags.Public | BindingFlags.Instance)?.GetValue(profile) as string[])
+            ?? Array.Empty<string>();
 
         /// <summary>
         /// Whether anything occupies a project-relative path: an asset the AssetDatabase knows, or a file or
@@ -321,25 +423,24 @@ namespace Unity.Pipeline.Editor.Commands.Build
             {
                 var path = ResolveProfilePath(folder, profileName);
                 if (AssetDatabase.LoadAssetAtPath(path, BuildProfiles.ProfileType) == null)
-                    throw new ArgumentException($"No Build Profile named '{profileName}' at '{path}'. Call {CommandNames.BuildListProfiles} to see the existing profiles.");
+                    throw new InvalidUsageException($"No Build Profile named '{profileName}' at '{path}'. Call {CommandNames.BuildListProfiles} to see the existing profiles.");
                 return path;
             }
 
             var matches = BuildProfiles.List()
-                .Where(p => string.Equals(p.Name, profileName, StringComparison.OrdinalIgnoreCase))
-                .Select(p => AssetDatabase.GUIDToAssetPath(p.Guid))
-                .ToList();
+                .FindAll(p => string.Equals(p.Name, profileName, StringComparison.OrdinalIgnoreCase))
+                .ConvertAll(p => AssetDatabase.GUIDToAssetPath(p.Guid));
 
             if (matches.Count == 0)
-                throw new ArgumentException($"No Build Profile named '{profileName}'. Call {CommandNames.BuildListProfiles} to see the existing profiles.");
+                throw new InvalidUsageException($"No Build Profile named '{profileName}'. Call {CommandNames.BuildListProfiles} to see the existing profiles.");
 
             if (matches.Count > 1)
-                throw new ArgumentException(
-                    $"Several Build Profiles are named '{profileName}': {string.Join(", ", matches.Select(p => $"'{p}'"))}. " +
+                throw new InvalidUsageException(
+                    $"Several Build Profiles are named '{profileName}': {string.Join(", ", matches.ConvertAll(p => $"'{p}'"))}. " +
                     "Pass 'folder' to choose one.");
 
             if (!ProjectPaths.IsUnderAuthoringRoot(matches[0]))
-                throw new ArgumentException(
+                throw new InvalidUsageException(
                     $"The Build Profile '{profileName}' is at '{matches[0]}', which is outside the authoring root " +
                     $"'{ProjectPaths.AuthoringRoot}', so it cannot be edited. Widen the root with {CommandNames.AuthoringSetRoot} to edit it.");
 
@@ -401,7 +502,7 @@ namespace Unity.Pipeline.Editor.Commands.Build
             }
 
             if (rejected.Count > 0)
-                throw new ArgumentException($"Invalid scenes: {string.Join(" ", rejected.Select(r => r.TrimEnd('.') + "."))}");
+                throw new InvalidUsageException($"Invalid scenes: {string.Join(" ", rejected.ConvertAll(r => r.TrimEnd('.') + "."))}");
 
             return entries.ToArray();
         }
@@ -416,15 +517,30 @@ namespace Unity.Pipeline.Editor.Commands.Build
         /// </summary>
         static string[] ValidateScriptingDefines(string[] defines)
         {
-            var trimmed = defines.Select(d => d?.Trim() ?? string.Empty).ToArray();
-            var invalid = trimmed.Where(d => !s_DefineSymbol.IsMatch(d)).ToList();
+            var trimmed = Array.ConvertAll(defines, d => d?.Trim() ?? string.Empty);
+            var invalid = Array.FindAll(trimmed, d => !s_DefineSymbol.IsMatch(d));
 
-            if (invalid.Count > 0)
-                throw new ArgumentException(
-                    $"Invalid scripting define(s): {string.Join(", ", invalid.Select(d => $"'{d}'"))}. A define must start with a letter " +
+            if (invalid.Length > 0)
+                throw new InvalidUsageException(
+                    $"Invalid scripting define(s): {string.Join(", ", Array.ConvertAll(invalid, d => $"'{d}'"))}. A define must start with a letter " +
                     "or underscore and contain only letters, digits and underscores.");
 
             return trimmed;
+        }
+
+        static string[] ScenePaths(EditorBuildSettingsScene[] scenes) => Array.ConvertAll(scenes, s => s.path);
+
+        static bool SameDefines(string[] current, string[] requested)
+        {
+            if (current.Length != requested.Length)
+                return false;
+
+            for (var i = 0; i < current.Length; i++)
+            {
+                if (!string.Equals(current[i], requested[i], StringComparison.Ordinal))
+                    return false;
+            }
+            return true;
         }
 
         /// <summary>
@@ -489,12 +605,12 @@ namespace Unity.Pipeline.Editor.Commands.Build
             // differing only in case ("Assets/Foo" vs "Assets/foo") are one file on Windows and two on a
             // case-sensitive filesystem, and a case-insensitive path comparison would wave the second through.
             var targetGuid = AssetDatabase.AssetPathToGUID(assetPath, AssetPathToGUIDOptions.OnlyExistingAssets);
-            var clash = BuildProfiles.List().FirstOrDefault(p =>
+            var clash = BuildProfiles.List().Find(p =>
                 string.Equals(p.Name, profileName, StringComparison.OrdinalIgnoreCase) &&
                 !string.Equals(p.Guid, targetGuid, StringComparison.Ordinal));
 
             if (clash != null)
-                throw new ArgumentException(
+                throw new InvalidUsageException(
                     $"A Build Profile named '{clash.Name}' already exists at '{AssetDatabase.GUIDToAssetPath(clash.Guid)}'. " +
                     CommandNames.BuildRun + " --profile-name matches by name, so a second one would be ambiguous. Choose another name, or pass " +
                     "that profile's folder with confirm=true to overwrite it.");
@@ -522,7 +638,7 @@ namespace Unity.Pipeline.Editor.Commands.Build
                 : string.Equals(existing.Platform, resolved.BuildTarget, StringComparison.OrdinalIgnoreCase);
 
             if (!samePlatform)
-                throw new ArgumentException(
+                throw new InvalidUsageException(
                     $"'{existing.Name}' is the active Build Profile. Overwriting it with '{resolved.DisplayName}' would change its " +
                     $"platform from {existing.Platform} without the build-target switch Unity performs on activation. " +
                     "Activate another profile first, or create this one under a new name.");
@@ -545,13 +661,13 @@ namespace Unity.Pipeline.Editor.Commands.Build
 
             // switch_build_target takes a target but no subtarget, so it only helps with a target change.
             if (targetDiffers)
-                throw new ArgumentException(
+                throw new InvalidUsageException(
                     $"activate=true would switch {change}, a full reimport and " +
                     $"domain reload. Run {CommandNames.BuildTargetSwitch} with target={resolved.BuildTarget} and confirm=true first, wait for " +
                     CommandNames.BuildTargetSwitchStatus + " to report completion, then create the profile with activate=true. " +
                     "Or omit activate to create it without switching.");
 
-            throw new ArgumentException(
+            throw new InvalidUsageException(
                 $"activate=true would switch {change}, a full reimport " +
                 "and domain reload. Omit activate to create the profile without switching, and switch the subtarget from the " +
                 "Build Profiles window.");
@@ -578,9 +694,52 @@ namespace Unity.Pipeline.Editor.Commands.Build
             return null;
         }
 
+        /// <summary>What activating a Build Profile would switch on the way, which the commands that activate one refuse.</summary>
+        internal enum ActivationRisk
+        {
+            None,
+            TargetSwitch,
+            SubtargetSwitch,
+            /// <summary>The profile's Player or Server subtarget is unreadable, so on a standalone target it may switch the subtarget.</summary>
+            UnknownSubtarget
+        }
+
         /// <summary>
-        /// Replace the contents of the Build Profile at <paramref name="assetPath"/>, for the
-        /// <c>confirm=true</c> overwrite path.
+        /// What activating <paramref name="info"/> would switch, refused alike by <c>build run --profile-name</c> and
+        /// <c>build activate_profile</c>. <paramref name="change"/> describes the switch as <see cref="ActivationSwitch"/> does.
+        /// </summary>
+        internal static ActivationRisk ActivationRiskOf(BuildProfileInfo info, out BuildPlatformInfo platform, out string change)
+        {
+            platform = PlatformOf(info);
+            change = ActivationSwitch(platform, out var targetDiffers);
+            if (change != null)
+                return targetDiffers ? ActivationRisk.TargetSwitch : ActivationRisk.SubtargetSwitch;
+
+            // Without a readable platform id a Server profile cannot be told from a Player one. An already-active
+            // profile switches nothing when activated.
+            if (platform.Subtarget == null && !info.IsActive &&
+                BuildPipeline.GetBuildTargetGroup(EditorUserBuildSettings.activeBuildTarget) == BuildTargetGroup.Standalone)
+                return ActivationRisk.UnknownSubtarget;
+
+            return ActivationRisk.None;
+        }
+
+        /// <summary>
+        /// The profile's platform, by its platform id where readable so the standalone subtarget is known;
+        /// otherwise just its build target.
+        /// </summary>
+        static BuildPlatformInfo PlatformOf(BuildProfileInfo info)
+        {
+            var id = BuildProfiles.ReadPlatformId(BuildProfiles.Load(info));
+            if (id != null && BuildProfilePlatforms.IsSupported && BuildProfilePlatforms.TryResolve(id, "", out var platform, out _))
+                return platform;
+            return new BuildPlatformInfo { BuildTarget = info.Platform };
+        }
+
+        /// <summary>
+        /// Set the platform of the Build Profile at <paramref name="assetPath"/>, for the <c>confirm=true</c>
+        /// overwrite path, keeping its <see cref="s_SettingsKeptAcrossPlatforms"/>. Writes nothing and returns
+        /// false when the profile already targets <paramref name="platform"/>.
         /// <para>
         /// <c>BuildProfile.CreateInstance</c> cannot target an existing path — it auto-renames to
         /// "&lt;name&gt; 1.asset" and leaves the original alone — so the replacement is built at a staging
@@ -594,11 +753,18 @@ namespace Unity.Pipeline.Editor.Commands.Build
         /// </para>
         /// Internal rather than private so tests can drive its failure path directly.
         /// </summary>
-        internal static void ReplaceProfileAsset(BuildPlatformInfo platform, string assetPath)
+        internal static bool ReplaceProfileAsset(BuildPlatformInfo platform, string assetPath)
         {
             var existing = AssetDatabase.LoadAssetAtPath(assetPath, BuildProfiles.ProfileType);
             if (existing == null)
                 throw new InvalidOperationException($"No Build Profile to overwrite at '{assetPath}'.");
+
+            if (Targets(existing, platform))
+                return false;
+
+            // Looked up before anything is written, so an editor missing one fails with the profile untouched.
+            var kept = Array.ConvertAll(s_SettingsKeptAcrossPlatforms, ProfileProperty);
+            var keptValues = Array.ConvertAll(kept, p => p.GetValue(existing));
 
             var directory = System.IO.Path.GetDirectoryName(assetPath)?.Replace('\\', '/');
             var staging = $"{directory}/{StagingPrefix}{Guid.NewGuid().ToString("N").Substring(0, 8)}.asset";
@@ -617,6 +783,9 @@ namespace Unity.Pipeline.Editor.Commands.Build
                 EditorUtility.CopySerialized(replacement, existing);
                 existing.name = existingName;
 
+                for (var i = 0; i < kept.Length; i++)
+                    kept[i].SetValue(existing, keptValues[i]);
+
                 EditorUtility.SetDirty(existing);
                 AssetDatabase.SaveAssetIfDirty(existing);
             }
@@ -626,6 +795,20 @@ namespace Unity.Pipeline.Editor.Commands.Build
                 if (AssetDatabase.LoadMainAssetAtPath(staging) != null)
                     AssetDatabase.DeleteAsset(staging);
             }
+            return true;
+        }
+
+        /// <summary>
+        /// The <c>BuildProfile</c> properties an overwrite keeps: they apply on every platform, unlike the old
+        /// platform's own settings, which cannot carry over to another.
+        /// </summary>
+        static readonly string[] s_SettingsKeptAcrossPlatforms = { "overrideGlobalScenes", "scenes", "scriptingDefines" };
+
+        /// <summary>Whether <paramref name="profile"/> is known to target <paramref name="platform"/>: false when its platform id is unreadable.</summary>
+        static bool Targets(UnityEngine.Object profile, BuildPlatformInfo platform)
+        {
+            var id = BuildProfiles.ReadPlatformId(profile);
+            return id != null && string.Equals(id, platform?.Id, StringComparison.OrdinalIgnoreCase);
         }
 
         /// <summary>
@@ -654,23 +837,29 @@ namespace Unity.Pipeline.Editor.Commands.Build
         {
             var trimmed = name?.Trim();
             if (string.IsNullOrEmpty(trimmed))
-                throw new ArgumentException("A profile 'name' is required.");
+                throw new InvalidUsageException("A profile 'name' is required.");
 
             if (trimmed.IndexOfAny(s_PathSeparators) >= 0)
-                throw new ArgumentException(
+                throw new InvalidUsageException(
                     $"Profile name '{name}' cannot be used as a file name: it contains a folder separator ('/' or '\\'), which " +
                     "would put the profile in a subfolder. Use 'folder' to choose where it goes.");
 
-            var invalid = trimmed.Where(c => System.IO.Path.GetInvalidFileNameChars().Contains(c)).Distinct().ToList();
+            var invalidFileNameChars = System.IO.Path.GetInvalidFileNameChars();
+            var invalid = new List<char>();
+            foreach (var c in trimmed)
+            {
+                if (Array.IndexOf(invalidFileNameChars, c) >= 0 && !invalid.Contains(c))
+                    invalid.Add(c);
+            }
             if (invalid.Count > 0)
-                throw new ArgumentException(
+                throw new InvalidUsageException(
                     $"Profile name '{name}' cannot be used as a file name on this system: it contains " +
-                    string.Join(" ", invalid.Select(c => char.IsControl(c) ? $"U+{(int)c:X4}" : $"'{c}'")) + ".");
+                    string.Join(" ", invalid.ConvertAll(c => char.IsControl(c) ? $"U+{(int)c:X4}" : $"'{c}'")) + ".");
 
             // A valid file name the AssetDatabase would never import: it ignores dotfiles, so the profile
             // could be written and then never found.
             if (trimmed.StartsWith(".", StringComparison.Ordinal))
-                throw new ArgumentException(
+                throw new InvalidUsageException(
                     $"Profile name '{name}' starts with a dot, and Unity ignores files whose names start with one, so the profile would never be imported.");
 
             return trimmed;
@@ -689,21 +878,21 @@ namespace Unity.Pipeline.Editor.Commands.Build
 
             folder = folder.Trim().TrimEnd('/', '\\');
             if (folder.EndsWith(".asset", StringComparison.OrdinalIgnoreCase))
-                throw new ArgumentException(
+                throw new InvalidUsageException(
                     $"'folder' must be a folder, but '{folder}' is a file path. The profile's file name comes from 'name'.");
 
             var normalized = ProjectPaths.Resolve($"{folder}/{profileName}.asset", out var error);
             if (normalized == null)
-                throw new ArgumentException(error);
+                throw new InvalidUsageException(error);
 
             // Unity skips folders starting with '.' or ending with '~', so nothing inside one is imported.
             // Checked on the resolved, project-relative folder only: an absolute path's segments above the
             // project (a project under ~/.projects/, say) are not imported folders and must not count.
-            var hidden = (System.IO.Path.GetDirectoryName(normalized) ?? string.Empty).Replace('\\', '/').Split('/')
-                .FirstOrDefault(segment => segment != "." &&
+            var hidden = Array.Find((System.IO.Path.GetDirectoryName(normalized) ?? string.Empty).Replace('\\', '/').Split('/'),
+                segment => segment != "." &&
                     (segment.StartsWith(".", StringComparison.Ordinal) || segment.EndsWith("~", StringComparison.Ordinal)));
             if (hidden != null)
-                throw new ArgumentException(
+                throw new InvalidUsageException(
                     $"'folder' contains '{hidden}', a folder Unity does not import (it starts with '.' or ends with '~'), so the profile would never be found.");
 
             return normalized;
@@ -726,7 +915,7 @@ namespace Unity.Pipeline.Editor.Commands.Build
             var parent = System.IO.Path.GetDirectoryName(assetsPath)?.Replace('\\', '/');
             var name = System.IO.Path.GetFileName(assetsPath);
             if (string.IsNullOrEmpty(parent) || string.IsNullOrEmpty(name))
-                throw new ArgumentException($"Invalid folder path '{assetsPath}'.");
+                throw new InvalidUsageException($"Invalid folder path '{assetsPath}'.");
 
             CreateFolderRecursive(parent);
             AssetDatabase.CreateFolder(parent, name);
@@ -734,29 +923,8 @@ namespace Unity.Pipeline.Editor.Commands.Build
     }
 
     /// <summary>
-    /// Keeps a Build Profile's file in step with Undo and Redo of an <c>edit_build_profile</c> edit
-    /// (AUTHAPI-82). The command saves its edit straight away, but Undo only restores the profile in
-    /// memory, which would leave the file holding the change the user just undid until the project is
-    /// next saved — visible to a command-line build or a teammate's pull.
-    /// <para>
-    /// Each edit records its Undo group and the profile it touched. After an undo or redo of group G, the
-    /// recorded profiles in groups G and later that are dirty are saved. "G and later" is what makes a
-    /// <c>batch</c> work: it collapses its operations' groups into its own first group, and the collapsed
-    /// step carries a single name, so one undo can revert several profiles that no step name could list.
-    /// Later groups were undone before G could be, and saved then, so only a profile this undo or redo
-    /// changed is dirty; other profiles with unsaved changes of their own are never written.
-    /// </para>
-    /// <para>
-    /// Only each profile's latest edit group is kept. A profile qualifies for group G exactly when it has
-    /// some edit in G or later, which is exactly when its latest edit is in G or later — so the latest
-    /// answers every query the full history would. That bounds the record by the number of profiles rather
-    /// than the number of edits, with nothing to evict: dropping entries by count could forget an edit
-    /// still on the undo stack.
-    /// </para>
-    /// <para>
-    /// The record lives in <see cref="SessionState"/>, which, like the undo stack, survives a domain reload
-    /// and ends with the Editor session.
-    /// </para>
+    /// Saves a Build Profile's file after Undo or Redo of an <c>edit_build_profile</c> edit, since Undo
+    /// restores the profile only in memory. Each profile's latest edit group is kept in SessionState.
     /// </summary>
     [InitializeOnLoad]
 #if UNITY_6000_5_OR_NEWER
@@ -779,12 +947,23 @@ namespace Unity.Pipeline.Editor.Commands.Build
             // higher group can only widen the set of profiles saved — never drop one still on the stack.
             latest[profileGuid] = latest.TryGetValue(profileGuid, out var existing) ? Math.Max(existing, undoGroup) : undoGroup;
 
-            SessionState.SetString(SessionKey, string.Join("\n", latest.Select(r => $"{r.Value}:{r.Key}")));
+            var lines = new List<string>(latest.Count);
+            foreach (var r in latest)
+                lines.Add($"{r.Value}:{r.Key}");
+            SessionState.SetString(SessionKey, string.Join("\n", lines));
         }
 
         /// <summary>The profiles edited in Undo group <paramref name="undoGroup"/> or later.</summary>
-        internal static IEnumerable<string> ProfilesFromGroup(int undoGroup) =>
-            LatestGroups().Where(r => r.Value >= undoGroup).Select(r => r.Key);
+        internal static IEnumerable<string> ProfilesFromGroup(int undoGroup)
+        {
+            var profiles = new List<string>();
+            foreach (var r in LatestGroups())
+            {
+                if (r.Value >= undoGroup)
+                    profiles.Add(r.Key);
+            }
+            return profiles;
+        }
 
         /// <summary>How many profiles the record holds; for tests.</summary>
         internal static int RecordCount => LatestGroups().Count;

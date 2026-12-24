@@ -20,13 +20,8 @@ sealed partial class ScriptInterpreter
         readonly ScriptInterpreter _owner;
         readonly EnumeratorMembers _members;
 
-        // Set when a pump threw: the iterator is over. Without this guard an exception from
-        // an interpreted body propagates out of MoveNext into Unity's coroutine scheduler and
-        // kills the ENTIRE host coroutine chain that yielded on this bridge (a method-reload
-        // error froze the whole scene loop). A compiled body has the registry's
-        // fall-back-to-original safety net at dispatch; a coroutine body runs after dispatch,
-        // so this is its equivalent: log through the interpreter's sink and end the iterator —
-        // the outer coroutine resumes as if it completed.
+        // Set when a pump threw: the iterator ends rather than throw into Unity's scheduler, which would
+        // kill the whole host coroutine chain.
         bool _faulted;
 
         // Exposed for tests/diagnostics: the interpreted state machine instance.

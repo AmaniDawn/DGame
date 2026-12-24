@@ -19,9 +19,9 @@ namespace Unity.Pipeline.Runtime.Commands
 
         [CliGroupCommand(Group, "Compile and apply in-place [MethodReload] edits from a source file", MainThreadRequired = true, Tags = new[] { "scripts/methodreload" }, Effect = CommandEffect.Destructive)]
         internal static ExitCode Reload(CommandContext cmd,
-            [CliArg("filename", "Source file containing [MethodReload] methods, under Assets/ or a loaded package (e.g. Assets/Scripts/Player.cs)", Required = true)] string filename,
+            [CliArg("filename", "Source file containing [MethodReload] methods, under Assets/ or a loaded package (e.g. Assets/Scripts/Player.cs). A relative path is tried under Assets/, then Assets/Scripts/, then against the working directory (the project root in the Editor).", Required = true)] string filename,
             [CliArg("timeout", "Compilation timeout in seconds")] double timeoutInSeconds = 60,
-            [CliArg("assembly-dir", "Directory to save compiled assemblies to disk (optional, default is in-memory only)")] string assemblyDir = null,
+            [CliArg("assembly-dir", "Directory to save compiled assemblies to disk (optional, default is in-memory only). A relative path resolves against the working directory (the project root in the Editor).")] string assemblyDir = null,
             [CliArg("pdb", "Emit debug symbols (portable PDB) mapped to the original source so breakpoints bind in your editor. Compiles unoptimized.")] bool pdb = false)
         {
             return ReportReload(cmd, ReloadFile(filename, timeoutInSeconds, assemblyDir, pdb, useInterpreter: false));
@@ -29,9 +29,9 @@ namespace Unity.Pipeline.Runtime.Commands
 
         [CliGroupCommand(Group, "Compile in-place [MethodReload] edits and run them through the IlInterpreter VM in this process instead of Assembly.Load (IL2CPP-safe; only a minimal host API + the target type are available)", MainThreadRequired = true, Tags = new[] { "scripts/methodreload" }, Effect = CommandEffect.Destructive)]
         internal static ExitCode ReloadEditor(CommandContext cmd,
-            [CliArg("filename", "Source file containing [MethodReload] methods, under Assets/ or a loaded package (e.g. Assets/Scripts/Player.cs)", Required = true)] string filename,
+            [CliArg("filename", "Source file containing [MethodReload] methods, under Assets/ or a loaded package (e.g. Assets/Scripts/Player.cs). A relative path is tried under Assets/, then Assets/Scripts/, then against the working directory (the project root in the Editor).", Required = true)] string filename,
             [CliArg("timeout", "Compilation timeout in seconds")] double timeoutInSeconds = 60,
-            [CliArg("assembly-dir", "Directory to save compiled assemblies to disk (optional, default is in-memory only)")] string assemblyDir = null,
+            [CliArg("assembly-dir", "Directory to save compiled assemblies to disk (optional, default is in-memory only). A relative path resolves against the working directory (the project root in the Editor).")] string assemblyDir = null,
             [CliArg("pdb", "Emit debug symbols (portable PDB) mapped to the original source so breakpoints bind in your editor. Compiles unoptimized.")] bool pdb = false)
         {
             return ReportReload(cmd, ReloadFile(filename, timeoutInSeconds, assemblyDir, pdb, useInterpreter: true));
@@ -92,7 +92,7 @@ namespace Unity.Pipeline.Runtime.Commands
 
             try
             {
-                // Roslyn ships only to the Editor and desktop players, and a player has no source
+                // Roslyn ships only to the Editor and Mono desktop players, and a player has no source
                 // files to resolve anyway: answer up front, before the file lookup below turns the
                 // real reason into a misleading "File Not Found".
                 if (!SourceReloadSupport.Available)
@@ -138,7 +138,6 @@ namespace Unity.Pipeline.Runtime.Commands
                         stopwatch.ElapsedMilliseconds);
                 }
 
-                Debug.Log($"MethodReload: Executing {commandName} command: {fullPath}, timeout: {PipelineTimeout.Describe(timeout)}, assembly-dir: {assemblyDir ?? "in-memory"}, pdb: {pdb}, interpreter: {useInterpreter}");
 
                 var task = InPlaceReloadProcessor.ProcessSourceFileAsync(fullPath, assemblyDir, pdb, useInterpreter);
                 task.Wait();
@@ -207,8 +206,6 @@ namespace Unity.Pipeline.Runtime.Commands
             catch (Exception ex)
             {
                 stopwatch.Stop();
-                Debug.LogError($"MethodReload: {commandName} command failed: {ex.Message}");
-                Debug.LogError($"MethodReload: Stack trace: {ex.StackTrace}");
 
                 return MethodReloadResponse.CmdFailure(
                     "Execution Failed",
@@ -221,12 +218,11 @@ namespace Unity.Pipeline.Runtime.Commands
         // registry statics, neither of which needs a driver. Reload targets are discovered on
         // demand (see RuntimePipelineDriver.EnsureDiscoveredMethodReloadMethods), so the editor
         // reloads this cleans up after happen with no driver in the process at all.
-        [CliGroupCommand(Group, "Remove old method reload DLL versions and clear registry", MainThreadRequired = true, Tags = new[] { "scripts/methodreload" }, Effect = CommandEffect.Destructive)]
+        [CliGroupCommand(Group, "Remove old method reload DLL versions and clear registry", MainThreadRequired = true, Tags = new[] { "scripts/methodreload" }, Effect = CommandEffect.Destructive, MayReloadDomain = true)]
         internal static ExitCode Cleanup(CommandContext cmd,
-            [CliArg("assembly-dir", "Directory containing assemblies to cleanup", Required = true)] string assemblyDir,
+            [CliArg("assembly-dir", "Directory containing assemblies to cleanup. A relative path resolves against the working directory (the project root in the Editor).", Required = true)] string assemblyDir,
             [CliArg("force-domain-reload", "Force Unity domain reload after cleanup")] bool forceDomainReload = true)
         {
-            Debug.Log($"MethodReload: Executing {CommandNames.ScriptMethodreloadCleanup} command for directory: {assemblyDir}");
 
             var cleanupResult = MethodReloadCompiler.CleanupMethodReloadDlls(assemblyDir);
             if (!cleanupResult.Success)
@@ -242,7 +238,6 @@ namespace Unity.Pipeline.Runtime.Commands
 #if UNITY_EDITOR
             if (forceDomainReload && Application.isEditor)
             {
-                Debug.Log("MethodReload: Requesting Unity domain reload to clean memory state");
                 UnityEditor.EditorUtility.RequestScriptReload();
                 domainReloadRequested = true;
                 cmd.Log.Info("Unity domain reload requested.");
