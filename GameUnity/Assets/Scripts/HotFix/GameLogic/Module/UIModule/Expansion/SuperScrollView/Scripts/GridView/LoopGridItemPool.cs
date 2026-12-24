@@ -9,7 +9,7 @@ namespace SuperScrollView
     {
         GameObject mPrefabObj;
         string mPrefabName;
-        int mPrefabId;
+        ulong mPrefabId;
         int mInitCreateCount = 1;
         List<LoopGridViewItem> mTmpPooledItemList = new List<LoopGridViewItem>();
         List<LoopGridViewItem> mPooledItemList = new List<LoopGridViewItem>();
@@ -23,7 +23,7 @@ namespace SuperScrollView
         {
             mPrefabObj = prefabObj;
             mPrefabName = mPrefabObj.name;
-            mPrefabId = mPrefabObj.GetInstanceID();
+            mPrefabId = mPrefabObj.GetItemPrefabId();
             mInitCreateCount = createCount;
             mItemParent = parent;
             mPrefabObj.SetActive(false);

@@ -8,7 +8,7 @@ namespace SuperScrollView
     {
         GameObject mPrefabObj;
         string mPrefabName;
-        int mPrefabId;
+        ulong mPrefabId;
         int mInitCreateCount = 1;
         float mPadding = 0;
         float mStartPosOffset = 0;
@@ -24,7 +24,7 @@ namespace SuperScrollView
         {
             mPrefabObj = prefabObj;
             mPrefabName = mPrefabObj.name;
-            mPrefabId = mPrefabObj.GetInstanceID();
+            mPrefabId = mPrefabObj.GetItemPrefabId();
             mInitCreateCount = createCount;
             mPadding = padding;
             mStartPosOffset = startPosOffset;
