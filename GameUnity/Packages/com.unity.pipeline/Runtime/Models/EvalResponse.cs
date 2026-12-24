@@ -146,5 +146,12 @@ namespace Unity.Pipeline.Models
         /// </summary>
         [JsonIgnore]
         internal string SpanText { get; set; }
+
+        /// <summary>
+        /// For a member not found on a value (CS1061), whether the static class with a given
+        /// metadata name declares an extension method the call can bind to.
+        /// </summary>
+        [JsonIgnore]
+        internal Func<string, bool> ExtensionApplies { get; set; }
     }
 }

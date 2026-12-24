@@ -1,9 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Linq;
 using Unity.Pipeline.Commands;
 using Unity.Pipeline.Editor.Authoring;
+using Unity.Pipeline.Editor.Commands.GameObjects;
 using Unity.Pipeline.Models;
 using UnityEditor;
 using UnityEditor.SceneManagement;
@@ -13,17 +13,7 @@ using UnityEngine.SceneManagement;
 namespace Unity.Pipeline.Editor.Commands.Scenes
 {
     /// <summary>
-    /// Scene-management authoring commands (CLI-193): create / open / save scenes, inspect open
-    /// scenes, control the active scene, snapshot a scene's hierarchy, and manage the build scene
-    /// list. They build on the same foundation as the asset commands — paths go through the
-    /// <see cref="ProjectPaths"/> sandbox and results come back as the canonical
-    /// <see cref="AuthoringResult"/> envelope so an agent can chain follow-up calls.
-    ///
-    /// WHY the play-mode guard: <see cref="EditorSceneManager"/> mutations (new/open/save/setActive)
-    /// are undefined and destructive while the editor is entering or in play mode — they can discard
-    /// in-flight play-mode state or leave the scene manager inconsistent. Rather than risk corrupting
-    /// state, every mutating command refuses up front with a clear, *recoverable* error (exit code
-    /// <see cref="ExitCode.Failed"/>) without touching scene state. The caller can exit play mode and retry.
+    /// Mutating commands refuse during Play mode, where scene manager mutations can discard play state.
     /// </summary>
     static class SceneCommands
     {
@@ -37,14 +27,25 @@ namespace Unity.Pipeline.Editor.Commands.Scenes
         private const string TemplateEmpty = "empty";
         private const string TemplateDefault = "default";
 
+        private const string SaveDescription = "Save open scenes and the open prefab that have unsaved changes before replacing them. " +
+            "Fails if a changed scene has never been saved. With additive, only the open prefab.";
+        private const string DiscardDescription = "Replace open scenes and close the open prefab even if they have unsaved changes, " +
+            "dropping those changes. With additive, only the open prefab.";
+
         #region Create / Open / Save
 
         [CliGroupCommand(Group, "Create a new scene and save it to the given path under the authoring root.", Tags = new[] { "scenes" }, Effect = CommandEffect.Destructive)]
         internal static ExitCode Create(CommandContext cmd,
             [CliArg("path", "Scene path relative to the authoring root (default Assets/); the Assets/ prefix and the .unity extension are optional. e.g. Scenes/Level1", Required = true)] string path,
             [CliArg("additive", "Open the new scene additively alongside currently open scenes instead of replacing them.", DefaultValue = false)] bool additive = false,
-            [CliArg("template", "Initial contents: 'empty' (default) for a blank scene, or 'default' to seed a Main Camera + Directional Light matching Unity's built-in 3D template.", DefaultValue = TemplateEmpty)] string template = TemplateEmpty)
+            [CliArg("template", "Initial contents: 'empty' (default) for a blank scene, or 'default' to seed a Main Camera + Directional Light matching Unity's built-in 3D template.", DefaultValue = TemplateEmpty)] string template = TemplateEmpty,
+            [CliArg("confirm", "Required (true) only when overwriting an existing scene at the path.")] bool confirm = false,
+            [CliArg("dry-run", "If true, validate inputs and report the scene that would be created without writing anything.")] bool dryRun = false,
+            [CliArg("save", SaveDescription)] bool save = false,
+            [CliArg("discard", DiscardDescription)] bool discard = false)
         {
+            if (RefuseSaveAndDiscard(cmd, save, discard))
+                return ExitCode.InvalidUsage;
             if (RefuseInPlayMode(cmd, CommandNames.SceneCreate))
                 return ExitCode.Failed;
 
@@ -57,6 +58,24 @@ namespace Unity.Pipeline.Editor.Commands.Scenes
             }
 
             var normalized = ResolveScenePath(path);
+
+            if (dryRun)
+            {
+                cmd.Result.Write(DescribeSceneAsset(normalized));
+                return ExitCode.Success;
+            }
+
+            // File.Exists also catches a scene copied in but not imported yet, which SaveScene would replace.
+            if (!confirm && (File.Exists(normalized) || AssetDatabase.LoadMainAssetAtPath(normalized) != null))
+            {
+                cmd.Log.Error($"A scene already exists at '{path}' ({normalized}). Pass confirm=true to overwrite it.");
+                return ExitCode.InvalidUsage;
+            }
+
+            var prepared = PrepareToReplaceScenes(cmd, CommandNames.SceneCreate, additive, save, discard);
+            if (prepared != ExitCode.Success)
+                return prepared;
+
             EnsureParentFolder(normalized);
 
             // NewSceneMode.Single replaces all open scenes; Additive keeps them. NewSceneSetup.EmptyScene
@@ -80,8 +99,12 @@ namespace Unity.Pipeline.Editor.Commands.Scenes
         [CliGroupCommand(Group, "Open an existing scene from the given path.", Tags = new[] { "scenes" }, Effect = CommandEffect.Destructive)]
         internal static ExitCode Open(CommandContext cmd,
             [CliArg("path", "Scene path relative to the authoring root (default Assets/); the Assets/ prefix and the .unity extension are optional.", Required = true)] string path,
-            [CliArg("additive", "Open additively alongside currently open scenes instead of replacing them.", DefaultValue = false)] bool additive = false)
+            [CliArg("additive", "Open additively alongside currently open scenes instead of replacing them.", DefaultValue = false)] bool additive = false,
+            [CliArg("save", SaveDescription)] bool save = false,
+            [CliArg("discard", DiscardDescription)] bool discard = false)
         {
+            if (RefuseSaveAndDiscard(cmd, save, discard))
+                return ExitCode.InvalidUsage;
             if (RefuseInPlayMode(cmd, CommandNames.SceneOpen))
                 return ExitCode.Failed;
 
@@ -91,6 +114,10 @@ namespace Unity.Pipeline.Editor.Commands.Scenes
                 cmd.Log.Error($"No scene asset at '{normalized}'.");
                 return ExitCode.NotFound;
             }
+
+            var prepared = PrepareToReplaceScenes(cmd, CommandNames.SceneOpen, additive, save, discard);
+            if (prepared != ExitCode.Success)
+                return prepared;
 
             var mode = additive ? OpenSceneMode.Additive : OpenSceneMode.Single;
             var scene = EditorSceneManager.OpenScene(normalized, mode);
@@ -130,7 +157,7 @@ namespace Unity.Pipeline.Editor.Commands.Scenes
             {
                 cmd.Log.Error(
                     $"Scene '{scene.name}' has never been saved (no path). " +
-                    $"Create or save it with an explicit path first ({CommandNames.SceneCreate} <path>) — no scene state was changed.");
+                    $"Save it to a path first ({EditorQuit.SaveUntitledHint}) — no scene state was changed.");
                 return ExitCode.Failed;
             }
 
@@ -154,18 +181,29 @@ namespace Unity.Pipeline.Editor.Commands.Scenes
             // SaveOpenScenes saves every loaded, dirty scene. A dirty untitled scene (empty path) would
             // make it pop a modal "Save Scene" dialog, which hangs a headless editor. Fail fast with a
             // recoverable error before saving anything so the caller saves that scene with an explicit path.
-            var dirty = OpenScenes().Where(s => s.isDirty).ToList();
-            var untitled = dirty.Where(s => string.IsNullOrEmpty(s.path)).Select(s => s.name).ToList();
+            var dirty = new List<Scene>();
+            var untitled = new List<string>();
+            foreach (var s in OpenScenes())
+            {
+                if (!s.isDirty)
+                    continue;
+                dirty.Add(s);
+                if (string.IsNullOrEmpty(s.path))
+                    untitled.Add(s.name);
+            }
+
             if (untitled.Count > 0)
             {
                 cmd.Log.Error(
                     $"Cannot save all: {untitled.Count} dirty scene(s) have never been saved ({string.Join(", ", untitled)}). " +
-                    $"Save each with an explicit path first ({CommandNames.SceneCreate} <path>) — no scenes were saved.");
+                    $"Save each to a path first ({EditorQuit.SaveUntitledHint}) — no scenes were saved.");
                 return ExitCode.Failed;
             }
 
             // Report which scenes it touched.
-            var dirtyBefore = dirty.Select(s => s.path).ToList();
+            var dirtyBefore = new List<string>(dirty.Count);
+            foreach (var s in dirty)
+                dirtyBefore.Add(s.path);
 
             if (!EditorSceneManager.SaveOpenScenes() && dirtyBefore.Count > 0)
             {
@@ -177,6 +215,16 @@ namespace Unity.Pipeline.Editor.Commands.Scenes
             foreach (var scenePath in dirtyBefore)
                 cmd.Result.WriteRecord(new { path = scenePath });
             cmd.Log.Info($"Saved {dirtyBefore.Count} scene(s).");
+            return ExitCode.Success;
+        }
+
+        [CliGroupCommand(EditorGroup, "Save every asset and project setting that has unsaved changes, like File > Save Project. " +
+            "This also writes unsaved changes the caller didn't make. Scenes are not saved: use " + CommandNames.EditorSaveAll + ".",
+            Tags = new[] { "assets" }, Effect = CommandEffect.Idempotent)]
+        internal static ExitCode SaveProject(CommandContext cmd)
+        {
+            AssetDatabase.SaveAssets();
+            cmd.Log.Info("Saved the project's unsaved assets and settings.");
             return ExitCode.Success;
         }
 
@@ -230,10 +278,24 @@ namespace Unity.Pipeline.Editor.Commands.Scenes
             return ExitCode.Success;
         }
 
-        [CliGroupCommand(Group, "Return the GameObject tree of an open scene (or the active scene). Each node carries instanceId + hierarchyPath usable by GameObject commands.", Tags = new[] { "scenes" }, Effect = CommandEffect.ReadOnly)]
+        [CliGroupCommand(Group, "Return the GameObject tree of an open scene (or the active scene), or of one GameObject in a scene or prefab asset. Each node carries instanceId + hierarchyPath usable by GameObject commands.", Tags = new[] { "scenes" }, Effect = CommandEffect.ReadOnly)]
         internal static ExitCode GetHierarchy(CommandContext cmd,
-            [CliArg("path", "Path of the open scene to snapshot (authoring-root relative; Assets/ prefix and .unity optional). Omit for the active scene.")] string path = null)
+            [CliArg("path", "Path of the open scene to snapshot (authoring-root relative; Assets/ prefix and .unity optional). Omit for the active scene.")] string path = null,
+            [CliArg("root", "Handle of a GameObject in an open scene or a prefab asset (or the prefab asset itself) to return the tree of, instead of a whole scene. Can't be given with path.")] ObjectRef root = null,
+            [CliArg("depth", "How many levels of children to return below each root; 0 returns the roots only. Omit for every level.")] int? depth = null,
+            [CliArg("include-components", "Whether each node lists its component type names.")] bool includeComponents = true)
         {
+            if (depth < 0)
+                throw new InvalidUsageException($"'depth' must be 0 or more, got {depth}.");
+            var levels = depth ?? int.MaxValue;
+
+            if (root != null && !root.IsEmpty)
+            {
+                if (!string.IsNullOrEmpty(path))
+                    throw new InvalidUsageException("Give either 'path' or 'root', not both.");
+                return GetSubtree(cmd, root, levels, includeComponents);
+            }
+
             // Read-only; safe in play mode.
             var scene = string.IsNullOrEmpty(path)
                 ? SceneManager.GetActiveScene()
@@ -247,21 +309,41 @@ namespace Unity.Pipeline.Editor.Commands.Scenes
                 return ExitCode.NotFound;
             }
 
-            var active = SceneManager.GetActiveScene();
-            var hierarchy = new SceneHierarchy
-            {
-                SceneName = scene.name,
-                ScenePath = scene.path,
-                IsDirty = scene.isDirty,
-                IsActive = scene.handle == active.handle
-            };
-
-            foreach (var root in scene.GetRootGameObjects())
-                hierarchy.Roots.Add(BuildNode(root, "/" + root.name));
+            var hierarchy = DescribeScene(scene);
+            foreach (var go in scene.GetRootGameObjects())
+                hierarchy.Roots.Add(BuildNode(go, "/" + go.name, levels, includeComponents));
 
             cmd.Result.Write(hierarchy);
             return ExitCode.Success;
         }
+
+        private static ExitCode GetSubtree(CommandContext cmd, ObjectRef root, int levels, bool includeComponents)
+        {
+            var code = GameObjectCommands.TryResolveGameObject(root, "root", out var go, out var error);
+            if (code != ExitCode.Success)
+            {
+                cmd.Log.Error(error);
+                return code;
+            }
+
+            SceneHierarchy hierarchy;
+            if (EditorUtility.IsPersistent(go))
+                hierarchy = new SceneHierarchy { AssetPath = AssetDatabase.GetAssetPath(go) };
+            else
+                hierarchy = DescribeScene(go.scene);
+
+            hierarchy.Roots.Add(BuildNode(go, PathFromRoot(go.transform), levels, includeComponents));
+            cmd.Result.Write(hierarchy);
+            return ExitCode.Success;
+        }
+
+        private static SceneHierarchy DescribeScene(Scene scene) => new SceneHierarchy
+        {
+            SceneName = scene.name,
+            ScenePath = scene.path,
+            IsDirty = scene.isDirty,
+            IsActive = scene.handle == SceneManager.GetActiveScene().handle
+        };
 
         #endregion
 
@@ -282,7 +364,7 @@ namespace Unity.Pipeline.Editor.Commands.Scenes
                 return ExitCode.NotFound;
             }
 
-            var scenes = EditorBuildSettings.scenes.ToList();
+            var scenes = new List<EditorBuildSettingsScene>(EditorBuildSettings.scenes);
             var existing = scenes.FindIndex(s => PathsEqual(s.path, normalized));
             if (existing >= 0)
             {
@@ -308,7 +390,7 @@ namespace Unity.Pipeline.Editor.Commands.Scenes
                 return ExitCode.Failed;
 
             var normalized = ResolveScenePath(path);
-            var scenes = EditorBuildSettings.scenes.ToList();
+            var scenes = new List<EditorBuildSettingsScene>(EditorBuildSettings.scenes);
             var removed = scenes.RemoveAll(s => PathsEqual(s.path, normalized));
             EditorBuildSettings.scenes = scenes.ToArray();
             cmd.Result.Write(new { path = normalized, removed = removed > 0, count = scenes.Count });
@@ -333,6 +415,64 @@ namespace Unity.Pipeline.Editor.Commands.Scenes
                 $"'{command}' cannot run while the editor is in (or entering) play mode. " +
                 $"Exit play mode ({CommandNames.EditorPlaymodeStop}) and retry — no scene state was changed.");
             return true;
+        }
+
+        private static bool RefuseSaveAndDiscard(CommandContext cmd, bool save, bool discard)
+        {
+            if (!(save && discard))
+                return false;
+            cmd.Log.Error("Pass --save or --discard, not both.");
+            return true;
+        }
+
+        /// <summary>
+        /// Saves or drops the unsaved scenes and prefab changes a scene command would close, which it
+        /// would otherwise do without asking. Returns the exit code to stop with, or Success.
+        /// </summary>
+        private static ExitCode PrepareToReplaceScenes(CommandContext cmd, string command, bool additive, bool save, bool discard)
+        {
+            var (dirtyScenes, dirtyStage, unsaved) = EditorQuit.CollectUnsaved();
+
+            // An additive open keeps the open scenes but still closes Prefab Mode.
+            if (additive)
+            {
+                dirtyScenes.Clear();
+                unsaved = dirtyStage != null ? new List<string> { dirtyStage.assetPath } : new List<string>();
+            }
+
+            if (unsaved.Count == 0)
+                return ExitCode.Success;
+
+            if (save)
+            {
+                try
+                {
+                    EditorQuit.Save(dirtyScenes, dirtyStage, ", or add '--discard' to the command", $"'{command}' did not run.");
+                }
+                catch (InvalidOperationException ex)
+                {
+                    cmd.Log.Error(ex.Message);
+                    return ExitCode.Failed;
+                }
+                return ExitCode.Success;
+            }
+
+            if (discard)
+            {
+                // Closing it here, not in the scene change, means no save dialog, and a later failure
+                // can't leave its edits marked clean.
+                if (dirtyStage != null)
+                {
+                    dirtyStage.ClearDirtiness();
+                    StageUtility.GoToMainStage();
+                }
+                return ExitCode.Success;
+            }
+
+            cmd.Log.Error(
+                $"Cannot run '{command}': it would close {string.Join(", ", unsaved)} with unsaved changes. " +
+                "Add '--save' to the command to save them first, or '--discard' to drop them — nothing was changed.");
+            return ExitCode.Failed;
         }
 
         /// <summary>
@@ -363,7 +503,7 @@ namespace Unity.Pipeline.Editor.Commands.Scenes
         {
             var normalized = ProjectPaths.Resolve(path, out var error);
             if (normalized == null)
-                throw new ArgumentException(error);
+                throw new InvalidUsageException(error);
 
             if (!normalized.EndsWith(SceneExtension, StringComparison.OrdinalIgnoreCase))
                 normalized += SceneExtension;
@@ -389,7 +529,7 @@ namespace Unity.Pipeline.Editor.Commands.Scenes
             var parent = Path.GetDirectoryName(assetsPath)?.Replace('\\', '/');
             var name = Path.GetFileName(assetsPath);
             if (string.IsNullOrEmpty(parent) || string.IsNullOrEmpty(name))
-                throw new ArgumentException($"Invalid folder path '{assetsPath}'.");
+                throw new InvalidUsageException($"Invalid folder path '{assetsPath}'.");
 
             if (!AssetDatabase.IsValidFolder(parent))
                 CreateFolderRecursive(parent);
@@ -428,29 +568,56 @@ namespace Unity.Pipeline.Editor.Commands.Scenes
         private static bool PathsEqual(string a, string b) =>
             string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
 
-        private static SceneHierarchyNode BuildNode(GameObject go, string hierarchyPath)
+        private static string PathFromRoot(Transform transform)
+        {
+            var path = "/" + transform.name;
+            for (var parent = transform.parent; parent != null; parent = parent.parent)
+                path = "/" + parent.name + path;
+            return path;
+        }
+
+        private static SceneHierarchyNode BuildNode(GameObject go, string hierarchyPath, int levels, bool includeComponents)
         {
             var node = new SceneHierarchyNode
             {
                 Name = go.name,
                 InstanceId = PipelineUtils.GetObjectId(go),
                 HierarchyPath = hierarchyPath,
-                ActiveSelf = go.activeSelf,
-                Components = go.GetComponents<Component>()
-                    // A missing/broken script serializes as a null component; skip it rather than NRE.
-                    .Where(c => c != null)
-                    .Select(c => c.GetType().Name)
-                    .ToList()
+                ActiveSelf = go.activeSelf
             };
 
+            if (includeComponents)
+                node.Components = ComponentNames(go);
+
             var transform = go.transform;
+            if (levels == 0)
+            {
+                if (transform.childCount > 0)
+                    node.ChildCount = transform.childCount;
+                return node;
+            }
+
             for (int i = 0; i < transform.childCount; i++)
             {
                 var child = transform.GetChild(i).gameObject;
-                node.Children.Add(BuildNode(child, hierarchyPath + "/" + child.name));
+                node.Children.Add(BuildNode(child, hierarchyPath + "/" + child.name, levels - 1, includeComponents));
             }
 
             return node;
+        }
+
+        private static List<string> ComponentNames(GameObject go)
+        {
+            var components = go.GetComponents<Component>();
+            var names = new List<string>(components.Length);
+            foreach (var c in components)
+            {
+                // A missing/broken script serializes as a null component; skip it rather than NRE.
+                if (c != null)
+                    names.Add(c.GetType().Name);
+            }
+
+            return names;
         }
 
         #endregion

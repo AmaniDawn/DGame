@@ -4,17 +4,6 @@ using Unity.Pipeline.Commands;
 
 namespace Unity.Pipeline.Editor.Commands.Batch
 {
-    /// <summary>
-    /// A single operation in a <c>batch</c> request (AUTHAPI-27): the name of a registered command
-    /// plus the parameters to invoke it with, and an optional <see cref="Id"/> so later operations
-    /// can reference this one's result.
-    ///
-    /// String values anywhere in <see cref="Params"/> may reference an earlier operation's result
-    /// with <c>"$&lt;id-or-index&gt;.&lt;jsonPath&gt;"</c> (e.g. <c>"$0.instanceId"</c> or
-    /// <c>"$createHead.components[0].instanceId"</c>); <c>"$$"</c> escapes a literal <c>'$'</c>.
-    /// References are backward-only. Implements <see cref="IStructuredCommandInput"/> so the batch
-    /// command advertises a nested object schema (via <c>GET /api/commands</c>) rather than a string.
-    /// </summary>
     sealed class BatchOperationInput : IStructuredCommandInput
     {
         /// <summary>

@@ -1,6 +1,5 @@
 #if UNITY_6000_7_OR_NEWER
 using System.Collections.Generic;
-using System.Linq;
 using Unity.Pipeline.Commands;
 using UnityEngine;
 using UnityEngine.UIElements;
@@ -37,20 +36,20 @@ namespace Unity.Pipeline.Runtime.Commands
                 return ExitCode.InvalidUsage;
             }
 
-            var hosts = GatherHosts();
+            var hosts = RuntimePanels.GatherHosts();
             if (hosts.Count == 0)
             {
                 cmd.Log.Error("No live runtime UI panels found (UIDocument or PanelRenderer). Show the UI first.");
                 return ExitCode.NotFound;
             }
 
-            List<Host> matched;
+            List<RuntimePanels.Host> matched;
             string resolvedName;
             if (string.IsNullOrWhiteSpace(panel))
             {
                 if (hosts.Count > 1)
                 {
-                    var names = string.Join(", ", hosts.Select(h => h.DisplayName).Distinct());
+                    var names = string.Join(", ", DistinctDisplayNames(hosts));
                     cmd.Log.Error($"Multiple runtime panels exist; specify --panel as one of: {names}.");
                     return ExitCode.InvalidUsage;
                 }
@@ -60,10 +59,10 @@ namespace Unity.Pipeline.Runtime.Commands
             }
             else
             {
-                matched = hosts.Where(h => h.PanelSettingsName == panel || h.GameObjectName == panel).ToList();
+                matched = hosts.FindAll(h => h.PanelSettingsName == panel || h.GameObjectName == panel);
                 if (matched.Count == 0)
                 {
-                    var names = string.Join(", ", hosts.Select(h => h.DisplayName).Distinct());
+                    var names = string.Join(", ", DistinctDisplayNames(hosts));
                     cmd.Log.Error($"No live runtime panel named '{panel}'. Available: {names}.");
                     return ExitCode.NotFound;
                 }
@@ -73,11 +72,26 @@ namespace Unity.Pipeline.Runtime.Commands
 
             // Lower sorting order is drawn first (further back); query in that order so the topmost
             // match is found last only if earlier panels miss. Roots that can't be resolved are skipped.
-            var roots = matched
-                .OrderBy(h => h.SortingOrder)
-                .Select(h => h.GetRoot())
-                .Where(r => r != null)
-                .ToList();
+            var ordered = new List<RuntimePanels.Host>(matched);
+            for (int i = 1; i < ordered.Count; i++)
+            {
+                var host = ordered[i];
+                int j = i - 1;
+                while (j >= 0 && ordered[j].SortingOrder.CompareTo(host.SortingOrder) > 0)
+                {
+                    ordered[j + 1] = ordered[j];
+                    j--;
+                }
+                ordered[j + 1] = host;
+            }
+
+            var roots = new List<VisualElement>(ordered.Count);
+            foreach (var host in ordered)
+            {
+                var root = host.GetRoot();
+                if (root != null)
+                    roots.Add(root);
+            }
 
             if (roots.Count == 0)
             {
@@ -117,59 +131,16 @@ namespace Unity.Pipeline.Runtime.Commands
             return ExitCode.Success;
         }
 
-        /// <summary>A live runtime UI host (UIDocument or PanelRenderer) and how to reach its root.</summary>
-        class Host
+        static List<string> DistinctDisplayNames(List<RuntimePanels.Host> hosts)
         {
-            public string PanelSettingsName;
-            public string GameObjectName;
-            public float SortingOrder;
-            public System.Func<VisualElement> GetRoot;
-
-            public string DisplayName => PanelSettingsName ?? GameObjectName;
-        }
-
-        static List<Host> GatherHosts()
-        {
-            var hosts = new List<Host>();
-
-            foreach (var doc in PipelineUtils.FindObjectsByType<UIDocument>())
+            var seen = new HashSet<string>();
+            var names = new List<string>();
+            foreach (var h in hosts)
             {
-                var d = doc;
-                hosts.Add(new Host
-                {
-                    PanelSettingsName = d.panelSettings != null ? d.panelSettings.name : null,
-                    GameObjectName = d.gameObject.name,
-                    SortingOrder = d.sortingOrder,
-                    GetRoot = () => d.rootVisualElement
-                });
+                if (seen.Add(h.DisplayName))
+                    names.Add(h.DisplayName);
             }
-
-            // PanelRenderer is a 6000.5+ UI Toolkit API; on older editors only UIDocument panels exist.
-            foreach (var renderer in PipelineUtils.FindObjectsByType<PanelRenderer>())
-            {
-                var r = renderer;
-                hosts.Add(new Host
-                {
-                    PanelSettingsName = r.panelSettings != null ? r.panelSettings.name : null,
-                    GameObjectName = r.gameObject.name,
-                    SortingOrder = r.sortingOrder,
-                    GetRoot = () => GetPanelRendererRoot(r)
-                });
-            }
-
-            return hosts;
-        }
-
-        // PanelRenderer.rootVisualElement is internal; the public route to its root is a UI-reload
-        // callback, which fires synchronously when the panel is already initialized. Register, capture
-        // the root, and immediately unregister. PanelRenderer is a 6000.5+ API.
-        static VisualElement GetPanelRendererRoot(PanelRenderer renderer)
-        {
-            VisualElement captured = null;
-            PanelRenderer.VersionedUIReloadCallback callback = (pr, root, version) => captured = root;
-            renderer.RegisterUIReloadCallback(callback);
-            renderer.UnregisterUIReloadCallback(callback);
-            return captured;
+            return names;
         }
     }
 }

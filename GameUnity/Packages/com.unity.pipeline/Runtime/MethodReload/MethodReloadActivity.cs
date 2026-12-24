@@ -38,6 +38,9 @@ namespace Unity.Pipeline.MethodReload
         public static void ReportApplied(string summary) => Set(Phase.Applied, summary);
         public static void ReportFailed(string summary) => Set(Phase.Failed, summary);
 
+        /// <summary>FOR TESTING ONLY: back to <see cref="Phase.Idle"/>, so a test leaves no sticky failure behind.</summary>
+        internal static void ResetForTesting() => Set(Phase.Idle, "");
+
         private static void Set(Phase phase, string message)
         {
             lock (s_Lock)

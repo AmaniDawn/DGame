@@ -105,10 +105,6 @@ namespace Unity.Pipeline.Editor.Commands.Observability
         public FrameTimingStats FrameTiming { get; set; }
     }
 
-    /// <summary>
-    /// Read-only telemetry command (CLI-198) that snapshots render, memory, and frame-timing stats so
-    /// an agent can reason about Editor performance without opening the Profiler or Stats overlay.
-    /// </summary>
     static class PerformanceCommands
     {
         const string Group = "diagnostics";

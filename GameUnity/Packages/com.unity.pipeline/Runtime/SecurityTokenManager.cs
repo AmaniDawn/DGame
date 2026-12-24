@@ -102,7 +102,7 @@ namespace Unity.Pipeline.Security
         /// </summary>
         private static string GenerateSecureToken()
         {
-            using (var rng = new RNGCryptoServiceProvider())
+            using (var rng = RandomNumberGenerator.Create())
             {
                 var bytes = new byte[32]; // 256 bits
                 rng.GetBytes(bytes);

@@ -4,6 +4,180 @@ All notable changes to this package will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-12-18
+
+### Added
+
+- [AUTHAPI-156] A Report command failures page: what a command's errors say, and where it catches exceptions.
+- [UUM-157630] The Editor and Player advertise the `instanceId.string` capability.
+- [UUM-164273] `runtime simulate_pointer` returns `Hits`, what the event reaches, and warns when a click reaches nothing.
+- [UUM-164273] `capture game_view` reports the Game view's size as `gameViewWidth` and `gameViewHeight`.
+- [UUM-165429] `build activate_profile` command, which activates a Build Profile without building.
+- Support for glTFast 7 in the glTF-Binary previews, alongside glTFast 6.
+
+### Changed
+
+- [AUTHAPI-237] The `unity-pipeline` skill steers agents to the Input System and says how to fix an Input Manager-only project.
+- [DOCATT-11520] The Connectivity content is split into concept, task, and reference pages that follow the documentation style guide.
+- [UUM-157630] Command results give an object's `instanceId` as a decimal string on every Unity version, not a number.
+- [UUM-163293] Without `auto-import`, a `script eval` error for a type, name or extension method that is not found names the namespace that declares it.
+- [UUM-165429] `build create_profile` with confirm keeps the profile's scenes and scripting defines; a same-platform overwrite changes nothing.
+- [AUTHAPI-202] Breaking: Unity.Pipeline.IlInterpreter and Unity.Pipeline.ScenePreview are no longer auto-referenced; scripts that use them need an assembly definition that references them.
+- [AUTHAPI-202] Breaking: com.unity.test-framework is no longer a dependency; the test commands need it in the project.
+
+### Removed
+
+- [AUTHAPI-124] Settings from Pipeline 0.x are no longer migrated; upgrade a 0.x project through 1.0.x or 1.1.x first. A leftover EditorPipelineManager.asset now shows as a missing script.
+
+### Fixed
+
+- [UUM-164276] --json, --verbose and --omit-nulls take a following true or false instead of passing it to the command, and --json=… no longer reaches a parameter named json.
+- [UUM-165428] `console get` no longer lists compile errors and warnings that a later compile removed from the Console.
+- [UUM-164453] Field labels on the Pipeline Editor settings page are no longer cut off.
+- [UUM-165427] `script recompile_status` lists assembly definition errors that stop a compile, with their file.
+- [UUM-165421] A second PlayMode test run without a domain reload no longer finds 0 tests.
+- [UUM-163290] `settings.* set` with `dry-run` lists the changes it would make, in a new `changes` field.
+- [UUM-163296] Docs no longer tell users to test commands with CommandRun, which isn't shipped.
+- [UUM-157058] A `hierarchyPath` now resolves to an object in the prefab open in Prefab Mode, and `gameobject find` lists its contents.
+- [UUM-163280] `test run` refuses an asynchronous run whose filter matches no test, as it does a synchronous one.
+- [UUM-165419] `--format tsv` warns when it leaves out a field that holds an object or a list.
+- [UUM-163291] Command listings name the keys of structured arguments such as `settings`, and an unknown key names the accepted ones.
+- [UUM-165423] `build run` without `options` follows the Development Build, Script Debugging and Autoconnect Profiler settings.
+- [UUM-165426] `job batch` warns and names the operations whose results it truncated.
+- [UUM-163298] Unity.Pipeline.Attributes.dll is left out of a Player build when no assembly in it references it.
+- [UUM-157630] JSON readers no longer round an object's `instanceId` above 2^53 in command results.
+- [UUM-163169] Device development players no longer start the runtime server or write its port file.
+- [UUM-164274] `component set_field` and `component get_fields` support whole Vector2Int, Vector3Int, RectInt, BoundsInt, LayerMask, RenderingLayerMask, Hash128 and char values.
+- [UUM-165420] `job batch` lists the `result-fields` paths and keys that select nothing, and warns about them.
+- [UUM-164277] The `build run` error for an untitled open scene with no scene list says to save the scene.
+- [DCME-1566] Reloaded `[MethodReload]` methods that return an enum return the enum, not its underlying integer.
+- [DCME-1566] Expression-bodied `[MethodReload]` methods are reloaded instead of skipped.
+- [DCME-1566] A reload that changes a method's return type is reported as not applied instead of failing on every call.
+- [DCME-1566] `[MethodReload]` methods with a `ref` return get the MR023 warning and are skipped by a reload.
+- Passing a `ulong`-based enum into the IL interpreter no longer throws an OverflowException.
+- [DCME-1566] `[MethodReload]` methods that return or take a public nested type are reloaded instead of failing to compile.
+- Interpreted code no longer mistakes a nested type for another type with the same name, such as `UnityEngine.Space`.
+- [UUM-163293] `script eval --auto-import` adds the `using` for a missing extension method, such as UI Toolkit's `Q<T>()`.
+- [UUM-167404] A failed test run, or a test status poll of one, gives each failed test's message and stack trace in its error.
+- [UUM-163286] `editor.playmode start` imports assets changed on disk before entering Play mode.
+- [UUM-164273] `runtime simulate_pointer` now clicks UI Toolkit panels in an unfocused Editor before Unity 7.0.
+- [UUM-163295] The docs say a `[CliArg]` parameter is required only when it sets `Required = true`.
+- [UUM-167524] A development player with the runtime server no longer allocates GC memory on idle frames.
+- [UUM-167401] Method reload fails, naming the asmdef to fix, for a `[MethodReload]` method whose assembly doesn't reference `Unity.Pipeline`.
+- The package compiles again on Unity 6000.2 and 7000.1.
+- The package no longer fails to compile on Unity 7000.1 in projects without the IMGUI module.
+
+## [1.1.0] - 2026-12-09
+
+### Added
+
+- [AUTHAPI-103] `asset refresh` imports changes made to project files on disk.
+- [CLI-249] `terrain measure`, `terrain snapshot`, `terrain list_snapshots`, `terrain restore` and `terrain delete_snapshots` commands to check terrain edits and put part of a terrain back (Unity 7000.0.0a12 and later).
+- [UUM-160700] An `editor save_project` command saves all unsaved assets and project settings.
+- `editor get_bug_report_args` returns the launch arguments the Editor passes to the Unity Bug Reporter.
+- [UUM-161785] `build export_status` writes the finished build's full report to a file.
+- [AUTHAPI-149] A editor skill_info command reports whether the unity-pipeline agent skill is installed and how to install it.
+- [DOCATT-11457] A page that explains how to create safe mutating commands.
+- [EAD-2641] An on-demand importer that exports a prefab, model, material or texture as a single glTF-Binary (.glb) 3D preview when the glTFast package is installed.
+- [DOCATT-11458] A page that explains how to connect to the Unity Editor or a development Player from the command line.
+- `editor.playmode set_player_role` sets the Multiplayer Role a Play Mode Scenario player runs as, such as the Main Editor as the server.
+- [DOCATT-11459] A page that explains how to run the Pipeline server in a development build.
+- [COPT-4008] `profiler_record` stops after `stall-seconds` without a new frame and keeps Editor auto-tick on while recording.
+- [AUTHAPI-162] test run --playmode can actually wait on all tests.
+- [AUTHAPI-161] script recompile --wait : can wait for actual recompilation.
+- [AUTHAPI-113] Add Package (or any package operation) can wait on the operation and domain reload.
+- [AUTHAPI-156] Public InvalidUsageException: a command throws it to exit with InvalidUsage.
+- [AUTHAPI-165] reports if the editor is in focus..
+- [AUTHAPI-117] editor status reports if the scene is dirty.
+- [UUM-157053] Commands can declare `Revertible = true` to say Undo can take back every change they make.
+- [UUM-157056] `asset get_import_settings` takes `importer-type`, which fails when the asset has another importer.
+- [UUM-157057] `scene get_hierarchy` takes `root` (a scene GameObject or prefab asset), `depth` and `include-components`.
+
+### Changed
+
+- Multiple doc files to fix formatting issues.
+- [UUM-160700] Project settings `set` commands no longer save to disk; the result reports `saved` and warns until the project is saved.
+- [UUM-161785] `build status` returns a summary of a finished build and the path of its full report, instead of the whole report.
+- [AUTHAPI-147] The documentation now states that shipped commands and their parameters stay stable until the next major version.
+- [EAD-2641] 2D asset previews of prefabs and materials are produced faster.
+- [UUM-162523] A command that times out while a modal dialog is open says the Editor is waiting for user input and names the dialog.
+- `editor.playmode list_players` reports each player's Multiplayer Role.
+- [UUM-150908] multiplayer.role set_game_object and set_component are refused in Play Mode.
+- [UUM-157052] `component set_field` and `component set_properties` refuse an asset or prefab outside the authoring root.
+- [UUM-157052] A transactional `job batch` refuses `component set_field` and `component set_properties` on an asset or prefab target.
+- [DOCATT-11789] The Creating commands page is now a Custom commands section with separate concept, task, and reference pages.
+- [AUTHAPI-183] The unity-pipeline agent skill ships with the package, so the Unity CLI can install the version that matches it.
+- [EAD-2702] In artifact-service mode, the Editor requests 2D and 3D previews only for asset types they can be made for.
+- [AUTHAPI-156] An unexpected exception thrown by a command is reported with its type and stack trace.
+- [UUM-157053] A transactional `job batch` refuses commands that are neither read-only nor declared `Revertible`, including third-party commands.
+- [DOCATT-11519] The Safety and mutations page now explains the conventions that mutating commands follow, and follows the documentation style guide.
+- [DOCATT-11518] The Runtime connection follows the documentation style guide.
+- [UUM-157057] An object path `<asset>:/<root name>/...` counts from the prefab's root, even when a child is named like the root.
+- `script.methodreload reload_player` is asynchronous and can no longer run inside `job batch`.
+
+### Deprecated
+
+- [AUTHAPI-156] An ArgumentException thrown by a command exits with InvalidUsage until the next major version, then with Failed.
+
+### Fixed
+
+- The Editor now writes its port file on Unity 6000.5, so the CLI can connect to it again.
+- [UUM-160701] `test run` no longer hangs on a save prompt or reverts an open prefab: it fails at once on unsaved scenes or Prefab Mode, or saves them first with `--save`.
+- [UUM-153629] `script recompile` now registers a package folder copied into `Packages/`, so no separate package resolve is needed.
+- [UUM-160700] Commands that write an asset no longer save the project's other unsaved changes.
+- `profiler_record` keeps GPU profiling on when recording a connected Player.
+- [UUM-162148] Ensure the Skill insist on using --project-path to increase performance on CLI + Pipeline interaction.
+- [AUTHAPI-152] Pipeline and the AI Desktop package can now be installed in the same project.
+- [UUM-161028] Eval, script run and analytics now work in projects under a folder with non-ASCII characters on Windows.
+- [AUTHAPI-153] The `unity` CLI no longer reports that no Editor is running while the Editor reloads scripts or enters Play mode.
+- [AUTHAPI-150] Reformat all comments to make them more precise and remove all useless information.
+- [UUM-162523] build run refuses to start while open scenes or a prefab have unsaved changes, instead of stopping on a save prompt.
+- [UUM-153624] Simulated key presses and clicks are now seen by gameplay scripts on the next frame.
+- [UUM-153625] Simulated input now reaches the game in Play Mode when the Editor is unfocused or in batch mode.
+- [UUM-150908] Scene commands such as gameobject create, component add and prefab instantiate now succeed in Play Mode instead of failing after making their change.
+- [UUM-157046] gameobject set_parent refuses to move a child of a prefab instance, or an object under itself, instead of reporting success.
+- Compiler warning SYSLIB0023 from `SecurityTokenManager` on Unity 7000.0.
+- [UUM-157052] `component set_field` and `component set_properties` save the asset or prefab they edit, instead of reporting success and leaving the file unchanged.
+- [UUM-157055] `asset set_import_settings` can set a texture's sprite mesh type, alignment and extrude, and `asset get_import_settings` returns them with the sprite border.
+- [MTT-16061] `editor.playmode start` fails instead of launching a scenario's players while a Play Mode Scenario is active, and points to `editor.playmode start_scenario`.
+- [UUM-163275] `runtime simulate_key` warns when a focused UI Toolkit panel won't receive the key.
+- [UUM-156883] `component set_field` and `component set_properties` fail on an object reference of the wrong type instead of clearing the field, and take a texture's one Sprite for a Sprite field.
+- [UUM-163073] Auto tick is off by default, update doc about auto tick workflow.
+- [UUM-163274] `editor focus` gives the Game view play mode focus in Play Mode and reports the focus state.
+- [UUM-163282] `recompile` no longer reports success while a compile is still running.
+- [UUM-163276] unity status can wait on domain reload.
+- [AUTHAPI-88] playmode properly waits so capture can be done right after.
+- [UUM-164309] Pipeline no longer calls the obsolete `CompilationPipeline.GetAssemblies` on Unity 7.
+- [UUM-157050] A `job batch` operation with an unknown parameter now fails instead of ignoring it.
+- [UUM-157056] `asset get_import_settings` returns a sprite's pivot and a texture's imported size, and reads assets in registry and git packages.
+- [UUM-163269] An unknown command lists the commands it may mean, each with its effect and description, instead of suggesting one.
+- [EAD-2786] Scene Preview archives are built for the preview build profile's platform.
+- [UUM-165415] `scene create` refuses to overwrite an existing scene unless `confirm` is set, and supports `dry-run`.
+- [UUM-165417] `scene open` and `scene create` refuse to close unsaved scenes or an unsaved prefab unless `--save` or `--discard` is passed.
+- [UUM-165424] `gameobject` commands save the prefab asset when they edit a GameObject inside one.
+- [UUM-165424] `gameobject set_parent`, `create` and `create_many` fail instead of reporting success when they would move a GameObject into or out of a prefab or model asset.
+- [UUM-163288] `build status` reports a refused `build run` as `refused`, keeping the previous build under `lastBuild`.
+- [UUM-164435] `build run` refuses while scripts compile or have errors, and an Editor-refused build reports `Failed` with its reason.
+- [UUM-163279] `component set_field` accepts object references as `get_fields` prints them, and enum names written as JSON strings.
+- [UUM-163285] In Play Mode, a later simulate_pointer or simulate_key call no longer releases a button or key an earlier call is holding.
+- [UUM-163289] `build status` reports `buildStartedAt` and `buildEndedAt` in UTC.
+- `script.methodreload reload_player` waits for each player to apply the push and fails when a player rejects it or doesn't answer, instead of reporting success on send.
+- `script.methodreload reload_player` no longer drops every push when the Editor isn't ticking after a domain reload.
+- Method reload pushes compile for internal types and bind private members of targets in `Unity.*`-named assemblies.
+- `script.methodreload reload` compiles against the project's own assemblies in Mono development players.
+- IL2CPP players no longer include the Roslyn compiler, and `script.methodreload reload` and `script eval` refuse them with a clear error.
+- `[MethodReload]` methods with value return types are reloadable, matching the weaver.
+- `recompile_status` no longer reads the reload lock off the main thread.
+- [UUM-162802] `test run` fails at once, instead of at its timeout, when the Test Framework fails the run before it starts.
+- [UUM-164272] `script recompile` refuses at once in Play Mode when Unity holds compilation until Play Mode exits, instead of never finishing.
+- [UUM-165418] Auto-tick keeps an unfocused Editor ticking at its interval instead of about 20 Hz.
+
+## [1.0.2] - 2026-11-20
+
+### Changed
+
+- [AUTHAPI-146] The test packages declare their bug-tracking ownership, and their code no longer uses LINQ.
+
 ## [1.0.1] - 2026-11-19
 
 ### Fixed

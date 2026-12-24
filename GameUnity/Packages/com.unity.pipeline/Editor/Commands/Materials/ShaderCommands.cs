@@ -10,17 +10,6 @@ using static Unity.Pipeline.Editor.Commands.CommandFailure;
 
 namespace Unity.Pipeline.Editor.Commands.Materials
 {
-    /// <summary>
-    /// Shader discovery / introspection commands (CLI-213): <c>list_shaders</c> so an agent can pick a
-    /// valid shader name, and <c>get_shader_properties</c> so it knows a shader's settable property
-    /// names / types / ranges / texture dimensions / flags before authoring a material.
-    ///
-    /// Property introspection uses <see cref="Shader"/> instance APIs exclusively:
-    /// <c>GetPropertyCount</c>, <c>GetPropertyName</c>, <c>GetPropertyType</c>,
-    /// <c>GetPropertyDescription</c>, <c>GetPropertyRangeLimits</c>,
-    /// <c>GetPropertyTextureDimension</c>, and <c>GetPropertyFlags</c>. The reported type set is
-    /// <see cref="UnityEngine.Rendering.ShaderPropertyType"/>: Color, Vector, Float, Range, Texture, Int.
-    /// </summary>
     static class ShaderCommands
     {
         const string Group = "material";

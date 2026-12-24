@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Runtime.CompilerServices;
 #if UNITY_6000_5_OR_NEWER
 using Unity.Scripting.LifecycleManagement;
@@ -33,21 +32,36 @@ namespace Unity.Pipeline.Compilation
         {
             s_Candidates ??= Candidates();
             var loaded = LoadedNames();
-            return s_Candidates.FirstOrDefault(name => !loaded.Contains(name));
+            return Array.Find(s_Candidates, name => !loaded.Contains(name));
         }
 
-        static HashSet<string> LoadedNames() =>
-            new HashSet<string>(PipelineUtils.GetLoadedAssemblies().Where(a => !a.IsDynamic).Select(a => a.GetName().Name), StringComparer.Ordinal);
+        static HashSet<string> LoadedNames()
+        {
+            var names = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var assembly in PipelineUtils.GetLoadedAssemblies())
+            {
+                if (!assembly.IsDynamic)
+                    names.Add(PipelineUtils.GetAssemblyName(assembly));
+            }
+            return names;
+        }
 
         static string[] Candidates()
         {
-            var assemblies = PipelineUtils.GetLoadedAssemblies().Where(a => !a.IsDynamic).ToList();
-            var loaded = new HashSet<string>(assemblies.Select(a => a.GetName().Name), StringComparer.Ordinal);
+            var assemblies = new List<System.Reflection.Assembly>();
+            var loaded = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var assembly in PipelineUtils.GetLoadedAssemblies())
+            {
+                if (assembly.IsDynamic)
+                    continue;
+                assemblies.Add(assembly);
+                loaded.Add(PipelineUtils.GetAssemblyName(assembly));
+            }
 
             var grantCounts = new Dictionary<string, int>(StringComparer.Ordinal);
             foreach (var module in assemblies)
             {
-                var moduleName = module.GetName().Name;
+                var moduleName = PipelineUtils.GetAssemblyName(module);
                 if (!moduleName.StartsWith("UnityEngine.", StringComparison.Ordinal) && !moduleName.StartsWith("UnityEditor.", StringComparison.Ordinal))
                     continue;
                 foreach (var name in GrantedNames(module))
@@ -57,20 +71,26 @@ namespace Unity.Pipeline.Compilation
                 }
             }
 
-            var requiredGrantors = assemblies.Where(a => k_RequiredGrantors.Contains(a.GetName().Name)).ToList();
+            var requiredGrantors = assemblies.FindAll(a => Array.IndexOf(k_RequiredGrantors, PipelineUtils.GetAssemblyName(a)) >= 0);
             if (requiredGrantors.Count != k_RequiredGrantors.Length)
                 return Array.Empty<string>();
 
             var candidates = new HashSet<string>(GrantedNames(requiredGrantors[0]), StringComparer.Ordinal);
-            foreach (var grantor in requiredGrantors.Skip(1))
-                candidates.IntersectWith(GrantedNames(grantor));
+            for (var i = 1; i < requiredGrantors.Count; i++)
+                candidates.IntersectWith(GrantedNames(requiredGrantors[i]));
             candidates.ExceptWith(loaded);
 
-            return candidates
-                .OrderByDescending(name => name.IndexOf("Test", StringComparison.Ordinal) >= 0)
-                .ThenByDescending(name => grantCounts[name])
-                .ThenBy(name => name, StringComparer.Ordinal)
-                .ToArray();
+            var sorted = new string[candidates.Count];
+            candidates.CopyTo(sorted);
+            Array.Sort(sorted, (a, b) =>
+            {
+                var byTest = (b.IndexOf("Test", StringComparison.Ordinal) >= 0).CompareTo(a.IndexOf("Test", StringComparison.Ordinal) >= 0);
+                if (byTest != 0)
+                    return byTest;
+                var byGrants = grantCounts[b].CompareTo(grantCounts[a]);
+                return byGrants != 0 ? byGrants : string.CompareOrdinal(a, b);
+            });
+            return sorted;
         }
 
         /// <summary>The names an assembly grants internal access to, without a public key.</summary>
@@ -86,10 +106,17 @@ namespace Unity.Pipeline.Compilation
                 return Array.Empty<string>();
             }
 
-            return attributes.Cast<InternalsVisibleToAttribute>()
-                .Where(a => a.AssemblyName.IndexOf("PublicKey", StringComparison.OrdinalIgnoreCase) < 0)
-                .Select(a => a.AssemblyName.Split(',')[0].Trim())
-                .Distinct();
+            var seen = new HashSet<string>();
+            var names = new List<string>();
+            foreach (InternalsVisibleToAttribute attribute in attributes)
+            {
+                if (attribute.AssemblyName.IndexOf("PublicKey", StringComparison.OrdinalIgnoreCase) >= 0)
+                    continue;
+                var name = attribute.AssemblyName.Split(',')[0].Trim();
+                if (seen.Add(name))
+                    names.Add(name);
+            }
+            return names;
         }
     }
 }

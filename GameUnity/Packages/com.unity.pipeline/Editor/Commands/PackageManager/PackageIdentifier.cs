@@ -2,7 +2,6 @@ using System;
 
 namespace Unity.Pipeline.Editor.Commands.PackageManager
 {
-    /// <summary>Where an added package comes from, derived from its identifier string (CLI-203).</summary>
     enum PackageSourceKind
     {
         /// <summary>Could not be classified (e.g. empty input).</summary>
@@ -38,12 +37,6 @@ namespace Unity.Pipeline.Editor.Commands.PackageManager
         public string Description { get; set; }
     }
 
-    /// <summary>
-    /// Pure, editor-independent classification of a <c>package_add</c> identifier into a registry name,
-    /// git URL, or local path (CLI-203). Kept free of any Unity API so the add-path's input handling is
-    /// unit-testable without a live editor; the command layer feeds the result to
-    /// <c>UnityEditor.PackageManager.Client.Add</c>.
-    /// </summary>
     static class PackageIdentifier
     {
         /// <summary>Classify an identifier without parsing out its parts.</summary>

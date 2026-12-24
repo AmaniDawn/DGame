@@ -73,8 +73,6 @@ namespace Unity.Pipeline
 
         protected override void Dispose(bool disposing)
         {
-            // Own the inner stream's lifetime (matching the previous `using (StreamReader(InputStream))`)
-            // unless the caller asked to leave it open so it can keep reading from it afterwards.
             if (disposing && !m_LeaveOpen)
                 m_Inner.Dispose();
             base.Dispose(disposing);

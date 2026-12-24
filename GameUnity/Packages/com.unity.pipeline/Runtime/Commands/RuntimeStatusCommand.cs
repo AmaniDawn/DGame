@@ -26,44 +26,38 @@ namespace Unity.Pipeline.Runtime.Commands
         /// <summary>The application's runtime state, as <c>runtime status</c> reports it.</summary>
         internal static RuntimeStatusResponse BuildStatus()
         {
-            try
+            return new RuntimeStatusResponse
             {
-                return new RuntimeStatusResponse
-                {
-                    // Application info
-                    UnityVersion = Application.unityVersion,
-                    Platform = Application.platform.ToString(),
-                    BuildGuid = Application.buildGUID,
-                    Version = Application.version,
+                // Application info
+                UnityVersion = Application.unityVersion,
+                Platform = Application.platform.ToString(),
+                BuildGuid = Application.buildGUID,
+                Version = Application.version,
 
-                    // Runtime state
-                    IsPlaying = Application.isPlaying,
-                    TargetFrameRate = Application.targetFrameRate,
-                    TimeScale = Time.timeScale,
-                    RealTimeSinceStartup = Time.realtimeSinceStartup,
+                // Runtime state
+                IsPlaying = Application.isPlaying,
+                IsFocused = Application.isFocused,
+                RunInBackground = Application.runInBackground,
+                TargetFrameRate = Application.targetFrameRate,
+                TimeScale = Time.timeScale,
+                RealTimeSinceStartup = Time.realtimeSinceStartup,
 
-                    // Performance info
-                    FrameCount = Time.frameCount,
-                    LoadedLevelName = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name,
-                    LoadedLevelBuildIndex = UnityEngine.SceneManagement.SceneManager.GetActiveScene().buildIndex,
+                // Performance info
+                FrameCount = Time.frameCount,
+                LoadedLevelName = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name,
+                LoadedLevelBuildIndex = UnityEngine.SceneManagement.SceneManager.GetActiveScene().buildIndex,
 
-                    // Live performance telemetry (fps, frame time, memory, profiler counters)
-                    Performance = BuildPerformanceTelemetry(),
+                // Live performance telemetry (fps, frame time, memory, profiler counters)
+                Performance = BuildPerformanceTelemetry(),
 
-                    // The driver's actual state and in-effect config — not just what Project
-                    // Settings currently says, which can differ (live JSON in the Editor vs. the
-                    // snapshot frozen into the Player at build time).
-                    PipelineDriver = BuildDriverStatus(),
+                // The driver's actual state and in-effect config — not just what Project
+                // Settings currently says, which can differ (live JSON in the Editor vs. the
+                // snapshot frozen into the Player at build time).
+                PipelineDriver = BuildDriverStatus(),
 
-                    // Timestamp
-                    Timestamp = DateTime.UtcNow
-                };
-            }
-            catch (Exception ex)
-            {
-                Debug.LogError($"Pipeline: Runtime status command failed: {ex.Message}");
-                throw;
-            }
+                // Timestamp
+                Timestamp = DateTime.UtcNow
+            };
         }
 
         /// <summary>
@@ -149,6 +143,10 @@ namespace Unity.Pipeline.Runtime.Commands
         
         // Runtime State
         public bool IsPlaying { get; set; }
+        // Application.isFocused: simulated input is dropped while it is false.
+        public bool IsFocused { get; set; }
+        // Application.runInBackground: whether the player keeps running while unfocused.
+        public bool RunInBackground { get; set; }
         public int TargetFrameRate { get; set; }
         public float TimeScale { get; set; }
         public float RealTimeSinceStartup { get; set; }

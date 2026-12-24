@@ -2,6 +2,7 @@ using System;
 using System.Reflection;
 using Unity.Pipeline.Commands;
 using UnityEditor;
+using UnityEditorInternal;
 using UnityEngine;
 #if UNITY_6000_5_OR_NEWER
 using Unity.Scripting.LifecycleManagement;
@@ -11,7 +12,8 @@ namespace Unity.Pipeline.Editor.Commands
 {
     /// <summary>
     /// Brings the Unity Editor application to the foreground (and restores it if minimized) by
-    /// focusing the main window's HostView.
+    /// focusing the main window's HostView, and in Play Mode gives the main play mode view
+    /// (Game view or Device Simulator) play mode focus, so simulated input isn't held back.
     ///
     /// ContainerWindow / HostView / GUIView are internal, so this uses reflection. GUIView.Focus()
     /// maps to the native MonoGUIView::Focus, which activates the OS window. Useful for headless
@@ -33,16 +35,55 @@ namespace Unity.Pipeline.Editor.Commands
         static MethodInfo s_GuiViewFocus;
         static bool s_Resolved;
 
-        [CliGroupCommand(Group, "Bring the Unity Editor window to the foreground", MainThreadRequired = true, Tags = new[] { "editor" }, Effect = CommandEffect.Idempotent)]
+        [CliGroupCommand(Group, "Bring the Unity Editor window to the foreground and, in Play Mode, give the Game view play mode focus", MainThreadRequired = true, Tags = new[] { "editor" }, Effect = CommandEffect.Idempotent)]
         internal static ExitCode Focus(CommandContext cmd)
         {
+            // Read before raising the window: raising it can make a Game view docked there the
+            // main view, in place of the Device Simulator the user was playing in.
+            var playModeView = EditorApplication.isPlaying ? MainPlayModeView() : null;
+
             if (!TryFocus(out var focusedView, out var error))
             {
                 cmd.Log.Error(error);
                 return ExitCode.Failed;
             }
+
+            // Raising the window focuses a DockArea, not the play mode view, and doesn't touch
+            // Application.isFocused, which gates input delivery in Play Mode.
+            bool? gameViewFocused = null;
+            if (EditorApplication.isPlaying)
+            {
+                if (playModeView != null)
+                    playModeView.Focus();
+                InternalEditorUtility.OnGameViewFocus(true);
+                gameViewFocused = Application.isFocused;
+            }
+
+            var foreground = InternalEditorUtility.isApplicationActive;
+            cmd.Result.Write(new { foreground, gameViewFocused });
+
+            if (gameViewFocused == false)
+            {
+                cmd.Log.Error("The Game view didn't get play mode focus: Application.isFocused is still false.");
+                return ExitCode.Failed;
+            }
+            if (!foreground)
+                cmd.Log.Warning("The Editor isn't the foreground app: the OS kept another app in front.");
             cmd.Log.Info($"Editor focused via {focusedView}.");
             return ExitCode.Success;
+        }
+
+        // The main play mode view is the Game view or the Device Simulator, whichever is in use.
+        static EditorWindow MainPlayModeView()
+        {
+            var playModeViewType = typeof(EditorWindow).Assembly.GetType("UnityEditor.PlayModeView");
+            if (playModeViewType == null)
+                return null;
+            var view = playModeViewType.GetMethod("GetMainPlayModeView", k_All, null, Type.EmptyTypes, null)?.Invoke(null, null) as EditorWindow;
+            if (view != null)
+                return view;
+            var views = Resources.FindObjectsOfTypeAll(playModeViewType);
+            return views.Length > 0 ? (EditorWindow)views[0] : null;
         }
 
         /// <summary>

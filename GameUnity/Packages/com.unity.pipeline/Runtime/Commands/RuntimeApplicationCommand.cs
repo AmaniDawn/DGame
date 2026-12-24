@@ -94,7 +94,7 @@ namespace Unity.Pipeline.Runtime.Commands
             {
                 if (Time.realtimeSinceStartup >= m_QuitTime)
                 {
-                    Debug.Log($"Pipeline: Quitting application with exit code {m_ExitCode}");
+                    PipelineLog.Info($"Quitting application with exit code {m_ExitCode}");
                     Application.Quit(m_ExitCode);
                 }
             }

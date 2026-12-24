@@ -16,7 +16,6 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
-using System.Linq;
 using System.Reflection;
 using Unity.Pipeline.Commands;
 using Unity.Pipeline.Models;
@@ -90,7 +89,7 @@ namespace Unity.Pipeline.Editor.Commands
         [CliGroupCommand(Group,
             "Start the active Play Mode Scenario (enters Play Mode with its players). Turns Run In Background on in this Editor until play mode exits, so the game keeps running while it is unfocused; builds keep the project's value",
             Tags = new[] { "editor/playmode" },
-            Effect = CommandEffect.Additive)]
+            Effect = CommandEffect.Additive, MayReloadDomain = true)]
         internal static ExitCode StartScenario(CommandContext cmd,
             [CliArg("run-in-background", "Turn Run In Background on in this Editor for the Play session (true, default) so the game keeps running while it is unfocused, or keep the project's own value (false)")] bool runInBackground = true)
         {
@@ -148,9 +147,9 @@ namespace Unity.Pipeline.Editor.Commands
             var mppmPlayers = MppmReflection.ReadPlayers(out var mppmError);
             var live = InstanceCommands.LiveInstances();
 
-            var players = (declared ?? new List<ScenarioPlayer>()).Select(p =>
+            var players = (declared ?? new List<ScenarioPlayer>()).ConvertAll(p =>
             {
-                var mppmPlayer = mppmPlayers.FirstOrDefault(
+                var mppmPlayer = mppmPlayers.Find(
                     m => string.Equals(m.Name, p.Name, StringComparison.OrdinalIgnoreCase));
                 var instance = FindInstance(live, p, mppmPlayer);
 
@@ -166,7 +165,7 @@ namespace Unity.Pipeline.Editor.Commands
                     endpoints = instance?.Endpoints,
                     projectPath = instance?.ProjectPath
                 };
-            }).ToList();
+            });
 
             if (playerError != null || mppmError != null)
                 cmd.Log.Warning($"Could not read the scenario's players: {playerError ?? mppmError}");
@@ -188,7 +187,7 @@ namespace Unity.Pipeline.Editor.Commands
             List<EditorInstanceDescriptor> live, ScenarioPlayer declared, MppmPlayer mppmPlayer)
         {
             if (declared.Type == MppmInstanceInfo.RoleMain)
-                return live.FirstOrDefault(d => d.Role == MppmInstanceInfo.RoleMain);
+                return live.Find(d => d.Role == MppmInstanceInfo.RoleMain);
 
             // MPPM records are joined to declared players by name alone, so a local player sharing a
             // clone's name can carry that clone's vpId. Only a declared clone may use it.
@@ -197,12 +196,12 @@ namespace Unity.Pipeline.Editor.Commands
 
             if (!string.IsNullOrEmpty(mppmPlayer?.VpId))
             {
-                return live.FirstOrDefault(
+                return live.Find(
                     d => d.Role == MppmInstanceInfo.RoleClone
                         && string.Equals(d.VpId, mppmPlayer.VpId, StringComparison.OrdinalIgnoreCase));
             }
 
-            return live.FirstOrDefault(
+            return live.Find(
                 d => d.Role == MppmInstanceInfo.RoleClone
                     && string.Equals(d.InstanceName, declared.Name, StringComparison.OrdinalIgnoreCase));
         }
@@ -249,7 +248,8 @@ namespace Unity.Pipeline.Editor.Commands
                     name = p.Name,
                     type = p.Type,
                     controller = p.Controller,
-                    runMode = p.RunMode
+                    runMode = p.RunMode,
+                    role = p.Role
                 });
             }
 
@@ -382,7 +382,7 @@ namespace Unity.Pipeline.Editor.Commands
                     return ExitCode.Failed;
                 }
 
-                var player = players.FirstOrDefault(p => string.Equals(p.Id, id, StringComparison.OrdinalIgnoreCase));
+                var player = players.Find(p => string.Equals(p.Id, id, StringComparison.OrdinalIgnoreCase));
                 if (player == null)
                 {
                     cmd.Log.Error($"No player with id '{id}' in '{scenarioPath}'. List them with editor.playmode list_players.");
@@ -683,7 +683,7 @@ namespace Unity.Pipeline.Editor.Commands
                 FieldDeep(ScenarioConfigType, "m_EnableEditors", InstanceFlags)?.SetValue(scenario, true);
 
             EditorUtility.SetDirty(scenario);
-            AssetDatabase.SaveAssets();
+            AssetDatabase.SaveAssetIfDirty(scenario);
 
             // MPPM's ScenarioConfig.OnValidate() resequences editor-instance names ("Player 2",
             // "Player 3", ...) from their position and discards the Name set above. It normally runs on
@@ -723,7 +723,7 @@ namespace Unity.Pipeline.Editor.Commands
                     {
                         list.RemoveAt(i);
                         EditorUtility.SetDirty(scenario);
-                        AssetDatabase.SaveAssets();
+                        AssetDatabase.SaveAssetIfDirty(scenario);
                         return true;
                     }
                 }

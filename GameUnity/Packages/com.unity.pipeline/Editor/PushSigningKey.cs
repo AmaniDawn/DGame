@@ -44,7 +44,7 @@ namespace Unity.Pipeline.Editor
             }
             catch (Exception ex)
             {
-                Debug.LogWarning($"Pipeline: could not read push-signing key at {path} ({ex.Message}) — a fresh key will be generated on the next build.");
+                PipelineLog.Warning($"could not read push-signing key at {path} ({ex.Message}) — a fresh key will be generated on the next build.");
                 return false;
             }
 
@@ -74,7 +74,7 @@ namespace Unity.Pipeline.Editor
             {
                 lock (s_RestrictedPaths)
                     s_RestrictedPaths.Remove(path);
-                Debug.LogWarning($"Pipeline: could not restrict push-signing key at {path} to the current user ({ex.Message}).");
+                PipelineLog.Warning($"could not restrict push-signing key at {path} to the current user ({ex.Message}).");
             }
         }
 

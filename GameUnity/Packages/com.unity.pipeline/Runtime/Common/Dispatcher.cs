@@ -252,7 +252,7 @@ namespace Unity.Pipeline.Threading
                 }
                 catch (Exception ex)
                 {
-                    Debug.LogError($"Dispatcher work item failed: {ex.Message}");
+                    PipelineLog.Error($"A dispatcher work item failed: {ex}");
                     workItem.SetException(ex);
                 }
 
@@ -312,7 +312,7 @@ namespace Unity.Pipeline.Threading
                 }
                 catch (Exception ex)
                 {
-                    Debug.LogWarning($"Dispatcher posted work failed: {ex.Message}");
+                    PipelineLog.Error($"Work posted to the dispatcher failed: {ex}");
                 }
             }
 

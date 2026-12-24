@@ -91,7 +91,7 @@ namespace Unity.Pipeline.Editor.Previews
                 null, new[] { typeof(BuildTarget), typeof(StandaloneBuildSubtarget) }, null);
             if (create == null)
             {
-                Debug.LogError("Scene Preview: this Unity version has no BuildProfile.CreateInstance(BuildTarget, StandaloneBuildSubtarget); create the build profile from the Build Profiles window.");
+                PipelineLog.Error("Scene Preview: this Unity version has no BuildProfile.CreateInstance(BuildTarget, StandaloneBuildSubtarget); create the build profile from the Build Profiles window.");
                 return null;
             }
 
@@ -101,9 +101,16 @@ namespace Unity.Pipeline.Editor.Previews
             }
             catch (TargetInvocationException e)
             {
-                Debug.LogError($"Scene Preview: could not create a {target} build profile (is its build support installed?): {e.GetBaseException().Message}");
+                PipelineLog.Error($"Scene Preview: could not create a {target} build profile (is its build support installed?): {e.GetBaseException().Message}");
                 return null;
             }
+        }
+
+        /// <summary>The platform a build profile builds for, or null when this Unity version has no BuildProfile.buildTarget.</summary>
+        internal static BuildTarget? GetBuildTarget(BuildProfile profile)
+        {
+            var buildTarget = typeof(BuildProfile).GetProperty("buildTarget", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            return buildTarget != null ? (BuildTarget)buildTarget.GetValue(profile) : (BuildTarget?)null;
         }
 
         /// <summary>The active build profile, or null when the classic platform settings are active.</summary>

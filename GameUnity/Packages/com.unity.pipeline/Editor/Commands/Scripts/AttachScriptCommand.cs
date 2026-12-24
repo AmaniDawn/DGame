@@ -10,22 +10,7 @@ using static Unity.Pipeline.Editor.Commands.CommandFailure;
 namespace Unity.Pipeline.Editor.Commands.Scripts
 {
     /// <summary>
-    /// Authoring command that adds a MonoBehaviour component to a GameObject, addressing the script
-    /// either by its (compiled) type name OR by its source asset path (CLI-195, CLI-224).
-    ///
-    /// COMPILE-AWARE: the type must already be compiled. A script created via create_script does not
-    /// have a compiled <see cref="Type"/> until a domain reload runs, so attaching it before that
-    /// fails with a CLEAR, RECOVERABLE error (no crash, no silent no-op) telling the agent to
-    /// recompile and retry. The full flow is:
-    ///   create_script -> recompile -> poll recompile_status (completed/up_to_date) -> attach_script.
-    ///
-    /// Addressing by asset path resolves the backing class through
-    /// <see cref="MonoScript.GetClass"/>, which correctly handles a class whose name differs from
-    /// the filename. A path whose MonoScript has no class yet (not compiled, or no single matching
-    /// top-level type) surfaces the same recoverable "not yet compiled / ambiguous" error.
-    ///
-    /// The component add is wrapped in an <see cref="AuthoringUndoScope"/> and registered with the
-    /// Undo system so it reverts as one step and the owning object/prefab is marked dirty.
+    /// A script created by create_script has no compiled type until a recompile, so attaching it fails recoverably.
     /// </summary>
     static class AttachScriptCommand
     {
@@ -36,7 +21,7 @@ namespace Unity.Pipeline.Editor.Commands.Scripts
             "Provide exactly one of 'type' or 'script'. " +
             "If the type isn't compiled yet, returns a recoverable error: " + CommandNames.ScriptRecompile + ", poll " + CommandNames.ScriptRecompileStatus + ", then retry.",
             Tags = new[] { "scripts" },
-            Effect = CommandEffect.Additive)]
+            Effect = CommandEffect.Additive, Revertible = true)]
         internal static ExitCode Attach(CommandContext cmd,
             [CliArg("target", "Reference to the GameObject to add the component to (globalId/path/guid/instanceId/hierarchyPath).", Required = true)] ObjectRef target,
             [CliArg("type", "Component type name to add, e.g. PlayerController or Game.Player.PlayerController. Must already be compiled. Mutually exclusive with 'script'.")] string type = null,
@@ -75,7 +60,6 @@ namespace Unity.Pipeline.Editor.Commands.Scripts
 
             using (new AuthoringUndoScope($"Attach {componentType.Name}"))
             {
-                // Undo.AddComponent registers the add for undo and returns the new component.
                 var component = Undo.AddComponent(go, componentType);
                 if (component == null)
                     return Fail(cmd, ExitCode.Failed,

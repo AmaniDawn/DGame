@@ -1,7 +1,6 @@
 #if UNITY_6000_3_OR_NEWER && MPPM_AVAILABLE
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Reflection;
 
 namespace Unity.Pipeline.Editor.Commands
@@ -120,7 +119,7 @@ namespace Unity.Pipeline.Editor.Commands
             var property = instance.GetType().GetProperty("Tags", InstanceFlags);
             var value = property?.GetValue(instance);
             if (value is IEnumerable<string> tags)
-                return tags.ToList();
+                return new List<string>(tags);
 
             return new List<string>();
         }

@@ -5,10 +5,6 @@ using UnityEngine;
 
 namespace Unity.Pipeline.Editor.Commands.ProjectSettings
 {
-    /// <summary>
-    /// Get/set the project Time settings (CLI-202): fixed timestep, maximum allowed timestep, and the
-    /// time scale.
-    /// </summary>
     static class TimeSettingsCommands
     {
         const string Domain = "time";
@@ -17,7 +13,7 @@ namespace Unity.Pipeline.Editor.Commands.ProjectSettings
         [CliGroupCommand(Group, "Read Time settings (fixed-delta-time, maximum-delta-time, time-scale).", MainThreadRequired = true, Tags = new[] { "settings/time" }, Effect = CommandEffect.ReadOnly)]
         internal static ExitCode Get(CommandContext cmd) => ProjectSettingsCommand.Get(cmd, Domain, Read);
 
-        [CliGroupCommand(Group, "Change Time settings. Requires confirm=true; use dry-run to preview. Not undoable via Ctrl+Z.", MainThreadRequired = true, Tags = new[] { "settings/time" }, Effect = CommandEffect.Destructive)]
+        [CliGroupCommand(Group, "Change Time settings. Requires confirm=true; use dry-run to preview. Not undoable via Ctrl+Z. Not saved to disk until the project is saved.", MainThreadRequired = true, Tags = new[] { "settings/time" }, Effect = CommandEffect.Destructive)]
         internal static ExitCode Set(CommandContext cmd,
             [CliArg("settings", "Fields to change; omitted fields are left unchanged.")] TimeSettingsInput settings = null,
             [CliArg("confirm", "Apply the change. Without it the call is refused.")] bool confirm = false,
@@ -38,17 +34,14 @@ namespace Unity.Pipeline.Editor.Commands.ProjectSettings
             if (changes.Count == 0)
                 return ProjectSettingsCommand.NoChanges(cmd, Domain, Read);
 
-            var planText = "Set time settings: " + string.Join("; ", changes);
-
             void Apply()
             {
                 if (settings.FixedDeltaTime.HasValue) Time.fixedDeltaTime = settings.FixedDeltaTime.Value;
                 if (settings.MaximumDeltaTime.HasValue) Time.maximumDeltaTime = settings.MaximumDeltaTime.Value;
                 if (settings.TimeScale.HasValue) Time.timeScale = settings.TimeScale.Value;
-                AssetDatabase.SaveAssets();
             }
 
-            return ProjectSettingsCommand.Apply(cmd, Domain, confirm, dryRun, settings, () => planText, Apply, Read);
+            return ProjectSettingsCommand.Apply(cmd, Domain, confirm, dryRun, settings, "Set time settings", changes, Apply, Read);
         }
 
         static Dictionary<string, object> Read() => new Dictionary<string, object>

@@ -11,6 +11,8 @@ namespace Unity.Pipeline.Editor.Commands
         public string Type;
         public string Controller;
         public string RunMode;
+        public string Role;
+        public int Index;
     }
 
     internal sealed class MppmPlayer

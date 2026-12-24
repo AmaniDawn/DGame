@@ -6,11 +6,6 @@ using Unity.Pipeline.Commands;
 
 namespace Unity.Pipeline.Editor.Commands.Build
 {
-    /// <summary>
-    /// One entry of <c>list_build_targets</c> (CLI-204): a <c>BuildTarget</c> enum value with the
-    /// information an agent needs to choose a valid target without guessing — its group and whether the
-    /// platform's build support is actually installed in this editor.
-    /// </summary>
     [Serializable]
     class BuildTargetInfo
     {
@@ -36,12 +31,6 @@ namespace Unity.Pipeline.Editor.Commands.Build
         [JsonProperty("enabled")] public bool Enabled { get; set; }
     }
 
-    /// <summary>
-    /// Result of <c>get_build_settings</c> (CLI-204): the current build configuration read from
-    /// <c>EditorUserBuildSettings</c> / <c>EditorBuildSettings</c> plus the active target's IL2CPP code
-    /// generation mode. Scene-list management lives in <c>add_scene_to_build</c> /
-    /// <c>remove_scene_from_build</c> (CLI-189); this only reports the list.
-    /// </summary>
     [Serializable]
     class BuildSettingsResult
     {
@@ -60,9 +49,7 @@ namespace Unity.Pipeline.Editor.Commands.Build
     }
 
     /// <summary>
-    /// Mutable build-settings fields for <c>set_build_settings</c> (CLI-204). Every field is nullable;
-    /// only the ones the caller supplies are changed. Note that <see cref="AllowDebugging"/> and
-    /// <see cref="ConnectWithProfiler"/> only take effect when <see cref="DevelopmentBuild"/> is also on.
+    /// <see cref="AllowDebugging"/> and <see cref="ConnectWithProfiler"/> take effect only with <see cref="DevelopmentBuild"/>.
     /// </summary>
     class SetBuildSettingsInput : IStructuredCommandInput
     {
@@ -85,12 +72,6 @@ namespace Unity.Pipeline.Editor.Commands.Build
         public string Il2CppCodeGeneration { get; set; }
     }
 
-    /// <summary>
-    /// Result of <c>set_build_settings</c> (CLI-204): the fields that were actually changed
-    /// (<see cref="Applied"/>) versus the supplied fields that already had the requested value
-    /// (<see cref="Skipped"/>). A dry run reports the same <see cref="Applied"/> set it <em>would</em>
-    /// write, without changing anything.
-    /// </summary>
     [Serializable]
     class SetBuildSettingsResult
     {
@@ -117,10 +98,7 @@ namespace Unity.Pipeline.Editor.Commands.Build
     }
 
     /// <summary>
-    /// One platform a Build Profile can target, projected for <c>list_build_platforms</c> (AUTHAPI-82).
-    /// Platforms are not one-to-one with <c>BuildTarget</c>: Meta Quest, Android XR and Android all report
-    /// <c>BuildTarget.Android</c>, with the first two flagged <see cref="IsDerived"/>. Pass <see cref="Id"/>
-    /// (or an exact <see cref="DisplayName"/>) to <c>create_build_profile</c> to select one unambiguously.
+    /// Several platforms share <c>BuildTarget.Android</c>, so select one by <see cref="Id"/>.
     /// </summary>
     [Serializable]
     class BuildPlatformInfo
@@ -144,11 +122,6 @@ namespace Unity.Pipeline.Editor.Commands.Build
         [JsonProperty("isDerived")] public bool IsDerived { get; set; }
     }
 
-    /// <summary>
-    /// Result of <c>create_build_profile</c> (AUTHAPI-82). A dry run reports the <see cref="AssetPath"/> and
-    /// <see cref="Platform"/> it validated without writing anything, so <see cref="Profile"/> is only present
-    /// once the asset exists.
-    /// </summary>
     [Serializable]
     class CreateBuildProfileResult
     {
@@ -167,12 +140,6 @@ namespace Unity.Pipeline.Editor.Commands.Build
         [JsonProperty("activated")] public bool Activated { get; set; }
     }
 
-    /// <summary>
-    /// Result of <c>edit_build_profile</c> (AUTHAPI-82), shaped like <see cref="SetBuildSettingsResult"/>:
-    /// the settings that changed (<see cref="Applied"/>, new values) versus the supplied settings already at
-    /// the requested value (<see cref="Skipped"/>, current values). A dry run reports the same
-    /// <see cref="Applied"/> set it <em>would</em> write, without changing anything.
-    /// </summary>
     [Serializable]
     class EditBuildProfileResult
     {
@@ -189,6 +156,21 @@ namespace Unity.Pipeline.Editor.Commands.Build
 
         /// <summary>Setting name → current value, for supplied settings that already matched (no-ops).</summary>
         [JsonProperty("skipped")] public Dictionary<string, object> Skipped { get; set; } = new Dictionary<string, object>();
+    }
+
+    [Serializable]
+    class ActivateBuildProfileResult
+    {
+        [JsonProperty("dryRun")] public bool DryRun { get; set; }
+
+        /// <summary>Project-relative path of the profile.</summary>
+        [JsonProperty("assetPath")] public string AssetPath { get; set; }
+
+        /// <summary>The profile after the command (before it, on a dry run).</summary>
+        [JsonProperty("profile")] public BuildProfileInfo Profile { get; set; }
+
+        /// <summary>Whether this call made the profile active: false on a dry run, and when it already was.</summary>
+        [JsonProperty("activated")] public bool Activated { get; set; }
     }
 
     /// <summary>One output file produced by the build (a row of <c>BuildReport.GetFiles()</c>).</summary>
@@ -262,13 +244,6 @@ namespace Unity.Pipeline.Editor.Commands.Build
         }
     }
 
-    /// <summary>
-    /// Full <c>build_status</c> result for a finished build (CLI-204) — a JSON-friendly projection of
-    /// <c>UnityEditor.Build.Reporting.BuildReport</c>. Optional collections are omitted when null
-    /// (<see cref="NullValueHandling"/>), so a failed build can carry errors/steps without empty
-    /// file/asset arrays. Transient states (queued/building/idle/dry-run) are reported as small,
-    /// purpose-built payloads, not this type.
-    /// </summary>
     [Serializable]
     class BuildReportResult
     {
@@ -277,6 +252,9 @@ namespace Unity.Pipeline.Editor.Commands.Build
 
         /// <summary>"Succeeded" | "Failed" | "Cancelled" | "Unknown".</summary>
         [JsonProperty("result")] public string Result { get; set; }
+
+        /// <summary>True unless <see cref="Result"/> is "Succeeded".</summary>
+        [JsonProperty("failed")] public bool Failed => Result != "Succeeded";
 
         [JsonProperty("platform")] public string Platform { get; set; }
         [JsonProperty("outputPath")] public string OutputPath { get; set; }
@@ -295,13 +273,14 @@ namespace Unity.Pipeline.Editor.Commands.Build
 
         [JsonProperty("errors")] public List<BuildIssue> Errors { get; set; } = new List<BuildIssue>();
         [JsonProperty("warnings")] public List<BuildIssue> Warnings { get; set; } = new List<BuildIssue>();
+
+        /// <summary>
+        /// Absolute path of the file holding the full report. Set on the summary <c>build status</c>
+        /// returns, which leaves out files, packedAssets and buildSteps; omitted from the report itself.
+        /// </summary>
+        [JsonProperty("reportPath", NullValueHandling = NullValueHandling.Ignore)] public string ReportPath { get; set; }
     }
 
-    /// <summary>
-    /// A single build error/warning with best-effort file/line parsed from the message content.
-    /// Retained from the original <c>build</c> stub (CLI-127): it is the shared parser used to extract a
-    /// source location from a raw build-step message and is exercised directly by the test suite.
-    /// </summary>
     [Serializable]
     class BuildMessage
     {

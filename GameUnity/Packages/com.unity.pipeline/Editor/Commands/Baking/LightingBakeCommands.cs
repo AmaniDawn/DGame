@@ -12,21 +12,7 @@ using Unity.Scripting.LifecycleManagement;
 namespace Unity.Pipeline.Editor.Commands.Baking
 {
     /// <summary>
-    /// CLI-215 Group A — Lightmapping bake commands. Trigger an async lightmap bake of the open
-    /// scene(s), poll its status, cancel it, clear baked data, and read/configure the active
-    /// <see cref="LightingSettings"/>.
-    ///
-    /// Why async (trigger-then-poll, mirroring <see cref="BuildCommand"/>): a full lightmap bake runs
-    /// for seconds-to-minutes. <see cref="Lightmapping.BakeAsync"/> kicks the bake off and returns
-    /// immediately; <c>lighting bake</c> therefore writes <c>{ status: "baking", bakeId }</c> right
-    /// away and the caller polls <c>lighting_bake_status</c> until it reports <c>completed</c>.
-    ///
-    /// In-flight state is held in static fields and is domain-reload aware: a bake can survive (or
-    /// resume across) a domain reload, so on reload <see cref="OnReload"/> reconciles our recorded
-    /// state against the live <see cref="Lightmapping.isRunning"/> flag and a small status file under
-    /// Temp/ (which persists across the reload, mirroring RecompileCommand). Completion is detected via
-    /// the <see cref="Lightmapping.bakeCompleted"/> callback and, defensively, by polling
-    /// <see cref="Lightmapping.isRunning"/> flipping false in <see cref="EditorApplication.update"/>.
+    /// In-flight bake state survives domain reloads through a Temp/ status file reconciled in <see cref="OnReload"/>.
     /// </summary>
     [InitializeOnLoad]
 #if UNITY_6000_5_OR_NEWER
@@ -478,7 +464,7 @@ namespace Unity.Pipeline.Editor.Commands.Baking
                         if (!dryRun) ls.directionalityMode = (LightmapsMode)1;
                         return true;
                     }
-                    throw new ArgumentException(
+                    throw new InvalidUsageException(
                         $"Value '{modeStr}' is not valid for directionalMode. Valid: NonDirectional, Directional.");
                 case "ao":
                     if (!dryRun) ls.ao = value.Value<bool>();
@@ -500,14 +486,14 @@ namespace Unity.Pipeline.Editor.Commands.Baking
             {
                 var iv = value.Value<int>();
                 if (!Enum.IsDefined(typeof(TEnum), iv))
-                    throw new ArgumentException($"Value '{iv}' is not valid for {typeof(TEnum).Name}.");
+                    throw new InvalidUsageException($"Value '{iv}' is not valid for {typeof(TEnum).Name}.");
                 if (!dryRun) assign((TEnum)Enum.ToObject(typeof(TEnum), iv));
                 return true;
             }
 
             var name = value.Value<string>();
             if (!Enum.TryParse<TEnum>(name, ignoreCase: true, out var parsed))
-                throw new ArgumentException(
+                throw new InvalidUsageException(
                     $"Value '{name}' is not valid for {typeof(TEnum).Name}. Valid: {string.Join(", ", Enum.GetNames(typeof(TEnum)))}.");
             if (!dryRun) assign(parsed);
             return true;
@@ -577,7 +563,7 @@ namespace Unity.Pipeline.Editor.Commands.Baking
             }
             catch (Exception ex)
             {
-                Debug.LogError($"[LightingBake] Failed to write status file: {ex.Message}");
+                PipelineLog.Warning($"[LightingBake] Failed to write status file: {ex.Message}");
             }
         }
     }
@@ -610,7 +596,6 @@ namespace Unity.Pipeline.Editor.Commands.Baking
         public long StartedUtcTicks { get; set; }
     }
 
-    /// <summary>Post-bake lightmap statistics (CLI-215 acceptance: lightmapCount &gt;= 1, bakeTimeMs &gt; 0).</summary>
     [Serializable]
     class LightingBakeStats
     {

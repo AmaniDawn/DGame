@@ -14,20 +14,8 @@ using Unity.Scripting.LifecycleManagement;
 namespace Unity.Pipeline.Editor.Commands
 {
     /// <summary>
-    /// Server-side condition waiting (AUTHAPI-25): <c>wait_for</c> blocks until a runtime/editor
-    /// member condition holds — evaluated per editor frame on the main thread — then optionally acts
-    /// in that same frame (<c>on-met.capture</c>/<c>pause</c>). This replaces the dominant agent
-    /// anti-pattern of client-side polling loops (read a value via eval, sleep in the client, repeat),
-    /// which is slow and can miss short-lived states across client round-trips.
-    ///
-    /// The wait runs off the main thread (<c>MainThreadRequired = false</c>) and marshals each poll
-    /// onto the main thread via the server dispatcher between sleeps, so the editor itself never
-    /// freezes. BUT a synchronous wait holds the exec gate for its whole duration: <c>/api/exec</c>
-    /// serializes commands, so every other command — including one whose effect the condition is
-    /// waiting for — queues behind it until it resolves (a self-deadlock that only breaks at the
-    /// timeout). Synchronous waits are therefore only for SHORT, self-contained conditions; pass
-    /// <c>async=true</c> for anything else to get a <c>wait-id</c> back immediately and poll
-    /// <c>wait_status</c> / cancel with <c>wait_cancel</c> while other commands keep executing.
+    /// A synchronous wait holds the exec gate, so a command it waits on queues behind it until the timeout;
+    /// use <c>async=true</c> for anything but short, self-contained conditions.
     /// </summary>
 #if UNITY_6000_5_OR_NEWER
     [NoAutoStaticsCleanup]
@@ -85,7 +73,7 @@ namespace Unity.Pipeline.Editor.Commands
 
         /// <summary>
         /// Runs a <c>job wait</c>: registers it and, unless <paramref name="async"/>, polls it until it
-        /// resolves. Throws <see cref="ArgumentException"/> for an invalid condition or interval, and
+        /// resolves. Throws <see cref="InvalidUsageException"/> for an invalid condition or interval, and
         /// <see cref="InvalidOperationException"/> when the concurrency cap is reached.
         /// </summary>
         internal static WaitResult RunWait(WaitConditionInput condition, double timeoutInSeconds = 30,
@@ -94,12 +82,12 @@ namespace Unity.Pipeline.Editor.Commands
         {
             var validationError = ValidateCondition(condition);
             if (validationError != null)
-                throw new ArgumentException(validationError);
+                throw new InvalidUsageException(validationError);
 
             if (double.IsNaN(timeoutInSeconds))
-                throw new ArgumentException("timeout must be a number of seconds (0-600).");
+                throw new InvalidUsageException("timeout must be a number of seconds (0-600).");
             if (double.IsNaN(pollIntervalMs) || double.IsInfinity(pollIntervalMs))
-                throw new ArgumentException($"poll-interval-ms must be a finite number of milliseconds ({MinPollIntervalMs}-{MaxPollIntervalMs}).");
+                throw new InvalidUsageException($"poll-interval-ms must be a finite number of milliseconds ({MinPollIntervalMs}-{MaxPollIntervalMs}).");
 
             var requested = PipelineTimeout.FromSeconds(timeoutInSeconds);
             var timeout = async ? requested : PipelineTimeout.StopBefore(requested);
@@ -420,13 +408,13 @@ namespace Unity.Pipeline.Editor.Commands
         {
             var view = (capture.View ?? "game").Trim().ToLowerInvariant();
             if (view != "game" && view != "scene")
-                throw new ArgumentException(
+                throw new InvalidUsageException(
                     $"Unknown view '{capture.View}' for on-met.capture. Use 'game' or 'scene'.");
             var width = capture.Width <= 0 ? 1280 : capture.Width;
             var height = capture.Height <= 0 ? 720 : capture.Height;
             var source = string.IsNullOrWhiteSpace(capture.Source) ? "camera" : capture.Source.Trim().ToLowerInvariant();
             if (source != "camera" && source != "screen")
-                throw new ArgumentException(
+                throw new InvalidUsageException(
                     $"Unknown source '{capture.Source}' for on-met.capture. Use 'camera' or 'screen'.");
 
             CaptureResult result = view == "scene"

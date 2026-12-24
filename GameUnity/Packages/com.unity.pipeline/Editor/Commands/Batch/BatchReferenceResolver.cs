@@ -1,32 +1,19 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using Newtonsoft.Json.Linq;
+using Unity.Pipeline.Commands;
 
 namespace Unity.Pipeline.Editor.Commands.Batch
 {
     /// <summary>
-    /// Resolves cross-operation result references in a batch operation's parameters (AUTHAPI-27).
-    ///
-    /// A string value that begins with a single <c>'$'</c> is a reference of the form
-    /// <c>"$&lt;selector&gt;"</c> or <c>"$&lt;selector&gt;.&lt;jsonPath&gt;"</c>, where
-    /// <c>&lt;selector&gt;</c> names an earlier operation by its <c>id</c> or its 0-based index and
-    /// <c>&lt;jsonPath&gt;</c> is a Newtonsoft SelectToken path into that op's result
-    /// (e.g. <c>"$0.instanceId"</c>, <c>"$createHead.components[0].instanceId"</c>). A leading
-    /// <c>"$$"</c> escapes a literal <c>'$'</c>. References are backward-only: a selector must resolve
-    /// to an operation strictly before the current one.
-    ///
-    /// References are resolved as WHOLE values (the entire string must be the reference), and the
-    /// substituted JSON token preserves its type — so a numeric <c>instanceId</c> stays a number and
-    /// deserializes into the target parameter (e.g. an <c>ObjectRef</c>) exactly as a literal would.
-    /// The walk recurses through nested objects and arrays, so a reference can appear anywhere in the
-    /// parameter tree.
+    /// Replaces whole-value <c>"$&lt;id-or-index&gt;.&lt;jsonPath&gt;"</c> references to earlier operations' results,
+    /// keeping the JSON token type; <c>"$$"</c> escapes a literal <c>'$'</c>.
     /// </summary>
     internal static class BatchReferenceResolver
     {
         /// <summary>
         /// Validate the reference topology of <paramref name="parameters"/> without substituting any
-        /// values (used by dry run). Throws <see cref="ArgumentException"/> on an unknown selector,
+        /// values (used by dry run). Throws <see cref="InvalidUsageException"/> on an unknown selector,
         /// a forward/self reference, or a malformed reference.
         /// </summary>
         public static void Validate(JToken parameters, int currentIndex,
@@ -42,7 +29,7 @@ namespace Unity.Pipeline.Editor.Commands.Batch
         /// <summary>
         /// Return a copy of <paramref name="parameters"/> with every reference replaced by the
         /// referenced value from <paramref name="resultsByIndex"/>. Throws
-        /// <see cref="ArgumentException"/> on an unknown selector, a forward/self reference, a
+        /// <see cref="InvalidUsageException"/> on an unknown selector, a forward/self reference, a
         /// reference whose path does not resolve, or a reference into an operation that failed, was
         /// skipped, or returned no result (per-op outcomes come from <paramref name="outcomes"/>).
         /// The input token is not mutated.
@@ -68,7 +55,7 @@ namespace Unity.Pipeline.Editor.Commands.Batch
             switch (node.Type)
             {
                 case JTokenType.Object:
-                    foreach (var prop in ((JObject)node).Properties().ToList())
+                    foreach (var prop in new List<JProperty>(((JObject)node).Properties()))
                     {
                         var replaced = Walk(prop.Value, currentIndex, operations, idToIndex, resultsByIndex, outcomes);
                         if (!ReferenceEquals(replaced, prop.Value))
@@ -110,17 +97,17 @@ namespace Unity.Pipeline.Editor.Commands.Batch
             var path = dot < 0 ? null : rest.Substring(dot + 1);
 
             if (string.IsNullOrEmpty(selector))
-                throw new ArgumentException(
+                throw new InvalidUsageException(
                     $"Invalid reference '{s}': missing operation selector after '$'. " +
                     "Use \"$<id-or-index>.<field>\", or \"$$\" for a literal '$'.");
 
             var targetIndex = ResolveSelector(selector, operations, idToIndex);
             if (targetIndex < 0)
-                throw new ArgumentException(
+                throw new InvalidUsageException(
                     $"Reference '{s}' points to unknown operation '{selector}'. " +
                     "A reference must name an earlier operation by its id or 0-based index.");
             if (targetIndex >= currentIndex)
-                throw new ArgumentException(
+                throw new InvalidUsageException(
                     $"Reference '{s}' is a forward reference to operation '{selector}' (index {targetIndex}); " +
                     "only backward references to earlier operations are allowed.");
 
@@ -138,7 +125,7 @@ namespace Unity.Pipeline.Editor.Commands.Batch
             if (outcome != null && !outcome.Success)
             {
                 var reason = outcome.Skipped == true ? "was skipped" : "failed";
-                throw new ArgumentException(
+                throw new InvalidUsageException(
                     $"Reference '{s}' cannot be resolved: operation '{selector}' {reason}; " +
                     "its result cannot be referenced.");
             }
@@ -147,12 +134,12 @@ namespace Unity.Pipeline.Editor.Commands.Batch
             // result, or a result that could not be captured as a token).
             var opResult = resultsByIndex[targetIndex];
             if (opResult == null || opResult.Type == JTokenType.Null)
-                throw new ArgumentException(
+                throw new InvalidUsageException(
                     $"Reference '{s}' cannot be resolved: operation '{selector}' returned no result.");
 
             var picked = string.IsNullOrEmpty(path) ? opResult : opResult.SelectToken(path);
             if (picked == null)
-                throw new ArgumentException(
+                throw new InvalidUsageException(
                     $"Reference '{s}' did not resolve: operation '{selector}' result has no field '{path}'.");
 
             return picked.DeepClone();

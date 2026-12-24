@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Threading.Tasks;
 using Newtonsoft.Json.Linq;
 using Unity.Pipeline.Commands;
@@ -77,15 +76,21 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
 
                 // Exclusion is output-only, so the cached aggregate serves every exclude list.
                 var excludeNames = MarkerFilter.Parse(exclude);
-                var kept = aggregate.Aggregator.Markers
-                    .Select(p => new { id = p.Key, stats = p.Value, name = NameOf(aggregate, p.Key) })
-                    .Where(m => !excludeNames.Contains(m.name))
-                    .ToList();
-                var matched = aggregate.Names.Values
-                    .Where(n => excludeNames.Contains(n))
-                    .Distinct()
-                    .OrderBy(n => n, StringComparer.Ordinal)
-                    .ToList();
+                var kept = new List<(int id, MarkerStats stats, string name)>();
+                foreach (var p in aggregate.Aggregator.Markers)
+                {
+                    var markerName = NameOf(aggregate, p.Key);
+                    if (!excludeNames.Contains(markerName))
+                        kept.Add((p.Key, p.Value, markerName));
+                }
+                var matched = new List<string>();
+                var matchedSeen = new HashSet<string>();
+                foreach (var n in aggregate.Names.Values)
+                {
+                    if (excludeNames.Contains(n) && matchedSeen.Add(n))
+                        matched.Add(n);
+                }
+                matched.Sort(StringComparer.Ordinal);
                 if (matched.Count > 0)
                     cmd.Log.Info($"Excluded {matched.Count} markers: {string.Join(", ", matched)}.");
 
@@ -93,18 +98,21 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
                 foreach (var m in kept)
                     selfShareNs += m.stats.SelfNs;
 
-                var candidates = kept
-                    .Where(m => string.IsNullOrEmpty(filter) || m.name.IndexOf(filter, StringComparison.OrdinalIgnoreCase) >= 0);
-
-                IOrderedEnumerable<(int id, MarkerStats stats, string name)> ordered;
-                var typed = candidates.Select(m => (m.id, m.stats, m.name));
-                switch (sortBy)
+                var ordered = new List<(int index, (int id, MarkerStats stats, string name) marker)>();
+                foreach (var m in kept)
                 {
-                    case MarkerSort.Total: ordered = typed.OrderByDescending(m => m.stats.TotalNs); break;
-                    case MarkerSort.Gc: ordered = typed.OrderByDescending(m => m.stats.GcBytes); break;
-                    case MarkerSort.Calls: ordered = typed.OrderByDescending(m => m.stats.Calls); break;
-                    default: ordered = typed.OrderByDescending(m => m.stats.SelfNs); break;
+                    if (string.IsNullOrEmpty(filter) || m.name.IndexOf(filter, StringComparison.OrdinalIgnoreCase) >= 0)
+                        ordered.Add((ordered.Count, m));
                 }
+
+                ordered.Sort((a, b) =>
+                {
+                    var byKey = CompareDescending(sortBy, a.marker.stats, b.marker.stats);
+                    if (byKey != 0)
+                        return byKey;
+                    var byName = string.CompareOrdinal(a.marker.name, b.marker.name);
+                    return byName != 0 ? byName : a.index.CompareTo(b.index);
+                });
 
                 var threadNames = new Dictionary<(int, int), string>();
                 string ThreadName(int frame, int threadIndex)
@@ -117,8 +125,10 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
                     return threadLabel;
                 }
 
-                foreach (var marker in ordered.ThenBy(m => m.name, StringComparer.Ordinal).Take(Math.Max(0, limit)))
+                var count = Math.Min(ordered.Count, Math.Max(0, limit));
+                for (var i = 0; i < count; i++)
                 {
+                    var marker = ordered[i].marker;
                     cmd.Result.WriteRecord(Describe(aggregate, marker.id, marker.stats, marker.name, analyzed,
                         selfShareNs == 0 ? 0 : Math.Round(100.0 * marker.stats.SelfNs / selfShareNs, 3), ThreadName));
                 }
@@ -132,6 +142,17 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
             }
         }
 
+        static int CompareDescending(MarkerSort sortBy, MarkerStats a, MarkerStats b)
+        {
+            switch (sortBy)
+            {
+                case MarkerSort.Total: return b.TotalNs.CompareTo(a.TotalNs);
+                case MarkerSort.Gc: return b.GcBytes.CompareTo(a.GcBytes);
+                case MarkerSort.Calls: return b.Calls.CompareTo(a.Calls);
+                default: return b.SelfNs.CompareTo(a.SelfNs);
+            }
+        }
+
         static string NameOf(MarkerAggregate aggregate, int id)
         {
             return aggregate.Names.TryGetValue(id, out var name) ? name : $"marker#{id}";
@@ -140,7 +161,13 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
         static JObject Describe(MarkerAggregate aggregate, int id, MarkerStats m, string name, int analyzed, double selfPercent, Func<int, int, string> threadName)
         {
             aggregate.Categories.TryGetValue(id, out var category);
-            var gcSorted = m.FrameGcBytes.Select(v => (double)v).OrderBy(v => v).ToList();
+            var gcSorted = new List<double>(m.FrameGcBytes.Count);
+            var gcSum = 0.0;
+            foreach (var v in m.FrameGcBytes)
+                gcSorted.Add(v);
+            gcSorted.Sort();
+            foreach (var v in gcSorted)
+                gcSum += v;
             var json = MarkerDescriptions.Annotate(new
             {
                 name,
@@ -153,7 +180,7 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
                 gcAllocBytes = new
                 {
                     sum = (long)m.GcBytes,
-                    mean = gcSorted.Count == 0 ? 0 : Math.Round(gcSorted.Average(), 1),
+                    mean = gcSorted.Count == 0 ? 0 : Math.Round(gcSum / gcSorted.Count, 1),
                     max = gcSorted.Count == 0 ? 0 : (long)gcSorted[gcSorted.Count - 1]
                 },
                 heaviest = new
@@ -182,8 +209,13 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
         /// <summary>Statistics over the frames a marker is present in, plus its cost spread over every analyzed frame.</summary>
         static Dictionary<string, object> TimeStats(List<ulong> perFrameNs, int analyzed, int? maxFrame)
         {
-            var ms = perFrameNs.Select(v => v * NsToMs).OrderBy(v => v).ToList();
-            var sum = ms.Sum();
+            var ms = new List<double>(perFrameNs.Count);
+            foreach (var v in perFrameNs)
+                ms.Add(v * NsToMs);
+            ms.Sort();
+            var sum = 0.0;
+            foreach (var v in ms)
+                sum += v;
             var result = new Dictionary<string, object>
             {
                 ["sum"] = Math.Round(sum, 3),

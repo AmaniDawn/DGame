@@ -81,6 +81,18 @@ namespace Unity.Pipeline
         /// <summary>What an eval recorded about itself for analytics; null for any other command.</summary>
         internal EvalAnalyticsDetails EvalDetails { get; }
 
+        /// <summary>The request the command ran for; null on a transaction.</summary>
+        internal CommandRequest Request { get; }
+
+        /// <summary>How the command ended. Meaningless when <see cref="Command"/> is null.</summary>
+        internal ProtocolExitCode Result { get; }
+
+        /// <summary>
+        /// Whether the command started: false for one that timed out or was cancelled while it
+        /// waited for its turn, and on a transaction.
+        /// </summary>
+        internal bool Started { get; }
+
         /// <summary>Create an info describing one finished interaction.</summary>
         /// <param name="requestJson">Raw request JSON, or null when there is no transaction.</param>
         /// <param name="responseJson">Raw response JSON, or null alongside a null request.</param>
@@ -90,14 +102,19 @@ namespace Unity.Pipeline
         /// <param name="parameters">The parameters the command was invoked with, or null.</param>
         public CommandExecutionInfo(string requestJson, string responseJson, CommandInfo command,
             bool success, long durationMs, IReadOnlyDictionary<string, object> parameters = null)
-            : this(requestJson, responseJson, command, success, durationMs, parameters, 0, null, null, null, null, null, null)
+            : this(requestJson, responseJson, command, success, durationMs, parameters, 0, null, null, null, null, null, null,
+                null, default, false)
         {
         }
 
         CommandExecutionInfo(string requestJson, string responseJson, CommandInfo command, bool success,
             long durationMs, IReadOnlyDictionary<string, object> parameters, long commandId, string clientSource,
-            string clientName, string caller, string skill, string failureKind, EvalAnalyticsDetails evalDetails)
+            string clientName, string caller, string skill, string failureKind, EvalAnalyticsDetails evalDetails,
+            CommandRequest request, ProtocolExitCode result, bool started)
         {
+            Request = request;
+            Result = result;
+            Started = started;
             RequestJson = requestJson;
             ResponseJson = responseJson;
             Command = command;
@@ -122,21 +139,30 @@ namespace Unity.Pipeline
             string responseJson)
         {
             return new CommandExecutionInfo(requestJson, responseJson, null, false, 0, null,
-                request?.CommandId ?? 0, request?.ClientSource, request?.ClientName, request?.Caller, request?.Skill, null, null);
+                request?.CommandId ?? 0, request?.ClientSource, request?.ClientName, request?.Caller, request?.Skill, null, null,
+                null, default, false);
         }
 
         /// <summary>
-        /// A command that ran for <paramref name="request"/>, once it ended: an execution with no
-        /// transaction, with the arguments it was bound to and the request's caller context.
+        /// A command executed for <paramref name="request"/>, once it ended with <paramref name="result"/>:
+        /// an execution with no transaction, with the arguments it was bound to and the request's
+        /// caller context.
         /// </summary>
         internal static CommandExecutionInfo ForExecution(CommandRequest request, CommandInfo command,
-            IReadOnlyDictionary<string, object> parameters, bool success, long durationMs, string failureKind = null,
-            EvalAnalyticsDetails evalDetails = null)
+            IReadOnlyDictionary<string, object> parameters, ProtocolExitCode result, long durationMs, string failureKind = null,
+            EvalAnalyticsDetails evalDetails = null, bool started = true)
         {
             var requester = request?.Requester ?? default;
-            return new CommandExecutionInfo(null, null, command, success, durationMs, parameters,
+            return new CommandExecutionInfo(null, null, command, result == ProtocolExitCode.Success, durationMs, parameters,
                 requester.InvocationId ?? 0, requester.Source, requester.Name, requester.Caller, requester.Skill,
-                failureKind, evalDetails);
+                failureKind, evalDetails, request, result, started);
+        }
+
+        /// <summary>This info with no <see cref="Request"/>, so it holds none of the request's output.</summary>
+        internal CommandExecutionInfo WithoutRequest()
+        {
+            return new CommandExecutionInfo(RequestJson, ResponseJson, Command, Success, DurationMs, Parameters, CommandId,
+                ClientSource, ClientName, Caller, Skill, FailureKind, EvalDetails, null, Result, Started);
         }
 
         /// <summary>

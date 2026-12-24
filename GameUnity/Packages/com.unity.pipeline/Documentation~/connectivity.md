@@ -1,76 +1,74 @@
+---
+uid: connectivity
+---
 # Connectivity
 
 How a client reaches a running Unity instance: the loopback-only HTTP servers, their port ranges, the port descriptor file used for discovery, and the bearer-token authentication every request must carry.
 
-The rest of this page covers the implementation. If you just want to connect, start with the two sections below.
+For information about how to connect to the Editor or a development Player, refer to [Connect to Unity from the command line](connect-to-unity.md).
 
-## Connecting to a running Editor
+## Choosing the Editor: use `--project-path`
 
-Connections go through the `unity` CLI. Run `unity command` with no group or command name to connect to a Unity instance and list its command groups:
+**Name the project: pass `--project-path`, or run `unity` from inside the project folder.** This is the recommended way to connect, for people, scripts and agents alike:
+
+- **Unambiguous.** A project folder holds one Editor at a time, so no other option is needed.
+- **Fast.** The CLI reads the Editor's port and token from the project's [descriptor](#port-descriptor-file) directly, without looking through the running processes.
+- **Works for every Editor**, including [Multiplayer Play Mode clones](#multiple-instances-multiplayer-play-mode), each of which is its own project under `<mainProject>/Library/VP/<vpId>`.
+
+The CLI remembers the project each working directory last reached. A later call from the same folder without `--project-path` goes straight to that project's Editor while it is running, and searches the running Editors again once it has closed.
+
+## Pins: `--port`, `--pid` and `--instance`
+
+The pins pick an Editor without naming its project. They are a convenience, mostly for one-off use when you already know a port or a process ID.
+
+| Pin | Selects the Editor |
+|---|---|
+| `--port <number>` | Whose Pipeline server listens on this port |
+| `--pid <number>` | Running as this process ID |
+| `--instance <name>` | With this Multiplayer Play Mode instance name (`Player 2`) or `vpId` |
+
+Each pin works on its own; when you give several, they must all name the same Editor.
+
+Without `--project-path`, the CLI has to search every running Editor for the one a pin names, unless you run it from inside that Editor's project folder:
+
+- **Unity 6 (6000.x):** a scan of every running process, which adds a second or more to every call. The CLI warns about it on stderr.
+- **Unity 7 and later:** the Editors answer the search directly, so there is no scan.
+
+Beside `--project-path`, a pin never needs a scan. It then chooses among the project's main Editor and its clones, which is the practical use of `--instance`:
 
 ```bash
-# Auto-discover a Unity instance from the current directory and list its command groups
-unity command
-
-# Connect to a specific project
-unity command --project-path /path/to/your/unity/project
+unity command --project-path /path/to/project --instance "Player 2" editor status
 ```
 
-Once connected, run a command by its group and name, e.g. `unity command editor status`. `unity command <group>` lists the commands in a group.
-
-### Starting and stopping the Editor server
-
-The Editor server starts with the Editor unless **Auto Start** is off in **Project Settings > Pipeline > Editor**. To start or stop it by hand:
-
-- **Window > Pipeline > Start Server** and **Stop Server**. Only the one that applies is enabled.
-- The main toolbar's **Pipeline Server** toggle (Unity 6.3 and later). A green dot means the server is running and a red dot means it is stopped; the tooltip shows the port. Click it to start or stop the server. If it isn't on the toolbar, add it from the toolbar's element picker, where it is listed as **Pipeline/Server**.
-
-The toggle and the menu items always agree, including after the settings page's **Start**, **Stop** or **Restart** buttons.
-
-**Window > Pipeline > Editor Settings...** and **Runtime Settings...** open the matching **Project Settings > Pipeline** page.
-
-## Connecting to a running Player (game)
-
-To target a running development Player instead of the Editor, use `--runtime` (by process name) or `--runtime-path` (by the location of the runtime port file). These options go **after** `command` and **before** the group:
-
-```bash
-# By Player process/executable name
-unity command --runtime MyGame.exe runtime status
-
-# By the folder/bundle where the runtime port file lives
-unity command --runtime-path "C:\Builds\MyGame" runtime status             # Windows: next to the .exe
-unity command --runtime-path "/Users/me/Builds/MyGame.app" runtime status  # macOS: the .app bundle
-```
-
-> The Runtime server only runs in a **development Player build** with the runtime manager enabled — see [Runtime connection & setup](runtime-setup.md).
+For information about how to connect to the Editor or a development Player, refer to [Connect to Unity from the command line](connect-to-unity.md).
 
 ## Finding the port in the Unity logs
 
-The [port descriptor file](#port-descriptor-file) is the primary discovery channel, but the server also reports itself to the Unity log when it starts and stops — useful when you can't read the descriptor file directly. Look for `Pipeline`-prefixed lines.
+The [port descriptor file](#port-descriptor-file) is the primary discovery channel, but the server also reports itself to the Unity log when it starts and stops — useful when you can't read the descriptor file directly. Look for `[Pipeline]`-prefixed lines.
 
 - **Runtime (Player)** — logs its port **and** the descriptor file location on start, and a line on stop:
 
   ```
-  Pipeline: Runtime server started successfully on port 7901
-  Pipeline: Descriptor written to /path/to/MyGame/.unity-pipeline-runtime-port
-  Pipeline: Runtime server stopped
+  [Pipeline] Runtime server started on port 7901
+  [Pipeline] Descriptor written to /path/to/MyGame/.unity-pipeline-runtime-port
+  [Pipeline] Runtime server stopped
   ```
 
-- **Editor** — logs its port when the server is (re)started from the **Window ▸ Pipeline ▸ Start Server** menu, the main toolbar's **Pipeline Server** toggle (Unity 6.3 and later; add it from the toolbar's element picker if it is not shown) or re-opened by its watchdog (`Pipeline Server started on port 7801`). Its descriptor always lives at the fixed `Library/Pipeline/.unity-pipeline-port` path.
+- **Editor** — logs its ports each time the server starts and a line when it stops (`[Pipeline] Pipeline started (HTTP port 7801, protocol transport port 51538)`, `[Pipeline] Pipeline stopped`). These go to `Editor.log` only, not the Console. Its descriptor always lives at the fixed `Library/Pipeline/.unity-pipeline-port` path.
 
 ### Where the logs live
 
 **Editor log** (`Editor.log`):
 
-| OS | Path |
-|----|------|
+| **OS** | **Path** |
+| :--- | :--- |
 | Windows | `C:\Users\<user>\AppData\Local\Unity\Editor\Editor.log` |
 | macOS | `~/Library/Logs/Unity/Editor.log` |
 
 **Player log** (`Player.log`):
 
-| OS | Path |
-|----|------|
+| **OS** | **Path** |
+| :--- | :--- |
 | Windows | `C:\Users\<user>\AppData\LocalLow\<company>\<product>\Player.log` |
 | macOS | `~/Library/Logs/<company>/<product>/Player.log` |
 
@@ -125,8 +123,8 @@ connection failures — `127.0.0.1` avoids the IPv6 path entirely.
 
 Each server type picks the first free port in its range (or you can pin one explicitly):
 
-| Server | Production range | Test range |
-|--------|------------------|------------|
+| **Server** | **Production range** | **Test range** |
+| :--- | :--- | :--- |
 | **Editor** | `7800`–`7849` | `7850`–`7899` |
 | **Runtime** (Player) | `7900`–`7949` | `7950`–`7999` |
 
@@ -140,20 +138,21 @@ The Editor's HTTP server is configured under **Project Settings > Pipeline > Edi
 
 Each Editor and Player publishes a small JSON **instance descriptor** so clients can discover it and the ways to connect to it. This is the only discovery channel — there is no broadcast. Servers register their endpoint in-process (`PipelineEndpoints`), and `PipelineDescriptorPublisher` is the only writer of the file.
 
-| Server | Descriptor path |
-|--------|-----------------|
+| **Server** | **Descriptor path** |
+| :--- | :--- |
 | **Editor** | `<projectPath>/Library/Pipeline/.unity-pipeline-port` |
 | **Runtime** | `<workingDirectory>/.unity-pipeline-runtime-port` |
 
-The Editor descriptor lives under the git-ignored `Library/` folder. The file exists while at least one endpoint is registered: it is written when the first server starts, rewritten whenever the set of endpoints changes and every 15 seconds to refresh `lastHeartbeat`, and deleted when the last server stops, before a domain reload, and on quit. The file is rewritten in place and is readable only by the current user (it carries the auth token). If those permissions can't be applied, for example because `icacls` or `chmod` is blocked, the file is not written, clients can't connect, and the Editor logs an error. An instance never deletes a descriptor whose `pid` is another process that is still running. A file left by an instance that is gone is replaced when the next one starts, or removed if that one has nothing to advertise.
+The Editor descriptor lives under the git-ignored `Library/` folder. The file exists while at least one endpoint is registered: it is written when the first server starts, rewritten whenever the set of endpoints changes and every 15 seconds to refresh `lastHeartbeat`, and deleted when the last server stops and on quit. It is kept through a domain reload (recompiles, entering Play mode): as the reload starts it is rewritten once with a fresh heartbeat and only its `http` endpoint, whose port the server takes back after the reload. The `pipeline` endpoint is dropped until the reloaded Editor advertises it again, on a new port. A client that finds the descriptor but no server answering should retry until the reload ends, not report that no Editor is running. The file is rewritten in place and is readable only by the current user (it carries the auth token). If those permissions can't be applied, for example because `icacls` or `chmod` is blocked, the file is not written, clients can't connect, and the Editor logs an error. An instance never deletes a descriptor whose `pid` is another process that is still running. A file left by an instance that is gone is replaced when the next one starts, or removed if that one has nothing to advertise.
 
 The Runtime descriptor is written next to the Player, at `{Application.dataPath}/..`:
 
-- **Windows / Linux** — beside the executable, e.g. `C:\Builds\MyGame\.unity-pipeline-runtime-port`.
-- **macOS** — `Application.dataPath` is `<Game>.app/Contents`, so the descriptor lands at the **`.app` bundle root**: `MyGame.app/.unity-pipeline-runtime-port`. (The file is inside the `.app` bundle.) This is why `unity command --runtime-path` takes the `.app` bundle path on macOS — see [Runtime connection & setup](runtime-setup.md).
-- **Android** — `Application.dataPath` points inside the read-only APK install directory, so the descriptor is written to `Application.persistentDataPath` instead: `<persistentDataPath>/.unity-pipeline-runtime-port`.
+- **Windows / Linux** — beside the executable, for example, `C:\Builds\MyGame\.unity-pipeline-runtime-port`.
+- **macOS** — `Application.dataPath` is `<Game>.app/Contents`, so the descriptor lands at the **`.app` bundle root**: `MyGame.app/.unity-pipeline-runtime-port`. (The file is inside the `.app` bundle.) This is why `unity command --runtime-path` takes the `.app` bundle path on macOS — refer to [Introduction to the runtime Pipeline](runtime-setup.md).
 
-> Test servers do **not** register an endpoint (they override `AdvertisesEndpoint => false`) — the test already knows its port, so it never shows up in the live server's file. See [Tests architecture](testing.md).
+Players on other platforms, such as Android and iOS, have no runtime server and write no descriptor.
+
+> Test servers do **not** register an endpoint (they override `AdvertisesEndpoint => false`) — the test already knows its port, so it never shows up in the live server's file.
 
 ### Editor descriptor fields
 
@@ -168,7 +167,7 @@ The Runtime descriptor is written next to the Player, at `{Application.dataPath}
   "startedAt": "2026-06-25T10:00:00Z",
   "lastHeartbeat": "2026-06-25T10:05:00Z",
   "evalToken": "<base64 token>",
-  "capabilities": ["exec.argv", "exec.commandLine", "exec.commandTimeouts", "transport.pipelineProtocol", "pipeline.terminal", "tests.camelCase"],
+  "capabilities": ["exec.argv", "exec.commandLine", "exec.commandTimeouts", "instanceId.string", "transport.pipelineProtocol", "pipeline.terminal", "tests.camelCase", "operation.handle"],
   "info": "This editor has not been opened in automated mode and therefore could get stuck on modal dialogs. Human intervention may be required.",
   "endpoints": [
     { "type": "http", "port": "7800" }
@@ -176,8 +175,8 @@ The Runtime descriptor is written next to the Player, at `{Application.dataPath}
 }
 ```
 
-| Field | Meaning |
-|-------|---------|
+| **Field** | **Meaning** |
+| :--- | :--- |
 | `pid` | Process id of the Unity Editor. |
 | `port` | Port of the first `http` endpoint, for clients that predate `endpoints`; `0` when there is none. |
 | `projectPath` | Absolute path to the Unity project. |
@@ -187,17 +186,17 @@ The Runtime descriptor is written next to the Player, at `{Application.dataPath}
 | `startedAt` | When the instance started (UTC). |
 | `lastHeartbeat` | Last heartbeat (UTC), refreshed every 15 seconds while the instance runs. Clients treat one older than 60 seconds as an instance that is gone. |
 | `evalToken` | Bearer token for authenticating requests. |
-| `capabilities` | Optional wire features this server understands (see [Capability negotiation](#capability-negotiation)). **An absent key means the server predates the field** — treat it as supporting none of them. |
+| `capabilities` | Optional wire features this server understands (refer to [Capability negotiation](#capability-negotiation)). **An absent key means the server predates the field** — treat it as supporting none of them. |
 | `info` | Corrective guidance for the client, omitted when there is nothing to say. Currently only set when the Editor is interactive and wasn't launched with `-automated`: a blocking modal dialog can stall the Editor's main-thread update loop (and therefore all pipeline command processing) until a human dismisses it. Read this before issuing commands — it's the one field every client sees, since reading the descriptor is a mandatory first step just to connect. |
-| `endpoints` | The ways to connect: each entry has a `type` (e.g. `http`) and that type's fields beside it, all strings. Absent in descriptors from versions that predate it — fall back to `port`. |
+| `endpoints` | The ways to connect: each entry has a `type`, such as `http`, and that type's fields beside it, all strings. Absent in descriptors from versions that predate it — fall back to `port`. |
 
 ### Runtime descriptor fields
 
 The runtime descriptor shares `pid`, `port`, `unityVersion`, `startedAt`, `lastHeartbeat`, `evalToken`, and `endpoints`, and adds:
 
-| Field | Meaning |
-|-------|---------|
-| `platform` | Unity runtime platform (e.g. `WindowsPlayer`). |
+| **Field** | **Meaning** |
+| :--- | :--- |
+| `platform` | Unity runtime platform, such as `WindowsPlayer`. |
 | `buildGuid` | Unique build identifier (`Application.buildGUID`). |
 | `workingDirectory` | Directory the Player is running from. |
 
@@ -263,8 +262,8 @@ arrival order) and the client polls for the result — reattaching at any point:
 1. `POST /api/exec` with body `{"command": "…", "parameters": {…}, "job": true}` → the
    standard exec envelope, with the job handle as its `result`:
    `{"success": true, "result": {"jobId": "…", "state": "queued"}}` (lean by default —
-   add `"verbose": true` to get the `command`/`executedAt` metadata back, see AUTHAPI-21).
-2. `GET /api/job?id=<jobId>` → `{"jobId", "command" (the full name), "state":
+   add `"verbose": true` to get the `command`/`executedAt` metadata back).
+1. `GET /api/job?id=<jobId>` → `{"jobId", "command" (the full name), "state":
    "queued|running|completed|failed|canceled", "progress": {…}, "result", "error", …}`.
    `progress` mirrors `/api/progress` while the job runs; `result` is retained after
    completion (last 100 terminal jobs, 1 hour) so it can be fetched repeatedly.
@@ -281,7 +280,7 @@ Jobs live in Editor memory: they do not survive domain reloads (script recompila
 
 Editor code that already calls `EditorUtility.DisplayProgressBar` can switch to the drop-in
 `CliEditorProgress.DisplayProgressBar` / `ClearProgressBar` wrappers to keep the Editor dialog
-and gain CLI visibility. See [Creating commands](creating-commands.md).
+and gain CLI visibility. For more information, refer to [Custom commands](creating-commands.md).
 
 ### Readiness and the settle window
 
@@ -315,8 +314,8 @@ The settle gate is one-way and scoped to the **editor session**: once the Editor
 
 In Play mode, `/api/status` and `editor status` add three keys. `/api/status` omits all three in Edit Mode, so the common response keeps its shape. `editor status` omits `frameCount` and `playerLoopTicking` in Edit Mode, but always reports `runInBackground`:
 
-| Key | Meaning |
-|-----|---------|
+| **Key** | **Meaning** |
+| :--- | :--- |
 | `frameCount` | `Time.frameCount` as last sampled on the main thread. Two reads within one frame can match on a healthy loop, so compare reads at least a second apart, or use `playerLoopTicking`. |
 | `playerLoopTicking` | `true` when the frame count advanced within the last second. `false` while paused, while the loop is frozen, and before the first frame advance of a session. This is about frames actually advancing, so it also covers pause and a stalled loop. |
 | `runInBackground` | `Application.runInBackground` as last sampled: the setting, not the outcome. It can be `true` while `playerLoopTicking` is `false` (paused, stalled), and `false` means an unfocused Editor stops the loop. |
@@ -327,7 +326,7 @@ A server that predates these keys never sends them. Treat an absent key in Play 
 
 ### Modal dialogs and the dialog-busy gate
 
-A native modal dialog (e.g. "Save changes before quitting?") or an `EditorWindow` modal blocks the Editor's main thread inside a nested OS message loop, so no main-thread command can run until it's dismissed. The server mirrors these dialogs from `UnityEditor.EditorDialogEvents`:
+A native modal dialog, such as "Save changes before quitting?", or an `EditorWindow` modal blocks the Editor's main thread inside a nested OS message loop, so no main-thread command can run until it's dismissed. The server mirrors these dialogs from `UnityEditor.EditorDialogEvents`:
 
 - `GET /api/dialog` reports the currently open dialog(s): `{"active": bool, "dialogs": [...]}`, each entry shaped `{id, source, title, message, level, buttons, openedAt, dismissedAt}`.
 - `/api/status` reports `"status": "blocked_by_dialog"` (instead of `"ready"`) with a `"dialog"` key carrying that same shape for the first open dialog — so the cheapest, most commonly polled probe doesn't claim readiness while every main-thread command is actually gated.
@@ -335,7 +334,7 @@ A native modal dialog (e.g. "Save changes before quitting?") or an `EditorWindow
 
   **Exception: `editor status`.** Unlike every other main-thread command, `editor status` still returns a normal **200** while a dialog is open, served from a snapshot taken the instant before the dialog blocked the thread — nothing it reports (compiling, domain reload, play mode) can change while the thread that would update it is stuck. The player-loop keys are the exception: they are read live, and `playerLoopTicking` turns `false` while the dialog blocks the loop. The response carries `"status": "blocked_by_dialog"` and the same `"dialog"` payload as `/api/status`, so a caller can still tell it apart from a genuinely idle Editor.
 
-Coverage is mechanism-based: native message boxes and `EditorWindow` modals are covered; OS file/folder pickers and other dialog mechanisms are not — a caller still needs a fallback signal (e.g. a command timeout) for uncovered cases.
+Coverage is mechanism-based: native message boxes and `EditorWindow` modals are covered; OS file/folder pickers and other dialog mechanisms are not — a caller still needs a fallback signal, such as a command timeout, for uncovered cases.
 
 `/api/commands` accepts optional query parameters for discovery:
 
@@ -353,12 +352,14 @@ Filters combine with AND; a filter that matches nothing returns an empty result,
 
 ### `/api/commands` response shape
 
-A command entry, compact or full, also carries `readOnly`, `destructive` and `idempotent`: booleans that say whether the command only reads, can delete or overwrite work, and can be repeated with the same result. They come from the command's declared `Effect` (see [Declaring the effect](creating-commands.md#declaring-the-effect)), and are left out when it declares none. A read-only command also reports `idempotent: true`. That adds nothing: MCP clients only weigh `idempotentHint` when `readOnlyHint` is false.
+A command entry, compact or full, also carries `readOnly`, `destructive` and `idempotent`: booleans that say whether the command only reads, can delete or overwrite work, and can be repeated with the same result. They come from the command's declared `Effect` (refer to [Set a command's effect](declare-a-command.md#set-a-commands-effect)), and are left out when it declares none. A read-only command also reports `idempotent: true`. That adds nothing: MCP clients only weigh `idempotentHint` when `readOnlyHint` is false. A command that can reload the domain after it replies also carries `mayReloadDomain: true`; for more information, refer to [Waiting across a domain reload](commands/wait.md#waiting-across-a-domain-reload).
+
+Each entry's `package` is the assembly that declares the command, such as `Unity.Pipeline.Editor`.
 
 Every response carries the pagination counters plus a `server` block. The command payload is either a flat `commands` array or — under `group_by` — a `groups` array in its place:
 
-| Field | Meaning |
-|---|---|
+| **Field** | **Meaning** |
+| :--- | :--- |
 | `commands` | The page of commands. Present only when `group_by=flat` (the default) and `detail` is not `tags` or `groups`. |
 | `groups` | Present *instead of* `commands` when `group_by=package`, `group_by=tag` or `group_by=group`. Also present under `detail=groups`, as one `{group, count}` row per group. |
 | `tags` | Present *instead of* `commands` when `detail=tags`: one `{tag, count}` row per distinct tag. |
@@ -535,9 +536,12 @@ Every key of a structured `parameters` object must name one of the command's par
 exactly as its schema does. A key that names none of them, whether misspelled, differently cased
 or a parameter's former name, is refused with `INVALID_COMMAND_ARGS` and an `unknownName`
 problem instead of being dropped: dropping it would run the command on that parameter's default.
-The same holds inside a structured argument such as `settings` or `on-met`: a key the object does
-not declare, at any depth, refuses the request with an error that names the key and, when one is
-close, the key it meant (`unknown key 'fixedDeltaTime'. Did you mean 'fixed-delta-time'?`).
+The same holds inside a structured argument such as `settings` or `on-met`, whether sent as JSON or
+as a flag's value: a key the object does not declare, at any depth, refuses the request with an
+error that names the key, the key it meant when one is close, and the keys the object accepts
+(`unknown key 'fixedDeltaTime'. Did you mean 'fixed-delta-time'? Valid keys: fixed-delta-time, …`).
+On a command line (`argv` or `commandLine`), it is an `INVALID_COMMAND_ARGS` `typeMismatch` for
+that parameter, and `errorDetails` carries that error.
 
 One key is exempt: `token`, which the `unity` CLI adds to some commands' parameters, among them its MCP
 tools for `script eval`, `test run` and `script recompile`. No command declares it, so it is dropped without
@@ -563,7 +567,7 @@ The server reads the leading tokens of `argv` or `commandLine` in this order:
 2. **Otherwise the first token is the name of a command in the `global` group**, which holds the commands declared with `[CliCommand(name, description)]`. `unity command bake_lighting --scene Main` runs `global bake_lighting`. A bare name is accepted in a structured `command` and in batch too.
 3. **Otherwise the first token is the command's one-word form**, the group and the name joined by a dot (`<group>.<name>`), and the rest are bound as its arguments. It is accepted in a structured `command` too, and is never shown in a reply, so write `<group> <name>`.
 4. **Otherwise the first token is the name of exactly one command**, in any group, and is not itself a group. The rest are bound as its arguments: `unity command eval "return 2+2;"` runs `script eval`. It is accepted in a structured `command` too. A name that several commands share is Command Not Found, and the message lists them. Adding a command can make a name ambiguous, so scripts should name commands as `<group> <name>`.
-5. **A group with nothing after it** is listed (see below). A group followed by anything else is Command Not Found, with suggestions drawn from that group.
+5. **A group with nothing after it** is listed (see below). A group followed by anything else is Command Not Found, listing that group's commands first (refer to [When no command matches](#when-no-command-matches)).
 6. **Anything else is Command Not Found.**
 
 A global command named like a group runs instead of the group's listing: with a `global build` command, `unity command build` runs it, while `unity command build run` still runs `build run`.
@@ -585,6 +589,49 @@ A group with nothing after it returns a success envelope listing it. The reply c
 }
 ```
 
+### When no command matches
+
+Command Not Found never names one command to run in place of the one typed: the closest name can be a command with an effect the caller didn't want. `errorDetails` lists candidates instead, each with its effect and description:
+
+- The commands of the group the request named.
+- At most five other commands that share words of three letters or more with what was typed; when there is a group, at least one of those words is typed after the group's name. A word found in a command's name or tags counts two, one found only in its description counts one; a command needs two to be listed, and the highest count comes first, then by name.
+- The group's subgroups, or the groups named like a typed word. When nothing matches, the top-level groups.
+- How to search: `unity command --query <term>`.
+
+An effect reads `[read-only]`, `[changes state]` or `[effect not declared]`. A name that several commands share lists those commands instead (step 4 above).
+
+```text
+No command named 'editor.playmode status' is available.
+
+Commands in editor.playmode:
+  editor.playmode list_instances  [read-only]      List running Editor instances
+  editor.playmode start           [changes state]  Enter Play Mode
+
+Related commands:
+  editor status  [read-only]  Editor state, including Play Mode
+
+Search with 'unity command --query <term>'.
+```
+
+The reply carries the same as fields: `group` when the request named one, `candidates` (each `{ "name", "description", "effect" }`, where `effect` is the command's declared effect: `readOnly`, `idempotent`, `additive`, `destructive` or `unspecified`; refer to [Set a command's effect](declare-a-command.md#set-a-commands-effect)) and `groups` when it lists any.
+
+```json
+{
+  "success": false,
+  "error": "Command Not Found",
+  "errorDetails": "No command named 'editor.playmode status' is available.\n\nCommands in editor.playmode:\n…",
+  "command": "editor.playmode status",
+  "group": "editor.playmode",
+  "candidates": [
+    { "name": "editor.playmode list_instances", "description": "List running Editor instances", "effect": "readOnly" },
+    { "name": "editor.playmode start", "description": "Enter Play Mode", "effect": "idempotent" },
+    { "name": "editor status", "description": "Editor state, including Play Mode", "effect": "readOnly" }
+  ]
+}
+```
+
+Over the Pipeline protocol the request exits `13`. When its options ask for JSON (`--format json` or `--json`), stderr holds one JSON object with `error` (the text's first sentence), `group`, `candidates` and `groups`; otherwise it holds the text.
+
 ### Timeouts
 
 Every request has one timeout, in seconds. It is resolved in this order:
@@ -603,6 +650,9 @@ Every request has one timeout, in seconds. It is resolved in this order:
 Time spent queued behind another command counts. When the timeout runs out the server answers
 `504` with `errorCode: "TIMEOUT"`; the command may still be running, since it cannot be stopped
 from outside. A request that runs out while queued is answered the same way and never runs.
+When a modal dialog is open as the timeout runs out, `errorDetails` starts with "The Editor is
+waiting for user input" and names the dialog, and a `dialogs` array lists it, shaped as in
+[Modal dialogs](#modal-dialogs-and-the-dialog-busy-gate).
 Commands that report their own timeout (`job wait`, `job batch`, `test run`, `script run`) stop
 slightly early, by `min(2 s, 10%)`, so their structured result arrives first. Detached jobs
 (`"job": true`) have no timeout.
@@ -613,8 +663,8 @@ This is a **versioned contract**, not an implementation detail. It is the pipeli
 identical on every OS, and deliberately *not* the caller's shell — so the same string tokenizes
 the same way from cmd.exe, bash, an MCP client, or a chat box.
 
-| Rule | Example | Tokens |
-|---|---|---|
+| **Rule** | **Example** | **Tokens** |
+| :--- | :--- | :--- |
 | Whitespace separates tokens; runs collapse | `a   b` | `a`, `b` |
 | `"…"` groups, `\` escapes the next character | `"a b"`, `"a\"b"` | `a b`, `a"b` |
 | `'…'` groups, with **no** escapes at all | `'a\b'` | `a\b` |
@@ -648,7 +698,7 @@ Two consequences worth stating explicitly:
 
 > **Declaration order is wire API for raw clients.** Reordering a command's parameters — or
 > flipping one between required and optional — silently changes what a positional binds to. Append
-> new optional parameters at the end. See [Creating commands](creating-commands.md).
+> new optional parameters at the end. For more information, refer to [Custom commands](creating-commands.md).
 
 ### Successful replies echo the bound parameters
 
@@ -676,8 +726,8 @@ still show the user what the server understood.
 **`errorCode` is the discriminator, not the HTTP status.** Every `/api/exec` failure is already
 `400`, so status alone cannot separate "your arguments are wrong" from "the command threw".
 
-| `errorCode` | Meaning |
-|---|---|
+| **`errorCode`** | **Meaning** |
+| :--- | :--- |
 | `INVALID_COMMAND_ARGS` | The command resolved, but its arguments could not be bound. Nothing executed. |
 | *(absent)* | Any other failure — an unknown command, a validation error, or the command itself throwing. |
 
@@ -692,8 +742,8 @@ first, so a user fixing a command line sees all of its problems at once. It is d
 pre-rendered English — the `unity` CLI renders *and localizes* these itself. Use `errorDetails` as
 the English fallback, and for any `kind` your client does not recognize.
 
-| `kind` | Meaning |
-|---|---|
+| **`kind`** | **Meaning** |
+| :--- | :--- |
 | `emptyName` | A flag with no name: `--=` or `--=value`. A bare `--` is the end-of-flags separator, never this. |
 | `emptyValue` | `--key=` with nothing after it, or a bare `--key` on a non-boolean parameter. |
 | `singleDash` | A `-x` token in positional position. |
@@ -710,14 +760,14 @@ fetch.
 
 ### Failures of a command that returns its exit code
 
-A command that returns its exit code (see [Creating commands](creating-commands.md#the-command-method))
+A command that returns its exit code (refer to [The command method](introduction-custom-commands.md#the-command-method))
 succeeds or fails by that code alone, whatever it wrote. A success is `200` with what it wrote as
 `result`, or `null` when it wrote nothing. A failure is `400` (`504` for a timeout), with `error`
 naming the exit code and `errorDetails` holding what it logged to Error. If it wrote a result before
 failing, such as a wait that timed out, the reply keeps it as `result`:
 
-| Exit code | `error` |
-|---|---|
+| **Exit code** | **`error`** |
+| :--- | :--- |
 | `InvalidUsage` | `Parameter Validation Failed` |
 | `NotFound` | `Not Found` |
 | `Cancelled` | `Command Cancelled` |
@@ -738,8 +788,8 @@ predates them ignores them.
 {"argv": ["editor", "status"], "commandId": 4503599627370495, "clientSource": "agent", "clientName": "claude", "caller": "plugin", "skill": "unity-editor"}
 ```
 
-| Field | Meaning |
-|---|---|
+| **Field** | **Meaning** |
+| :--- | :--- |
 | `commandId` | The client invocation's id, reported on `Pipeline_CommandExecuted` so it can be joined with the client's own event. Keep it at or below 2^53 − 1 so JSON consumers don't round it. |
 | `clientSource` | Who drove the client: `human`, `agent`, `ci` or `unknown`. |
 | `clientName` | Which AI client family drove it (`claude`, `cursor`, …), or `none`. |
@@ -755,17 +805,19 @@ Servers advertise optional wire features in `capabilities`, both on `GET /api/st
 **port descriptor**:
 
 ```json
-"capabilities": ["exec.argv", "exec.commandLine", "exec.commandTimeouts", "transport.pipelineProtocol", "pipeline.terminal", "tests.camelCase"]
+"capabilities": ["exec.argv", "exec.commandLine", "exec.commandTimeouts", "instanceId.string", "transport.pipelineProtocol", "pipeline.terminal", "tests.camelCase", "operation.handle"]
 ```
 
-| Capability | Meaning |
-|---|---|
+| **Capability** | **Meaning** |
+| :--- | :--- |
 | `exec.argv` | `/api/exec` accepts the `argv` form. |
 | `exec.commandLine` | `/api/exec` accepts the `commandLine` form. |
-| `exec.commandTimeouts` | A request may omit `timeout` and get the command's own default, and the server always answers (`504 TIMEOUT`) when a timeout runs out (see [Timeouts](#timeouts)). |
+| `exec.commandTimeouts` | A request may omit `timeout` and get the command's own default, and the server always answers (`504 TIMEOUT`) when a timeout runs out (refer to [Timeouts](#timeouts)). |
+| `instanceId.string` | Command results carry an object's `instanceId` as a decimal string. An older server writes a JSON number, which readers that hold numbers as doubles round once it passes 2^53. |
 | `transport.pipelineProtocol` | The `pipeline` entry in `endpoints` speaks the Pipeline protocol. |
-| `pipeline.terminal` | The Pipeline protocol transport formats and streams a command's result (`--format`, `--fields`) for a client that sends `stdout.tty` (see [Output formats](#output-formats)). Editor only. |
+| `pipeline.terminal` | The Pipeline protocol transport formats and streams a command's result (`--format`, `--fields`) for a client that sends `stdout.tty` (refer to [Output formats](#output-formats)). Editor only. |
 | `tests.camelCase` | `test run` and `test status` name every reply field in camelCase (`summary.total`, `results[].fullName`). An older Editor answers `test run` with `Summary.Total` and both with `results[].FullName`. Editor only. |
+| `operation.handle` | `script recompile`, an asynchronous `test run` and `build run` answer with an `operation` handle, and the command catalog marks the commands that can reload the domain with `mayReloadDomain` (refer to [Waiting across a domain reload](commands/wait.md#waiting-across-a-domain-reload)). Other commands that continue after their reply, such as the bakes and captures, keep their own status command. Editor only. |
 
 The descriptor is the carrier that matters: clients already read it locally to obtain `evalToken`,
 so negotiation costs **zero extra requests**.
@@ -793,13 +845,18 @@ Editor that advertises `pipeline.terminal`. Every other request gets the result 
 Pick the format with `--format`, anywhere before `--`. The `unity` CLI passes its own `--format` through
 as it is, and its `github` and `ndjson` are taken as `human` and `json`:
 
-| Option | Output |
-|---|---|
-| none or `--format human` | For people and agents. Records as a table, a header row, then one row per record, with column widths taken from the first record; a cell is kept on one line. A single result is one `name: value` line per field, a value's further lines indented under its first. A text result is written as it is. On a terminal, lines are cut to its width. |
-| `--format tsv` | For scripts. One line per record, fields separated by tabs, no header. Tabs, newlines and backslashes in a value are escaped (`\t`, `\n`, `\\`), and a missing value is an empty field. No nested values: fields that hold an object or a list are left out, and naming one with `--fields` fails; pass `--format json` for them. |
+| **Option** | **Output** |
+| :--- | :--- |
+| No option, or `--format human` | For people and agents. Records as a table, a header row, then one row per record, with column widths taken from the first record; a cell is kept on one line. A single result is one `name: value` line per field, a value's further lines indented under its first. A text result is written as it is. On a terminal, lines are cut to its width. |
+| `--format tsv` | For scripts. One line per record, fields separated by tabs, no header. Tabs, newlines and backslashes in a value are escaped (`\t`, `\n`, `\\`), and a missing value is an empty field. No nested values: fields that hold an object or a list are left out, with a warning on `stderr` that names them (except in the listing `unity command <group>` prints), and naming one with `--fields` fails; pass `--format json` for them. |
 | `--format json` or `--json` | A single result as one line of JSON; records, or a list, as one JSON value per line (NDJSON). |
 | `--fields <a,b,…>` | Only these fields, in this order, in any format. |
 | `--omit-nulls` | Leaves out null fields in JSON and in a single result's `name: value` lines. A table keeps the column and leaves the value blank. |
+
+`--json`, `--verbose` and `--omit-nulls` also take `true` or `false`, as a bool parameter does:
+`--json true` is `--json`, and `--json false` is the same as leaving it out. Any other token after
+them goes to the command. The `unity` CLI reads `--json` and `--verbose` itself and passes their
+value on as a separate token, so through it give the value with `=`: `--json=false`.
 
 ```bash
 unity command editor status --format tsv --fields playMode
@@ -811,7 +868,7 @@ name the fields they read with `--fields` rather than rely on column positions.
 
 ### Log level
 
-A command that takes a `CommandContext` (see [Creating commands](creating-commands.md#commands-that-take-a-commandcontext))
+A command that takes a `CommandContext` (refer to [The command context](introduction-custom-commands.md#the-command-context))
 logs to stderr. `--log-level`, also anywhere before `--`, picks how much: `error`, `warning` (the
 default), `info` or `debug`, each including the ones before it. It never changes stdout. An unknown
 value ends the request with exit code `2` before the command runs. Like the format options,
@@ -826,9 +883,9 @@ unity command editor status --log-level info
 Lines a command logs while it runs go to stderr, apart from the result. Their format is chosen with
 `--log-format`, independently of `--format`: `--json` or `--format json` leaves log lines as text.
 
-| Option | Output |
-|---|---|
-| none or `--log-format human` | Info lines as written. Error, warning and debug lines start with a label: `error: `, `warning: `, `debug: `. When the client sends `stderr.tty=1`, the label is colored (red, yellow, dim). |
+| **Option** | **Output** |
+| :--- | :--- |
+| No option, or `--log-format human` | Info lines as written. Error, warning and debug lines start with a label: `error: `, `warning: `, `debug: `. When the client sends `stderr.tty=1`, the label is colored (red, yellow, dim). |
 | `--log-format json` (or `ndjson`) | One JSON object per line, `{"level":"error","message":"…"}`, where `level` is `info`, `warning`, `error` or `debug`. Never colored. |
 
 Warning, info and debug lines go to stderr too but never explain a failure: a failure's message is
@@ -853,7 +910,7 @@ Because each instance lives at a distinct project path, there is no shared descr
 - `unity command` / `unity status` (keyed off the main project path) resolve to the **main Editor**,
   unchanged.
 - A clone is reachable directly with `unity command --project-path <mainProject>/Library/VP/<vpId>`.
-- Descriptors carry `role` (`"main"`/`"clone"`), `instanceName` (e.g. `"Player 2"`), and `vpId`.
+- Descriptors carry `role` (`"main"`/`"clone"`), `vpId`, and `instanceName`, such as `"Player 2"`.
 
 MPPM launches a clone with `--virtual-project-clone`, a stable `-vpId=<id>` naming its directory
 under `Library/VP`, and a `-name` debug name — which is where `role`, `vpId` and `instanceName` in
@@ -877,10 +934,10 @@ still offered, since it's then the only way into that project.
 
 ### Driving a Play Mode Scenario
 
-Play Mode Scenarios are assets (`OrchestratedScenario`, e.g.
+Play Mode Scenarios are assets (`OrchestratedScenario`, such as
 `Assets/Settings/PlayMode/2Players.asset`) describing the main Editor plus virtual players.
 These commands require **Unity 6000.3 or newer** and the **`com.unity.multiplayer.playmode`**
-package; without both they are not registered at all (see
+package; without both they are not registered at all (refer to
 [Availability](commands/multiplayer-play-mode.md#availability)). Do **not** use `editor.playmode start` for a
 scenario — the manager enters Play Mode itself and guards against manual entry.
 
@@ -899,7 +956,8 @@ state is `Idle`; player editors launch asynchronously, so poll `editor.playmode 
 player reports `reachable: true`, then drive it with the `projectPath` it hands back. Each entry
 also carries MPPM's `state`, which tells a slow launch from one that died.
 
-## See also
+## Additional resources
 
-- [Runtime connection & setup](runtime-setup.md) — enabling the server in a Player build.
-- [Creating commands](creating-commands.md) — authoring the commands clients call.
+- [Introduction to the runtime Pipeline](runtime-setup.md)
+- [Custom commands](creating-commands.md)
+- [Command reference](command-reference.md)

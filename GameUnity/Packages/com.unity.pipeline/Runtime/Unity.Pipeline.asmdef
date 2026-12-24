@@ -4,7 +4,8 @@
     "references": [
         "Unity.InputSystem",
         "Unity.Pipeline.Attributes",
-        "Unity.Pipeline.IlInterpreter"
+        "Unity.Pipeline.IlInterpreter",
+        "UnityEngine.UI"
     ],
     "includePlatforms": [],
     "excludePlatforms": [],
@@ -30,6 +31,21 @@
             "name": "com.unity.inputsystem",
             "expression": "0.0.0",
             "define": "PIPELINE_HAS_INPUT_SYSTEM_PACKAGE"
+        },
+        {
+            "name": "com.unity.ugui",
+            "expression": "0.0.0",
+            "define": "PIPELINE_HAS_UGUI"
+        },
+        {
+            "name": "com.unity.modules.terrain",
+            "expression": "1.0.0",
+            "define": "PIPELINE_HAS_TERRAIN_MODULE"
+        },
+        {
+            "name": "Unity",
+            "expression": "7000.0.0a12",
+            "define": "PIPELINE_HAS_TERRAIN_EDIT_API"
         }
     ],
     "noEngineReferences": false

@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using Unity.Pipeline.Config;
 using UnityEditor;
 using UnityEditor.Build;
@@ -150,10 +149,14 @@ namespace Unity.Pipeline.Editor.BuildProcessors
         /// <param name="expected">The state the symbol is expected to be in.</param>
         internal static string[] TargetsWhereDiffers(IEnumerable<NamedBuildTarget> targets, string symbol, bool expected)
         {
-            return targets
-                .Where(t => PipelineBuildSymbols.Contains(PlayerSettings.GetScriptingDefineSymbols(t), symbol) != expected)
-                .Select(t => t.TargetName)
-                .ToArray();
+            var differs = new List<string>();
+            foreach (var t in targets)
+            {
+                if (PipelineBuildSymbols.Contains(PlayerSettings.GetScriptingDefineSymbols(t), symbol) != expected)
+                    differs.Add(t.TargetName);
+            }
+
+            return differs.ToArray();
         }
 
         /// <summary>The NamedBuildTarget matching the editor's active build target.</summary>

@@ -6,20 +6,7 @@ using Newtonsoft.Json.Linq;
 
 namespace Unity.Pipeline.Models
 {
-    /// <summary>
-    /// JSON converter for <see cref="ObjectRef"/> that accepts BOTH a structured object
-    /// (all six fields via their JSON property names) AND a single canonical string handle.
-    ///
-    /// The MCP tool schemas intentionally expose object-reference parameters as plain strings, so an
-    /// agent typically passes e.g. <c>"target": "/Player"</c> or <c>"target": "GlobalObjectId_V1-..."</c>.
-    /// Without this converter, Newtonsoft's <c>ToObject&lt;ObjectRef&gt;()</c> (used by
-    /// <c>BasePipelineServer.ExtractCommandParameters</c>) gets a JValue(string), returns null, and the
-    /// command fails Required-parameter validation. This converter coerces the string into the matching
-    /// field, mirroring the priority order of <c>ObjectResolver.TryResolve</c> and <c>ObjectRef.ToString()</c>.
-    ///
-    /// Registered on the class itself via <c>[JsonConverter(typeof(ObjectRefConverter))]</c> so it applies
-    /// everywhere an <see cref="ObjectRef"/> is (de)serialized — no server or command changes required.
-    /// </summary>
+    /// <summary>Reads an <see cref="ObjectRef"/> from a structured object or from the single string handle agents pass.</summary>
     class ObjectRefConverter : JsonConverter<ObjectRef>
     {
         private static readonly Regex s_GuidWithFileId = new Regex(@"^guid:([0-9a-fA-F]+):([0-9]+)$", RegexOptions.Compiled);
@@ -79,8 +66,7 @@ namespace Unity.Pipeline.Models
             writer.WritePropertyName("fileId");
             if (value.FileId.HasValue) writer.WriteValue(value.FileId.Value); else writer.WriteNull();
             writer.WritePropertyName("instanceId");
-            // Route the id through ObjectIdConverter so it serializes as its raw numeric form
-            // (the 64-bit EntityId on 6000.4+, the int below). Not this converter — no recursion.
+            // Through ObjectIdConverter, which writes the id's wire form; not this converter, so no recursion.
             if (value.InstanceId.HasValue) serializer.Serialize(writer, value.InstanceId.Value); else writer.WriteNull();
             writer.WritePropertyName("hierarchyPath");
             writer.WriteValue(value.HierarchyPath);
@@ -98,11 +84,14 @@ namespace Unity.Pipeline.Models
         /// </summary>
         private static ObjectRef FromObject(JObject jo)
         {
+            var guid = Str(jo, "guid");
             return new ObjectRef
             {
                 GlobalId = Str(jo, "globalId"),
-                Path = Str(jo, "path"),
-                Guid = Str(jo, "guid"),
+                // AuthoringResult names it assetPath. With a guid it is only the containing file, and a
+                // path would outrank the guid+fileId that pick a sub-asset, so it is then left unset.
+                Path = Str(jo, "path") ?? (guid == null ? Str(jo, "assetPath") : null),
+                Guid = guid,
                 FileId = Long(jo, "fileId"),
                 InstanceId = ObjId(jo, "instanceId"),
                 HierarchyPath = Str(jo, "hierarchyPath"),

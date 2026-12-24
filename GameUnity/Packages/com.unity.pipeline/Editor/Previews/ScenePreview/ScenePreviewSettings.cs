@@ -2,7 +2,6 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Linq;
 using UnityEditor;
 using UnityEditor.Build.Profile;
 using UnityEngine;
@@ -112,13 +111,18 @@ namespace Unity.Pipeline.Editor.Previews
         }
 
         internal static bool HasScriptingDefine(BuildProfile profile) =>
-            profile.scriptingDefines != null && profile.scriptingDefines.Contains(ScriptingDefine);
+            profile.scriptingDefines != null && Array.IndexOf(profile.scriptingDefines, ScriptingDefine) >= 0;
 
         /// <summary>Add <see cref="ScriptingDefine"/> to the profile. Scripts recompile when the profile is active.</summary>
         internal static void AddScriptingDefine(BuildProfile profile)
         {
-            if (!HasScriptingDefine(profile))
-                profile.scriptingDefines = (profile.scriptingDefines ?? Array.Empty<string>()).Append(ScriptingDefine).ToArray();
+            if (HasScriptingDefine(profile))
+                return;
+            var defines = profile.scriptingDefines ?? Array.Empty<string>();
+            var appended = new string[defines.Length + 1];
+            Array.Copy(defines, appended, defines.Length);
+            appended[defines.Length] = ScriptingDefine;
+            profile.scriptingDefines = appended;
         }
     }
 }

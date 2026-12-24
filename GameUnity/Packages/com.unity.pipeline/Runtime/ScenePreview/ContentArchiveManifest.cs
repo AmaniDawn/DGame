@@ -88,7 +88,7 @@ namespace Unity.Pipeline.ScenePreview
 
                 if (status != ReadStatus.Complete)
                 {
-                    Debug.LogError($"Scene Preview: failed to read the manifest at '{vfsPath}': {status}");
+                    Debug.LogFormat(LogType.Error, LogOption.NoStacktrace, null, "{0}", $"Scene Preview: failed to read the manifest at '{vfsPath}': {status}");
                     return null;
                 }
 

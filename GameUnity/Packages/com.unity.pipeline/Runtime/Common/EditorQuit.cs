@@ -1,7 +1,6 @@
 #if UNITY_EDITOR
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Reflection;
 using Newtonsoft.Json;
 using Unity.Pipeline.Commands;
@@ -69,7 +68,7 @@ namespace Unity.Pipeline
             {
                 if (save)
                 {
-                    Save(dirtyScenes, dirtyStage);
+                    Save(dirtyScenes, dirtyStage, s_QuitOrElse, k_QuitNotDone);
                     result.Saved = unsaved;
                 }
                 else if (discard)
@@ -95,38 +94,73 @@ namespace Unity.Pipeline
             s_Pending = null;
         }
 
-        static void Save(List<Scene> dirtyScenes, PrefabStage dirtyStage)
+        static readonly string s_QuitOrElse = $", or run '{CommandNames.EditorQuit} --discard'";
+        const string k_QuitNotDone = "The Editor was not quit.";
+
+        /// <summary>How to save a scene that has never been saved, for errors that refuse one.</summary>
+        internal const string SaveUntitledHint = "File > Save As, or EditorSceneManager.SaveScene(scene, path) through script eval";
+
+        /// <summary>
+        /// Saves the given dirty scenes and prefab stage without opening a dialog, or throws
+        /// <see cref="InvalidOperationException"/> saying why it could not. <paramref name="orElse"/> is appended
+        /// to the never-saved advice and <paramref name="notDone"/> says what the caller did not do.
+        /// </summary>
+        internal static void Save(List<Scene> dirtyScenes, PrefabStage dirtyStage, string orElse, string notDone)
         {
             // A dirty untitled scene would make SaveOpenScenes open a modal "Save Scene" dialog.
-            var untitled = dirtyScenes.Where(s => string.IsNullOrEmpty(s.path)).Select(Describe).ToList();
+            var untitled = new List<string>();
+            foreach (var s in dirtyScenes)
+            {
+                if (string.IsNullOrEmpty(s.path))
+                    untitled.Add(Describe(s));
+            }
+
             if (untitled.Count > 0)
                 throw new InvalidOperationException(
                     $"Cannot save: {untitled.Count} dirty scene(s) have never been saved ({string.Join(", ", untitled)}). " +
-                    "Save each to a path first (File > Save As, or EditorSceneManager.SaveScene(scene, path) through script eval), " +
-                    $"or run '{CommandNames.EditorQuit} --discard' — nothing was saved.");
+                    $"Save each to a path first ({SaveUntitledHint}){orElse} — nothing was saved. {notDone}");
 
             if (dirtyScenes.Count > 0 && !SaveOpenScenesAction())
-                throw new InvalidOperationException("Failed to save one or more open scenes. The Editor was not quit.");
+                throw new InvalidOperationException($"Failed to save one or more open scenes. {notDone}");
 
             if (dirtyStage != null)
             {
                 PrefabUtility.SaveAsPrefabAsset(dirtyStage.prefabContentsRoot, dirtyStage.assetPath, out var saved);
                 if (!saved)
-                    throw new InvalidOperationException($"Failed to save prefab '{dirtyStage.assetPath}'. The Editor was not quit.");
+                    throw new InvalidOperationException($"Failed to save prefab '{dirtyStage.assetPath}'. {notDone}");
                 dirtyStage.ClearDirtiness();
             }
         }
 
-        static (List<Scene> dirtyScenes, PrefabStage dirtyStage, List<string> unsaved) CollectUnsaved()
+        /// <summary>The open scenes and prefab stage with unsaved changes, and how each is named in messages.</summary>
+        internal static (List<Scene> dirtyScenes, PrefabStage dirtyStage, List<string> unsaved) CollectUnsaved()
         {
-            var dirtyScenes = OpenScenes().Where(s => s.isDirty).ToList();
+            var dirtyScenes = new List<Scene>();
+            foreach (var s in OpenScenes())
+            {
+                if (s.isDirty)
+                    dirtyScenes.Add(s);
+            }
+
             var stage = PrefabStageUtility.GetCurrentPrefabStage();
             var dirtyStage = stage != null && HasUnsavedChanges(stage) ? stage : null;
 
-            var unsaved = dirtyScenes.Select(Describe).ToList();
+            var unsaved = dirtyScenes.ConvertAll(Describe);
             if (dirtyStage != null)
                 unsaved.Add(dirtyStage.assetPath);
             return (dirtyScenes, dirtyStage, unsaved);
+        }
+
+        /// <summary>Whether an open scene or the open prefab stage has unsaved changes. Allocates nothing.</summary>
+        internal static bool AnyUnsavedChanges()
+        {
+            for (int i = 0; i < SceneManager.sceneCount; i++)
+            {
+                if (SceneManager.GetSceneAt(i).isDirty)
+                    return true;
+            }
+            var stage = PrefabStageUtility.GetCurrentPrefabStage();
+            return stage != null && HasUnsavedChanges(stage);
         }
 
         static void ScheduleExit(EditorQuitResult result, bool save, bool discard)
@@ -156,18 +190,18 @@ namespace Unity.Pipeline
                 {
                     if (!save)
                     {
-                        Debug.LogError($"Pipeline: the quit was cancelled because {string.Join(", ", unsaved)} changed after it was accepted. " +
+                        PipelineLog.Error($"the quit was cancelled because {string.Join(", ", unsaved)} changed after it was accepted. " +
                             $"Run '{CommandNames.EditorQuit}' again with --save or --discard.");
                         return;
                     }
 
                     try
                     {
-                        Save(dirtyScenes, dirtyStage);
+                        Save(dirtyScenes, dirtyStage, s_QuitOrElse, k_QuitNotDone);
                     }
                     catch (InvalidOperationException ex)
                     {
-                        Debug.LogError($"Pipeline: the quit was cancelled. {ex.Message}");
+                        PipelineLog.Error($"the quit was cancelled. {ex.Message}");
                         return;
                     }
                 }

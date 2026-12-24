@@ -18,7 +18,6 @@ namespace Unity.Pipeline.Editor
 #endif
     class EditorPipelineServer : BasePipelineServer
     {
-        /// <summary>What the player-loop sampler last saw of the Play session (CLI-1432).</summary>
         internal readonly struct PlayerLoopState
         {
             public readonly bool Playing;
@@ -42,9 +41,6 @@ namespace Unity.Pipeline.Editor
         /// instance even if Stop() is somehow called without a matching successful Start().
         /// </summary>
         private bool m_CountsTowardPlayerLoopSampler;
-
-        /// <summary>When true, every command transaction is written to the project transaction log.</summary>
-        public bool LogRequestsResponses { get; set; }
 
         /// <summary>
         /// Whether /api/status's ordinary (non-settling, non-dialog-blocked) case should report
@@ -98,22 +94,8 @@ namespace Unity.Pipeline.Editor
             }
         }
 
-        // Player-loop sampling, for editor status and /api/status (CLI-1432). "Playing" alone is not
-        // evidence: an unfocused Editor without runInBackground stays in Play mode with
-        // Time.frameCount stuck.
-        //
-        // Sampled from EditorApplication.update because Time.frameCount is main-thread only and
-        // /api/status is answered on the listener thread; every read goes through a lock for the same
-        // reason. A stalled main thread stops the sampling, so the last advance ages out and the
-        // reading turns false on its own. Elapsed time comes from a monotonic clock, so a system clock
-        // set backwards cannot keep a stopped loop reading as ticking.
-        //
-        // The state is static because Play mode is Editor-global and several server instances (the
-        // live server plus test servers) can exist at once. s_PlayerLoopSamplerRefs counts the running
-        // instances, so the update subscription starts with the first and ends with the last
-        // (ServerStarted / ServerStopped). The count and the subscription share one lifetime, like
-        // the watchdog's armed flag and its subscription: whatever a reload keeps or wipes, it keeps
-        // or wipes both.
+        // Sampled on EditorApplication.update because Time.frameCount is main-thread only; reads take a lock.
+        // Static because Play mode is Editor-global and several servers can run at once.
 
         /// <summary>How recently the frame count must have moved for the loop to count as ticking.</summary>
         internal const long PlayerLoopTickingWindowMs = 1000;
@@ -199,17 +181,6 @@ namespace Unity.Pipeline.Editor
         }
 
         /// <summary>
-        /// Writes the transaction log, on the HTTP thread: its append is thread-safe file I/O by
-        /// design (see <see cref="PipelineTransactionLog"/>). The executor reports the commands
-        /// that ran to analytics.
-        /// </summary>
-        internal override void OnCommandDone(in CommandExecutionInfo info)
-        {
-            if (LogRequestsResponses && info.RequestJson != null)
-                PipelineTransactionLog.Append(info.RequestJson, info.ResponseJson);
-        }
-
-        /// <summary>
         /// The Editor's state as of the instant a dialog was about to be shown — see
         /// <see cref="SnapshotStatusForDialogGate"/>. Once the dialog actually blocks the main
         /// thread, editor_status can no longer run for real (unlike the settle case, where the
@@ -278,9 +249,14 @@ namespace Unity.Pipeline.Editor
                 CodeLoadCount = snapshot.CodeLoadCount,
                 AutoRefresh = snapshot.AutoRefresh,
                 PlayMode = snapshot.PlayMode,
+                SceneDirty = snapshot.SceneDirty,
+                Foreground = snapshot.Foreground,
+                PlayModeGameViewFocused = snapshot.PlayModeGameViewFocused,
                 FrameCount = playerLoop.Playing ? playerLoop.FrameCount : (int?)null,
                 PlayerLoopTicking = playerLoop.Playing ? playerLoop.Ticking : (bool?)null,
                 RunInBackground = playerLoop.RunInBackground,
+                AutoTick = snapshot.AutoTick,
+                AutoTickIntervalMs = snapshot.AutoTickIntervalMs,
                 LastHeartbeat = DateTime.UtcNow,
                 ProjectPath = snapshot.ProjectPath,
                 UnityVersion = snapshot.UnityVersion,
@@ -293,26 +269,13 @@ namespace Unity.Pipeline.Editor
         /// <returns>The status payload.</returns>
         protected override object GetServerStatus()
         {
-            // "blocked_by_dialog" is checked first: a modal dialog blocks the main thread
-            // regardless of settle state, and is the more actionable fact for a caller — settling
-            // resolves on its own, a dialog needs a human. Read off DialogStateTracker's lock, same
-            // as /api/dialog, so this stays fast and needs no main-thread access. "settling" is
-            // checked next: on a cold import the settle window precedes normal operation, and
-            // clients waiting for "ready" (instead of firing commands blindly) land after the
-            // Editor is actually serviceable (AUTHAPI-35).
+            // A dialog wins over settling: it blocks regardless and needs a human to resolve it.
             var openDialogs = Dialogs.CurrentlyOpen;
             string status = openDialogs.Count > 0 ? "blocked_by_dialog"
                 : !EditorExecutor.IsSettled ? "settling"
                 : (IsAdvertised ? "ready" : "error");
 
-            // Keep the common case's shape unchanged (no "dialog" key at all) rather than
-            // always emitting "dialog": null — this is a widely-polled endpoint, not worth
-            // changing its byte shape for every request just to cover the rare blocked case.
-            // Gated on status itself, not openDialogs.Count, so a dialog that opens during the
-            // settle window doesn't attach a "dialog" key to a "settling" response (StatusResponse's
-            // dialog field is documented as present only when status is "blocked_by_dialog").
-            // lastHeartbeat below is the response time; see StatusResponse.LastHeartbeat.
-            // The player-loop keys follow the same rule: present only in Play mode (CLI-1432).
+            // The dialog and player-loop keys appear only when relevant, keeping this polled response small.
             var playerLoop = ReadPlayerLoop();
             return new ServerStatusResponse
             {

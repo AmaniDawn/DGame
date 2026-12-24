@@ -54,6 +54,21 @@ namespace Unity.Pipeline.Commands
         public string[] Tags { get; set; } = Array.Empty<string>();
 
         /// <summary>
+        /// Whether the command can start a domain reload after it replies, such as by compiling
+        /// scripts or entering Play Mode. Served in the command catalog as <c>mayReloadDomain</c>, so
+        /// a client knows to wait for the Editor to answer again before its next command.
+        /// Default: false.
+        /// </summary>
+        public bool MayReloadDomain { get; set; }
+
+        /// <summary>
+        /// Whether Undo can take back every change the command makes, so a transactional
+        /// <c>job batch</c> may run it. Default: false, and a transactional batch refuses the command
+        /// unless its <see cref="Effect"/> is <see cref="CommandEffect.ReadOnly"/>.
+        /// </summary>
+        public bool Revertible { get; set; }
+
+        /// <summary>
         /// Create a new CLI command attribute.
         /// </summary>
         /// <param name="group">Group the command belongs to</param>

@@ -96,35 +96,27 @@ namespace Unity.Pipeline.Models
         /// <returns>A populated descriptor for this Player instance.</returns>
         public static RuntimeInstanceDescriptor CreateCurrent(int port, RuntimePipelineConfig config)
         {
-            try
-            {
-                var pid = System.Diagnostics.Process.GetCurrentProcess().Id;
-                var unityVersion = Application.unityVersion;
-                var platform = Application.platform.ToString();
-                var buildGuid = Application.buildGUID;
-                var workingDir = Directory.GetCurrentDirectory();
+            var pid = System.Diagnostics.Process.GetCurrentProcess().Id;
+            var unityVersion = Application.unityVersion;
+            var platform = Application.platform.ToString();
+            var buildGuid = Application.buildGUID;
+            var workingDir = Directory.GetCurrentDirectory();
 
-                var token = SecurityTokenManager.GetOrCreateToken();
+            var token = SecurityTokenManager.GetOrCreateToken();
 
-                return new RuntimeInstanceDescriptor
-                {
-                    Capabilities = BasePipelineServer.Capabilities,
-                    Pid = pid,
-                    Port = port,
-                    Platform = platform,
-                    UnityVersion = unityVersion,
-                    BuildGuid = buildGuid,
-                    StartedAt = DateTime.UtcNow,
-                    LastHeartbeat = DateTime.UtcNow,
-                    WorkingDirectory = workingDir,
-                    EvalToken = token
-                };
-            }
-            catch (Exception ex)
+            return new RuntimeInstanceDescriptor
             {
-                UnityEngine.Debug.LogError($"Pipeline: CreateCurrent failed: {ex.Message}");
-                throw;
-            }
+                Capabilities = BasePipelineServer.Capabilities,
+                Pid = pid,
+                Port = port,
+                Platform = platform,
+                UnityVersion = unityVersion,
+                BuildGuid = buildGuid,
+                StartedAt = DateTime.UtcNow,
+                LastHeartbeat = DateTime.UtcNow,
+                WorkingDirectory = workingDir,
+                EvalToken = token
+            };
         }
 
         /// <summary>
@@ -145,7 +137,7 @@ namespace Unity.Pipeline.Models
             }
             catch (Exception ex)
             {
-                UnityEngine.Debug.LogWarning($"Pipeline: Failed to read runtime descriptor: {ex.Message}");
+                PipelineLog.Warning($"Failed to read runtime descriptor: {ex.Message}");
                 return null;
             }
         }
@@ -160,9 +152,7 @@ namespace Unity.Pipeline.Models
         {
             var platform = OverridePlatform ?? Application.platform;
 
-            // On Android, Application.dataPath points inside the read-only, system-owned APK
-            // install directory (e.g. ".../base.apk") — the app cannot write there. persistentDataPath
-            // is the one location Unity guarantees is writable on Android (UUM-151968).
+            // On Android, dataPath is inside the read-only APK; persistentDataPath is the writable location.
             var workingDir = platform == RuntimePlatform.Android
                 ? Application.persistentDataPath
                 : new FileInfo($"{Application.dataPath}/..").FullName;

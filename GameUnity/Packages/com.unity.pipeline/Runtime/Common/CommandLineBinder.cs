@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
+using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using Unity.Pipeline.Commands;
 #if UNITY_6000_5_OR_NEWER
@@ -61,11 +63,8 @@ namespace Unity.Pipeline
             // they appeared after "--", which exempts them from the -foo and key=value
             // heuristics below.
             var flagFilled = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            // Which parameters were set by a BARE flag. Tracked rather than inferred from the
-            // stored value being boolean: an untyped parameter given the literal token `true`
-            // also stores a boolean, and conflating the two reported a phantom missing value.
-            // The token as typed, per parameter, so a type error can quote the user verbatim even
-            // when the stored value was literal-parsed into a non-string.
+            // rawTokens lets a type error quote the user verbatim. bareFlagged is tracked, not inferred:
+            // an untyped parameter given `true` also stores a boolean.
             var rawTokens = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             var bareFlagged = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var positionals = new List<string>();
@@ -260,25 +259,51 @@ namespace Unity.Pipeline
             return problems.Count == 0;
         }
 
-        /// <summary>
-        /// Decides what JSON type a token is stored as.
-        ///
-        /// <para>For a parameter with a DECLARED type the answer is always a string: the type
-        /// itself disambiguates, and <c>ConvertParameterToken</c> widens it downstream. That is
-        /// also the fix over the CLI's old client-side guessing, which turned <c>007</c> into the
-        /// number 7 even for a declared <c>string</c>.</para>
-        ///
-        /// <para>An UNTYPED parameter (<c>JToken</c>/<c>JObject</c>/<c>JArray</c>/<c>object</c> —
-        /// 14 of them across 12 shipped commands, e.g. <c>set_serialized_field.value</c>) has
-        /// nothing to coerce toward, so the token's shape is the only signal there is. Those keep
-        /// the literal rules the CLI used, or a working <c>--value 5</c> would silently start
-        /// sending the string "5".</para>
-        /// </summary>
+        /// <summary>Stores a declared-type token as a string; an untyped parameter's token is literal-parsed.</summary>
         private static JToken StoreValue(CommandParameterInfo parameter, string token)
         {
-            return IsUntypedTarget(parameter.ParameterType) && TryParseLiteral(token, out var literal)
+            return IsUntypedTarget(parameter.ParameterType)
+                && (TryParseLiteral(token, out var literal) || TryParseJsonString(token, out literal))
                 ? literal
                 : token;
+        }
+
+        /// <summary>Marks a string already decoded from a quoted token, so it is not parsed as JSON again.</summary>
+        sealed class DecodedString
+        {
+            internal static readonly DecodedString Instance = new DecodedString();
+        }
+
+        internal static bool IsDecodedString(JToken token) => token.Annotation<DecodedString>() != null;
+
+        /// <summary>
+        /// A token that is one JSON string, such as <c>"Fast"</c> with its quotes, as that string.
+        /// Dates stay text: the token is what the caller typed, not a value to reformat.
+        /// </summary>
+        private static bool TryParseJsonString(string token, out JToken value)
+        {
+            value = null;
+            if (token.Length < 2 || token[0] != '"')
+                return false;
+
+            try
+            {
+                using (var reader = new JsonTextReader(new StringReader(token)) { DateParseHandling = DateParseHandling.None })
+                {
+                    if (!reader.Read() || reader.TokenType != JsonToken.String)
+                        return false;
+                    var text = (string)reader.Value;
+                    if (reader.Read())
+                        return false;
+                    value = new JValue(text);
+                    value.AddAnnotation(DecodedString.Instance);
+                    return true;
+                }
+            }
+            catch (JsonReaderException)
+            {
+                return false;
+            }
         }
 
         /// <summary>A declared type that can hold any JSON value, so it constrains nothing.</summary>
@@ -373,20 +398,13 @@ namespace Unity.Pipeline
         {
             var targetType = parameter.ParameterType;
 
-            // A bare flag implied `true`. On a parameter that cannot hold a boolean at all the
-            // user simply omitted the value, which reads better as EmptyValue than as a type
-            // error. Untyped is not the same as bool-capable: `object`, `JToken` and `JValue`
-            // hold `true` happily, while `JObject` and `JArray` cannot, and letting the implied
-            // `true` reach the converter reported those as a type error instead.
+            // A bare flag on a parameter that cannot hold a boolean is a missing value, not a type error.
             if (wasBareFlag && !CanHoldBoolean(targetType))
             {
                 return new ArgProblem { Kind = ArgProblemKind.EmptyValue, Name = parameter.Name };
             }
 
-            // The token as the user typed it. An untyped target stores a literal-parsed JValue,
-            // so the stored value is not always a string and its text is not always the token
-            // (`007` parses to 7) — reading it back from the value dropped or altered the quote
-            // the diagnostic exists to show.
+            // Quote the token as typed: an untyped target stores a literal-parsed value (`007` becomes 7).
             var token = rawToken ?? (value.Type == JTokenType.String ? value.Value<string>() : null);
 
             // Enums are NOT pre-matched against Enum.GetNames. The converter accepts a [Flags]
@@ -399,6 +417,12 @@ namespace Unity.Pipeline
                 var converted = BasePipelineServer.ConvertParameterToken(value, targetType);
                 if (converted == null && !string.IsNullOrEmpty(token))
                     return TypeMismatch(parameter, token, targetType);
+            }
+            catch (StructuredInputSerializer.UnknownKeyException ex)
+            {
+                var problem = TypeMismatch(parameter, token, targetType);
+                problem.Detail = ex.Message;
+                return problem;
             }
             catch (Exception)
             {
@@ -461,19 +485,7 @@ namespace Unity.Pipeline
             return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
         }
 
-        /// <summary>
-        /// A bare <c>key=value</c> positional whose left side names <paramref name="slot"/> — the
-        /// very parameter the token is about to fill, which is what makes it a misremembered
-        /// <c>--key value</c> rather than a value.
-        ///
-        /// <para>Testing the token against its OWN slot, rather than against every declared name,
-        /// is what keeps legal code clean: <c>eval "timeout=5;"</c> lands on <c>code</c>, and
-        /// <c>timeout</c> is a different parameter, so the token is a statement. Matching any
-        /// declared name rejected it while the equivalent structured request succeeded.</para>
-        ///
-        /// <para>A token that assigns its own slot (<c>eval "code=1;"</c>) stays ambiguous by
-        /// nature and is still reported; <c>--</c> is the documented way through.</para>
-        /// </summary>
+        /// <summary>A <c>key=value</c> positional naming its own slot, so <c>eval "timeout=5;"</c> stays legal.</summary>
         private static bool IsBareAssignmentNamingItsOwnSlot(string token, CommandParameterInfo slot)
         {
             if (string.IsNullOrEmpty(token) || token[0] == '-')
@@ -484,13 +496,7 @@ namespace Unity.Pipeline
             return string.Equals(slot.Name, token.Substring(0, equals), StringComparison.OrdinalIgnoreCase);
         }
 
-        /// <summary>
-        /// The keys of a structured <c>parameters</c> object that name no parameter of
-        /// <paramref name="command"/>, as <see cref="ArgProblemKind.UnknownName"/> problems. Keys
-        /// match a parameter name exactly, the way <c>ExtractCommandParameters</c> reads them, so a
-        /// key that differs only in case is unknown too, and its suggestion names the real one.
-        /// Without this a misspelled or renamed key was dropped and the command ran on its default.
-        /// </summary>
+        /// <summary>The keys of <paramref name="parameters"/> that exactly match no parameter name.</summary>
         internal static List<ArgProblem> FindUnknownParameters(CommandInfo command, JObject parameters)
         {
             var problems = new List<ArgProblem>();
@@ -512,6 +518,14 @@ namespace Unity.Pipeline
                     });
             }
             return problems;
+        }
+
+        /// <summary>Throws an <see cref="ArgumentException"/> naming each key of <paramref name="parameters"/> that is not a parameter of <paramref name="command"/>.</summary>
+        internal static void ThrowIfUnknownParameters(CommandInfo command, JObject parameters)
+        {
+            var unknown = FindUnknownParameters(command, parameters);
+            if (unknown.Count > 0)
+                throw new ArgumentException(BasePipelineServer.DescribeArgProblems(command, unknown, structured: true));
         }
 
         private static string SuggestParameterName(string name, IReadOnlyList<CommandParameterInfo> declared)

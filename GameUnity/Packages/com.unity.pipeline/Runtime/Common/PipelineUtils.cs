@@ -12,7 +12,7 @@ namespace Unity.Pipeline
     /// <c>EntityId</c>&lt;-&gt;<c>int</c> conversions. This struct stores the concrete id type for the
     /// running editor — <see cref="EntityId"/> on 6000.4+, <c>int</c> below — and converts implicitly to
     /// it so it can be passed straight to Unity APIs. All version branching for object ids is confined
-    /// here. It (de)serializes as a single JSON integer (the raw ulong on 6000.4+, the int below).
+    /// here. It serializes as a JSON string holding its raw value in decimal, and reads that or a JSON integer.
     /// </summary>
     [JsonConverter(typeof(ObjectIdConverter))]
     internal readonly struct ObjectId : System.IEquatable<ObjectId>
@@ -76,7 +76,7 @@ namespace Unity.Pipeline
         public override bool Equals(object obj) => obj is ObjectId other && Equals(other);
         /// <summary>The canonical numeric wire form (see <see cref="RawValue"/>).</summary>
         /// <returns>The numeric string form.</returns>
-        public override string ToString() => RawValue.ToString();
+        public override string ToString() => RawValue.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
         /// <summary>Parse the canonical numeric form produced by <see cref="ToString"/>.</summary>
         /// <param name="s">The numeric string to parse.</param>
@@ -84,9 +84,9 @@ namespace Unity.Pipeline
         public static ObjectId Parse(string s)
         {
 #if UNITY_6000_4_OR_NEWER
-            return FromRaw(ulong.Parse(s));
+            return FromRaw(ulong.Parse(s, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture));
 #else
-            return FromRaw(long.Parse(s));
+            return FromRaw(long.Parse(s, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture));
 #endif
         }
 
@@ -97,25 +97,28 @@ namespace Unity.Pipeline
         public static bool TryParse(string s, out ObjectId id)
         {
 #if UNITY_6000_4_OR_NEWER
-            if (ulong.TryParse(s, out var raw)) { id = FromRaw(raw); return true; }
+            if (ulong.TryParse(s, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var raw)) { id = FromRaw(raw); return true; }
 #else
-            if (long.TryParse(s, out var raw)) { id = FromRaw(raw); return true; }
+            if (long.TryParse(s, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var raw)) { id = FromRaw(raw); return true; }
 #endif
             id = default;
             return false;
         }
     }
 
-    /// <summary>JSON converter: an <see cref="ObjectId"/> is a single integer on the wire.</summary>
+    /// <summary>JSON converter: an <see cref="ObjectId"/> is a decimal string on the wire.</summary>
     sealed class ObjectIdConverter : JsonConverter<ObjectId>
     {
-        /// <summary>Write an <see cref="ObjectId"/> as its raw numeric wire value.</summary>
+        /// <summary>
+        /// Write an <see cref="ObjectId"/> as its raw value in a decimal string: a 64-bit EntityId can exceed
+        /// 2^53, which JSON readers that hold numbers as doubles round.
+        /// </summary>
         /// <param name="writer">The JSON writer.</param>
         /// <param name="value">The id to write.</param>
         /// <param name="serializer">The active serializer.</param>
         public override void WriteJson(JsonWriter writer, ObjectId value, JsonSerializer serializer)
         {
-            writer.WriteValue(value.RawValue);
+            writer.WriteValue(value.ToString());
         }
 
         /// <summary>Read an <see cref="ObjectId"/> from either its numeric or string wire form.</summary>
@@ -160,6 +163,16 @@ namespace Unity.Pipeline
 #endif
         }
 
+        /// <summary>
+        /// An assembly's simple name. Use it instead of <c>GetName().Name</c> when scanning loaded
+        /// assemblies: on Windows, <c>GetName()</c> builds the code base of an assembly loaded from
+        /// bytes from the working directory in the ANSI code page, and throws when that isn't valid UTF-8.
+        /// </summary>
+        /// <param name="assembly">The assembly to name.</param>
+        /// <returns>The assembly's simple name, or null for a null assembly.</returns>
+        internal static string GetAssemblyName(System.Reflection.Assembly assembly) =>
+            assembly == null ? null : new System.Reflection.AssemblyName(assembly.FullName).Name;
+
         /// <summary>Load a compiled assembly from raw bytes (used by the method-reload/eval compilers).</summary>
         /// <param name="bytes">The assembly image.</param>
         /// <param name="pdb">The matching portable PDB, if any.</param>
@@ -167,7 +180,18 @@ namespace Unity.Pipeline
         public static System.Reflection.Assembly LoadFromBytes(byte[] bytes, byte[] pdb = null)
         {
 #if UNITY_6000_5_OR_NEWER
-            return UnityEngine.Assemblies.CurrentAssemblies.LoadFromBytes(bytes, pdb);
+            try
+            {
+                return UnityEngine.Assemblies.CurrentAssemblies.LoadFromBytes(bytes, pdb);
+            }
+#pragma warning disable CS0618, UAC0020 // Mono still throws this obsolete type; Assembly.Load is the only other loader.
+            catch (System.ExecutionEngineException e) when (e.Message.StartsWith("String conversion error", System.StringComparison.Ordinal))
+            {
+                // Unity's loader calls GetName() on every loaded assembly, which throws once one was
+                // loaded from bytes under a non-ASCII working directory (see GetAssemblyName).
+                return System.Reflection.Assembly.Load(bytes, pdb);
+            }
+#pragma warning restore CS0618, UAC0020
 #else
             return System.Reflection.Assembly.Load(bytes, pdb);
 #endif

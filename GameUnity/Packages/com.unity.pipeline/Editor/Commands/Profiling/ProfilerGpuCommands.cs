@@ -1,6 +1,6 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
+using Newtonsoft.Json.Linq;
 using System.Reflection;
 using System.Threading.Tasks;
 using Unity.Pipeline.Commands;
@@ -14,6 +14,7 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
     static class ProfilerGpuCommands
     {
         const string NoSamplesNote = "No GPU samples in this range. Record with the GPU Usage Profiler module enabled, on a graphics API that supports GPU recording (SystemInfo.supportsGpuRecorder).";
+        const string OverlappingNote = "GPU times do not add up into parents in this capture, as on tile-based GPUs: each GPU sample measures its whole render pass, so samples overlap and their times cannot be added. A parent without its own GPU sample shows its longest child's time, and a marker with several samples in a frame shows its longest one.";
 
         const int SlowRangeFrames = 300;
         internal const string NoGpuColumnsMessage = "This Editor's Profiler API exposes no GPU hierarchy columns.";
@@ -75,6 +76,8 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
                     cmd.Log.Info(note);
 
                 var allThreads = string.Equals(thread, "all", StringComparison.OrdinalIgnoreCase);
+                var overlapping = false;
+                bool? tiledFlag = null;
                 var markers = new Dictionary<string, GpuMarker>(StringComparer.Ordinal);
                 var gpuThreads = new HashSet<string>(StringComparer.Ordinal);
                 var gpuFrameMs = new List<double>();
@@ -121,11 +124,14 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
                             if (view == null || !view.valid)
                                 continue;
                             var root = view.GetRootItemID();
-                            if (view.GetItemColumnDataAsFloat(root, s_TotalGpuColumn) <= 0)
+                            var spans = Spans(view, s_TotalGpuColumn);
+                            if (Span(view, root, s_TotalGpuColumn, spans) <= 0)
                                 continue;
 
+                            overlapping |= spans != null;
+                            tiledFlag = tiledFlag == true ? true : TiledGpuOrNull(view) ?? tiledFlag;
                             gpuThreads.Add(threadName);
-                            Walk(view, root, threadName, onPath, perFrame, markers, childLists, indices);
+                            Walk(view, root, threadName, onPath, perFrame, markers, childLists, indices, spans);
                         }
                     }
 
@@ -149,48 +155,81 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
 
                 if (markers.Count == 0)
                     cmd.Log.Warning(allThreads ? NoSamplesNote : $"No GPU samples on thread '{thread}'.");
+                if (overlapping)
+                    cmd.Log.Warning(OverlappingNote);
                 if (last - first + 1 > SlowRangeFrames)
                     cmd.Log.Warning($"GPU aggregation reads a hierarchy view per frame and thread, so a range of {last - first + 1} frames is slow. Narrow first-frame and last-frame, or set thread.");
 
                 var excludeNames = MarkerFilter.Parse(exclude);
-                var kept = markers.Where(p => !excludeNames.Contains(p.Key)).ToList();
-                var matched = excludeNames.Where(markers.ContainsKey).OrderBy(n => n, StringComparer.Ordinal).ToList();
+                var kept = new List<KeyValuePair<string, GpuMarker>>(markers.Count);
+                foreach (var p in markers)
+                {
+                    if (!excludeNames.Contains(p.Key))
+                        kept.Add(p);
+                }
+
+                var matched = new List<string>();
+                foreach (var n in excludeNames)
+                {
+                    if (markers.ContainsKey(n))
+                        matched.Add(n);
+                }
+
+                matched.Sort(StringComparer.Ordinal);
                 if (matched.Count > 0)
                     cmd.Log.Info($"Excluded {matched.Count} markers: {string.Join(", ", matched)}.");
-                var selfShareMs = kept.Sum(p => p.Value.SelfSumMs);
+                var selfShareMs = 0.0;
+                foreach (var p in kept)
+                    selfShareMs += p.Value.SelfSumMs;
 
-                var filtered = kept.Where(p => string.IsNullOrEmpty(filter) || p.Key.IndexOf(filter, StringComparison.OrdinalIgnoreCase) >= 0);
-                var ordered = sortBy == GpuSort.Total
-                    ? filtered.OrderByDescending(p => p.Value.TotalSumMs)
-                    : filtered.OrderByDescending(p => p.Value.SelfSumMs);
+                var ordered = new List<KeyValuePair<string, GpuMarker>>(kept.Count);
+                foreach (var p in kept)
+                {
+                    if (string.IsNullOrEmpty(filter) || p.Key.IndexOf(filter, StringComparison.OrdinalIgnoreCase) >= 0)
+                        ordered.Add(p);
+                }
+
+                ordered.Sort((a, b) =>
+                {
+                    var c = sortBy == GpuSort.Total
+                        ? b.Value.TotalSumMs.CompareTo(a.Value.TotalSumMs)
+                        : b.Value.SelfSumMs.CompareTo(a.Value.SelfSumMs);
+                    return c != 0 ? c : StringComparer.Ordinal.Compare(a.Key, b.Key);
+                });
 
                 if (s.LoadGeneration != generation)
                     cmd.Log.Debug($"Loaded '{s.Path}' into the Profiler for this analysis.");
                 var gpuFrameStats = SeriesStats.From(gpuFrameMs);
-                cmd.Log.Info($"Analyzed GPU time over frames {first}..{last} of session {s.Id}, threads {string.Join(", ", gpuThreads.OrderBy(n => n, StringComparer.Ordinal))}, sorted by {sortBy.ToString().ToLowerInvariant()}." +
+                cmd.Log.Info($"Analyzed GPU time over frames {first}..{last} of session {s.Id}, threads {string.Join(", ", SortedOrdinal(gpuThreads))}, sorted by {sortBy.ToString().ToLowerInvariant()}." +
                     (gpuFrameStats == null ? "" : $" GPU frame time: {Newtonsoft.Json.JsonConvert.SerializeObject(gpuFrameStats.ToJson())} ms."));
 
-                var records = ordered
-                        .ThenBy(p => p.Key, StringComparer.Ordinal)
-                        .Take(Math.Max(0, limit))
-                        .Select(p => MarkerDescriptions.Annotate(new
+                var markerSelves = new List<GpuTrust.MarkerSelf>(kept.Count);
+                foreach (var p in kept)
+                    markerSelves.Add(new GpuTrust.MarkerSelf(p.Key, p.Value.SelfSumMs));
+                var passes = GpuTrust.AssessPasses(tiledFlag, markerSelves);
+                var recordCount = Math.Min(ordered.Count, Math.Max(0, limit));
+                for (var i = 0; i < recordCount; i++)
+                {
+                    var p = ordered[i];
+                    cmd.Result.WriteRecord(MarkerDescriptions.Annotate(new
+                    {
+                        name = p.Key,
+                        threads = SortedOrdinal(p.Value.Threads),
+                        trust = passes.TrustFor(p.Key).ToJson(),
+                        framesPresent = p.Value.Frames.Count,
+                        selfPercent = selfShareMs <= 0 ? 0 : Math.Round(100.0 * p.Value.SelfSumMs / selfShareMs, 3),
+                        gpuSelfMs = Stats(p.Value.SelfMs, p.Value.Frames),
+                        gpuTotalMs = Stats(p.Value.TotalMs, p.Value.Frames),
+                        heaviest = new
                         {
-                            name = p.Key,
-                            threads = p.Value.Threads.OrderBy(n => n, StringComparer.Ordinal).ToList(),
-                            framesPresent = p.Value.Frames.Count,
-                            selfPercent = selfShareMs <= 0 ? 0 : Math.Round(100.0 * p.Value.SelfSumMs / selfShareMs, 3),
-                            gpuSelfMs = Stats(p.Value.SelfMs, p.Value.Frames),
-                            gpuTotalMs = Stats(p.Value.TotalMs, p.Value.Frames),
-                            heaviest = new
-                            {
-                                frame = p.Value.HeaviestFrame,
-                                thread = p.Value.HeaviestThread,
-                                sampleId = p.Value.HeaviestSample,
-                                gpuSelfMs = Math.Round(p.Value.HeaviestSelfMs, 3)
-                            }
-                        }, p.Key));
-                foreach (var record in records)
-                    cmd.Result.WriteRecord(record);
+                            frame = p.Value.HeaviestFrame,
+                            thread = p.Value.HeaviestThread,
+                            sampleId = p.Value.HeaviestSample,
+                            gpuSelfMs = Math.Round(p.Value.HeaviestSelfMs, 3)
+                        }
+                    }, p.Key));
+                }
+
                 return ExitCode.Success;
             }
             catch (AnalysisInterruptedException ex)
@@ -206,7 +245,7 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
         /// </summary>
         static void Walk(HierarchyFrameDataView view, int id, string thread, Dictionary<string, int> onPath,
             Dictionary<string, FrameSums> perFrame, Dictionary<string, GpuMarker> markers,
-            List<List<int>> childLists, List<int> indices, int depthLevel = 0)
+            List<List<int>> childLists, List<int> indices, Dictionary<int, float> spans, int depthLevel = 0)
         {
             // One reusable children list per depth: a list is only needed while its level is being walked.
             if (depthLevel == childLists.Count)
@@ -216,9 +255,15 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
             view.GetItemChildren(id, children);
             foreach (var child in children)
             {
+                if (Span(view, child, s_TotalGpuColumn, spans) <= 0)
+                    continue;
+
                 var total = view.GetItemColumnDataAsFloat(child, s_TotalGpuColumn);
                 if (total <= 0)
+                {
+                    Walk(view, child, thread, onPath, perFrame, markers, childLists, indices, spans, depthLevel + 1);
                     continue;
+                }
 
                 var name = view.GetItemName(child);
                 if (!perFrame.TryGetValue(name, out var sums))
@@ -235,7 +280,7 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
 
                 marker.Threads.Add(thread);
                 var self = view.GetItemColumnDataAsFloat(child, s_SelfGpuColumn);
-                sums.SelfMs += self;
+                sums.SelfMs = GpuSpans.Combine(sums.SelfMs, self, spans != null);
                 if (self > sums.HeaviestSelfMs)
                 {
                     sums.HeaviestSelfMs = self;
@@ -245,22 +290,32 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
 
                 onPath.TryGetValue(name, out var depth);
                 if (depth == 0)
-                    sums.TotalMs += total;
+                    sums.TotalMs = GpuSpans.Combine(sums.TotalMs, total, spans != null);
 
                 onPath[name] = depth + 1;
-                Walk(view, child, thread, onPath, perFrame, markers, childLists, indices, depthLevel + 1);
+                Walk(view, child, thread, onPath, perFrame, markers, childLists, indices, spans, depthLevel + 1);
                 onPath[name] = depth;
             }
         }
 
         static object Stats(List<double> perFrame, List<int> frames)
         {
-            var sorted = perFrame.OrderBy(v => v).ToList();
-            var maxIndex = perFrame.IndexOf(perFrame.Max());
+            var sorted = new List<double>(perFrame);
+            sorted.Sort();
+            var maxIndex = 0;
+            var sum = 0.0;
+            for (var i = 0; i < perFrame.Count; i++)
+            {
+                var v = perFrame[i];
+                sum += v;
+                if (v > perFrame[maxIndex] || (double.IsNaN(perFrame[maxIndex]) && !double.IsNaN(v)))
+                    maxIndex = i;
+            }
+
             return new
             {
-                sum = Math.Round(perFrame.Sum(), 3),
-                mean = Math.Round(perFrame.Average(), 3),
+                sum = Math.Round(sum, 3),
+                mean = Math.Round(sum / perFrame.Count, 3),
                 median = Math.Round(ProfilerAnalysisMath.Percentile(sorted, 0.5), 3),
                 max = Math.Round(sorted[sorted.Count - 1], 3),
                 maxFrame = frames[maxIndex]
@@ -280,23 +335,24 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
         /// The GPU counterpart of a CPU hot path: from the root, the heaviest child by GPU total that is not excluded,
         /// ending at the first step whose own GPU time is at least that of its heaviest child. Main thread only.
         /// </summary>
-        internal static List<object> GpuHotPath(HierarchyFrameDataView view, int totalCol, int selfCol, ISet<string> excludedNames, out double firstTotalMs)
+        internal static List<object> GpuHotPath(HierarchyFrameDataView view, int totalCol, int selfCol, ISet<string> excludedNames, out double firstTotalMs,
+            Dictionary<int, float> spans = null)
         {
             var steps = new List<object>();
             firstTotalMs = 0;
-            var rootMs = view.GetItemColumnDataAsFloat(view.GetRootItemID(), totalCol);
+            var rootMs = Span(view, view.GetRootItemID(), totalCol, spans);
             var parentMs = rootMs;
             var node = view.GetRootItemID();
             while (steps.Count < RawCallTree.MaxHotPathDepth)
             {
-                var next = HeaviestChild(view, node, totalCol, excludedNames);
+                var next = HeaviestChild(view, node, totalCol, excludedNames, spans);
                 if (next == HierarchyFrameDataView.invalidSampleId)
                     break;
 
-                var totalMs = view.GetItemColumnDataAsFloat(next, totalCol);
+                var totalMs = Span(view, next, totalCol, spans);
                 var selfMs = view.GetItemColumnDataAsFloat(next, selfCol);
-                var below = HeaviestChild(view, next, totalCol, excludedNames);
-                var leaf = below == HierarchyFrameDataView.invalidSampleId || selfMs >= view.GetItemColumnDataAsFloat(below, totalCol);
+                var below = HeaviestChild(view, next, totalCol, excludedNames, spans);
+                var leaf = below == HierarchyFrameDataView.invalidSampleId || selfMs >= Span(view, below, totalCol, spans);
                 var name = view.GetItemName(next);
                 if (steps.Count == 0)
                     firstTotalMs = totalMs;
@@ -324,7 +380,45 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
 
         static double Percent(double part, double whole) => whole <= 0 ? 0 : Math.Round(100.0 * part / whole, 1);
 
-        static int HeaviestChild(HierarchyFrameDataView view, int parent, int totalCol, ISet<string> excludedNames)
+        static Dictionary<int, float> Spans(HierarchyFrameDataView view, int totalCol)
+        {
+            var root = view.GetRootItemID();
+            return GpuSpans.Compute(root, IsTiledGpu(view), id => view.GetItemColumnDataAsFloat(id, totalCol), view.GetItemChildren);
+        }
+
+        static PropertyInfo s_IsTiledGpuProperty;
+        static bool s_IsTiledGpuPropertyResolved;
+
+        internal static bool IsTiledGpu(FrameDataView view) => TiledGpuOrNull(view) == true;
+
+        /// <summary>Whether the Editor flags the frame as tiled; null when this Editor has no such property.</summary>
+        internal static bool? TiledGpuOrNull(FrameDataView view)
+        {
+            if (!s_IsTiledGpuPropertyResolved)
+            {
+                s_IsTiledGpuPropertyResolved = true;
+                s_IsTiledGpuProperty = typeof(FrameDataView).GetProperty("isTiledGpu", BindingFlags.NonPublic | BindingFlags.Instance);
+            }
+
+            try
+            {
+                return s_IsTiledGpuProperty?.GetValue(view) as bool?;
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
+
+        /// <summary>An item's GPU total, or its span from <see cref="GpuSpans"/> when <paramref name="spans"/> is set.</summary>
+        static float Span(HierarchyFrameDataView view, int id, int totalCol, Dictionary<int, float> spans)
+        {
+            if (spans == null)
+                return view.GetItemColumnDataAsFloat(id, totalCol);
+            return spans.TryGetValue(id, out var ms) ? ms : 0;
+        }
+
+        static int HeaviestChild(HierarchyFrameDataView view, int parent, int totalCol, ISet<string> excludedNames, Dictionary<int, float> spans)
         {
             var children = new List<int>();
             view.GetItemChildren(parent, children);
@@ -332,7 +426,7 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
             var bestMs = 0f;
             foreach (var child in children)
             {
-                var ms = view.GetItemColumnDataAsFloat(child, totalCol);
+                var ms = Span(view, child, totalCol, spans);
                 if (ms <= 0 || excludedNames.Contains(view.GetItemName(child)))
                     continue;
                 if (best == HierarchyFrameDataView.invalidSampleId || ms > bestMs)
@@ -351,7 +445,23 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
             indices = indices ?? new List<int>();
             indices.Clear();
             view.GetItemRawFrameDataViewIndices(id, indices);
-            return indices.Count > 0 ? indices.Min() : -1;
+            if (indices.Count == 0)
+                return -1;
+            var min = indices[0];
+            for (var i = 1; i < indices.Count; i++)
+            {
+                if (indices[i] < min)
+                    min = indices[i];
+            }
+
+            return min;
+        }
+
+        static List<string> SortedOrdinal(IEnumerable<string> names)
+        {
+            var sorted = new List<string>(names);
+            sorted.Sort(StringComparer.Ordinal);
+            return sorted;
         }
 
         sealed class GpuGroup
@@ -377,7 +487,10 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
 
             var threadIndices = new List<int>();
             if (allThreads)
-                threadIndices.AddRange(threads.Select(t => t.Index));
+            {
+                foreach (var t in threads)
+                    threadIndices.Add(t.Index);
+            }
             else
             {
                 var index = s.ResolveThread(frame, thread, out var resolveError);
@@ -386,6 +499,8 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
                 threadIndices.Add(index);
             }
 
+            var overlapping = false;
+            bool? tiledFlag = null;
             var hotPaths = new List<(double Total, object Entry)>();
             var groups = new Dictionary<string, GpuGroup>(StringComparer.Ordinal);
             var matchedExclusions = new HashSet<string>(StringComparer.Ordinal);
@@ -400,12 +515,15 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
                 }
 
                 var root = view.GetRootItemID();
-                var rootMs = view.GetItemColumnDataAsFloat(root, totalCol);
+                tiledFlag = tiledFlag == true ? true : TiledGpuOrNull(view) ?? tiledFlag;
+                var spans = Spans(view, totalCol);
+                var rootMs = Span(view, root, totalCol, spans);
                 if (rootMs <= 0)
                     continue;
 
+                overlapping |= spans != null;
                 var threadName = threads[index].Name;
-                var steps = GpuHotPath(view, totalCol, selfCol, excludeNames, out var firstTotalMs);
+                var steps = GpuHotPath(view, totalCol, selfCol, excludeNames, out var firstTotalMs, spans);
                 if (steps.Count > 0)
                     hotPaths.Add((firstTotalMs, new { thread = threadName, threadMs = Math.Round(rootMs, 3), steps }));
 
@@ -418,9 +536,11 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
                     view.GetItemChildren(pending.Pop(), children);
                     foreach (var child in children)
                     {
-                        if (view.GetItemColumnDataAsFloat(child, totalCol) <= 0)
+                        if (Span(view, child, totalCol, spans) <= 0)
                             continue;
                         pending.Push(child);
+                        if (view.GetItemColumnDataAsFloat(child, totalCol) <= 0)
+                            continue;
 
                         var name = view.GetItemName(child);
                         if (excludeNames.Contains(name))
@@ -435,7 +555,7 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
                         }
 
                         var self = view.GetItemColumnDataAsFloat(child, selfCol);
-                        group.SelfMs += self;
+                        group.SelfMs = GpuSpans.Combine(group.SelfMs, self, spans != null);
                         group.Instances += view.GetItemMergedSamplesCount(child);
                         if (self > group.HeaviestSelfMs)
                         {
@@ -450,21 +570,53 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
 
             if (hotPaths.Count == 0)
                 cmd.Log.Warning(NoSamplesNote);
+            if (overlapping)
+                cmd.Log.Warning(OverlappingNote);
 
-            var topSelf = groups
-                .OrderByDescending(p => p.Value.SelfMs).ThenBy(p => p.Key, StringComparer.Ordinal)
-                .Take(Math.Max(0, limit))
-                .Select(p => MarkerDescriptions.Annotate(new
+            var markerSelves = new List<GpuTrust.MarkerSelf>(groups.Count);
+            foreach (var g in groups)
+                markerSelves.Add(new GpuTrust.MarkerSelf(g.Key, g.Value.SelfMs));
+            var passes = GpuTrust.AssessPasses(tiledFlag, markerSelves);
+            var notes = new List<object>();
+            foreach (var r in passes.Reasons)
+            {
+                if (GpuTrust.ReasonText.ContainsKey(r))
+                    notes.Add(new GpuTrust.Note { Level = r == "pass_time_collapsed" ? "warning" : "info", Code = r, Text = GpuTrust.ReasonText[r] }.ToJson());
+            }
+
+            var sortedGroups = new List<KeyValuePair<string, GpuGroup>>(groups);
+            sortedGroups.Sort((a, b) =>
+            {
+                var c = b.Value.SelfMs.CompareTo(a.Value.SelfMs);
+                return c != 0 ? c : StringComparer.Ordinal.Compare(a.Key, b.Key);
+            });
+            var topCount = Math.Min(sortedGroups.Count, Math.Max(0, limit));
+            var topSelf = new List<JObject>(topCount);
+            for (var i = 0; i < topCount; i++)
+            {
+                var p = sortedGroups[i];
+                topSelf.Add(MarkerDescriptions.Annotate(new
                 {
                     name = p.Key,
+                    trust = passes.TrustFor(p.Key).ToJson(),
                     instances = p.Value.Instances,
                     selfMs = Math.Round(p.Value.SelfMs, 3),
                     sampleId = FirstRawIndex(p.Value.HeaviestView, p.Value.HeaviestItem),
                     thread = p.Value.HeaviestThread,
                     heaviestSelfMs = Math.Round(p.Value.HeaviestSelfMs, 3),
                     path = ProfilerSampleCommands.HierarchyPath(p.Value.HeaviestView, p.Value.HeaviestItem)
-                }, p.Key))
-                .ToList();
+                }, p.Key));
+            }
+
+            var threadNames = new List<string>(threads.Count);
+            foreach (var t in threads)
+                threadNames.Add(t.Name);
+
+            StableSort(hotPaths, (a, b) => b.Total.CompareTo(a.Total));
+            var hotPathCount = Math.Min(hotPaths.Count, Math.Max(0, limit));
+            var topHotPaths = new List<object>(hotPathCount);
+            for (var i = 0; i < hotPathCount; i++)
+                topHotPaths.Add(hotPaths[i].Entry);
 
             cmd.Result.Write(new
             {
@@ -483,13 +635,30 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
                     bottleneck = ProfilerAnalysisMath.Bottleneck(timing, target),
                     targetFrameMs = Math.Round(target, 3)
                 },
-                threads = threads.Select(t => t.Name).ToList(),
-                hotPaths = hotPaths.OrderByDescending(h => h.Total).Take(Math.Max(0, limit)).Select(h => h.Entry).ToList(),
+                tiledGpu = tiledFlag,
+                passTrust = passes.ToJson(),
+                notes,
+                threads = threadNames,
+                hotPaths = topHotPaths,
                 topSelf,
                 topGc = new List<object>(),
-                excluded = matchedExclusions.OrderBy(n => n, StringComparer.Ordinal).ToList()
+                excluded = SortedOrdinal(matchedExclusions)
             });
             return ExitCode.Success;
+        }
+
+        static void StableSort<T>(List<T> list, Comparison<T> comparison)
+        {
+            var indexed = new (T item, int index)[list.Count];
+            for (var i = 0; i < indexed.Length; i++)
+                indexed[i] = (list[i], i);
+            Array.Sort(indexed, (a, b) =>
+            {
+                var c = comparison(a.item, b.item);
+                return c != 0 ? c : a.index.CompareTo(b.index);
+            });
+            for (var i = 0; i < indexed.Length; i++)
+                list[i] = indexed[i].item;
         }
 
         static void ResolveColumns()

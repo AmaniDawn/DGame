@@ -1,13 +1,11 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Linq;
 using System.Reflection;
 using System.Threading.Tasks;
 using Unity.Pipeline.MethodReload;
 using Unity.Pipeline.Models;
 using Unity.Pipeline.Threading;
-using UnityEngine;
 #if UNITY_6000_5_OR_NEWER
 using Unity.Scripting.LifecycleManagement;
 #endif
@@ -33,7 +31,7 @@ namespace Unity.Pipeline.Compilation
         /// </summary>
         internal static bool EmitSourceLineInfo = true;
 
-#if UNITY_EDITOR || (UNITY_STANDALONE && DEBUG)
+#if UNITY_EDITOR || (UNITY_STANDALONE && (DEBUG || UNITY_INCLUDE_INSTRUMENTATION || ENABLE_PROFILER) && !ENABLE_IL2CPP)
 
         private static readonly Dictionary<string, int> _versionTracker = new();
         private const string MethodReloadTempDir = "Temp/MethodReload";
@@ -55,7 +53,6 @@ namespace Unity.Pipeline.Compilation
 
             try
             {
-                Debug.Log($"MethodReload: Starting synchronous source code compilation for {baseFileName}");
 
                 if (string.IsNullOrWhiteSpace(sourceCode))
                 {
@@ -65,11 +62,9 @@ namespace Unity.Pipeline.Compilation
                         stopwatch.ElapsedMilliseconds);
                 }
 
-                // Generate versioned assembly name
                 var nextVersion = GetNextVersion(baseFileName);
                 var assemblyName = $"{baseFileName}_{nextVersion:D3}";
 
-                // Ensure temp directory exists
                 Directory.CreateDirectory(MethodReloadTempDir);
 
                 // The interpreter path needs only the bytes (no Assembly.Load), with the PDB embedded
@@ -87,7 +82,7 @@ namespace Unity.Pipeline.Compilation
                         "Method reload source code compilation failed" +
                         (dumpPath != null ? $" (generated source: {dumpPath})" : ""),
                         stopwatch.ElapsedMilliseconds,
-                        compilationResult.Diagnostics.Select(FormatDiagnostic).ToList());
+                        compilationResult.Diagnostics.ConvertAll(FormatDiagnostic));
                 }
 
                 List<string> registeredMethods;
@@ -107,21 +102,18 @@ namespace Unity.Pipeline.Compilation
                     registeredMethods = RegisterMethodReloadMethods(compilationResult.Assembly, assemblyName, out skippedOverrides);
                 }
 
-                // Save assembly to disk if assemblyDir is specified
                 string actualAssemblyPath = null;
                 if (!string.IsNullOrWhiteSpace(assemblyDir))
                 {
                     Directory.CreateDirectory(assemblyDir);
                     actualAssemblyPath = Path.Combine(assemblyDir, $"{assemblyName}.dll");
                     File.WriteAllBytes(actualAssemblyPath, compilationResult.AssemblyBytes);
-                    Debug.Log($"MethodReload: Assembly saved to disk: {actualAssemblyPath}");
 
                     // Symbols are loaded in-memory; also write the .pdb next to the .dll for convenience.
                     if (compilationResult.PdbBytes != null)
                     {
                         var pdbPath = Path.Combine(assemblyDir, $"{assemblyName}.pdb");
                         File.WriteAllBytes(pdbPath, compilationResult.PdbBytes);
-                        Debug.Log($"MethodReload: Symbols saved to disk: {pdbPath}");
                     }
                 }
                 else
@@ -131,7 +123,6 @@ namespace Unity.Pipeline.Compilation
 
                 stopwatch.Stop();
 
-                Debug.Log($"MethodReload: Successfully compiled source code -> {assemblyName}.dll with {registeredMethods.Count} methods in {stopwatch.ElapsedMilliseconds}ms");
 
                 var sourceCompileResult = MethodReloadCompileResult.Success(
                     assemblyName,
@@ -144,7 +135,6 @@ namespace Unity.Pipeline.Compilation
             catch (Exception ex)
             {
                 stopwatch.Stop();
-                Debug.LogError($"MethodReload: Synchronous source code compilation failed for {baseFileName}: {ex.Message}");
                 return MethodReloadCompileResult.Failure(
                     "Exception",
                     ex.ToString(),
@@ -164,7 +154,6 @@ namespace Unity.Pipeline.Compilation
 
             try
             {
-                // Use specified assemblyDir or default to MethodReloadTempDir
                 var targetDir = !string.IsNullOrWhiteSpace(assemblyDir) ? assemblyDir : MethodReloadTempDir;
 
                 if (!Directory.Exists(targetDir))
@@ -179,21 +168,35 @@ namespace Unity.Pipeline.Compilation
                 }
 
                 var dllFiles = Directory.GetFiles(targetDir, "*.dll");
-                var groupedFiles = dllFiles
-                    .Select(f => new
+                var groupedFiles = new List<List<(string FilePath, string FileName, int Version)>>();
+                var groupsByBase = new Dictionary<string, List<(string FilePath, string FileName, int Version)>>();
+                foreach (var f in dllFiles)
+                {
+                    var fileName = Path.GetFileNameWithoutExtension(f);
+                    var version = ExtractVersion(fileName);
+                    if (version <= 0) // Only versioned method reload DLLs
+                        continue;
+
+                    var baseFilename = ExtractBaseFilename(fileName);
+                    if (!groupsByBase.TryGetValue(baseFilename, out var files))
                     {
-                        FilePath = f,
-                        FileName = Path.GetFileNameWithoutExtension(f),
-                        BaseFilename = ExtractBaseFilename(Path.GetFileNameWithoutExtension(f)),
-                        Version = ExtractVersion(Path.GetFileNameWithoutExtension(f))
-                    })
-                    .Where(f => f.Version > 0) // Only versioned method reload DLLs
-                    .GroupBy(f => f.BaseFilename)
-                    .ToList();
+                        files = new List<(string FilePath, string FileName, int Version)>();
+                        groupsByBase.Add(baseFilename, files);
+                        groupedFiles.Add(files);
+                    }
+                    files.Add((f, fileName, version));
+                }
 
                 foreach (var group in groupedFiles)
                 {
-                    var sortedFiles = group.OrderByDescending(f => f.Version).ToList();
+                    var sortedFiles = new List<(string FilePath, string FileName, int Version)>(group.Count);
+                    foreach (var file in group)
+                    {
+                        var pos = sortedFiles.Count;
+                        while (pos > 0 && sortedFiles[pos - 1].Version < file.Version)
+                            pos--;
+                        sortedFiles.Insert(pos, file);
+                    }
 
                     // Keep the latest version, delete older ones
                     for (int i = 1; i < sortedFiles.Count; i++)
@@ -201,17 +204,14 @@ namespace Unity.Pipeline.Compilation
                         var fileToDelete = sortedFiles[i];
                         File.Delete(fileToDelete.FilePath);
                         deletedFiles.Add(fileToDelete.FileName + ".dll");
-                        Debug.Log($"MethodReload: Deleted old version {fileToDelete.FileName}.dll");
                     }
                 }
 
-                // Clear registry and reset version tracker
                 MethodReloadRegistry.ClearAllOverrides();
                 _versionTracker.Clear();
 
                 stopwatch.Stop();
 
-                Debug.Log($"MethodReload: Cleanup completed - deleted {deletedFiles.Count} files in {stopwatch.ElapsedMilliseconds}ms");
 
                 return new MethodReloadCleanupResult
                 {
@@ -224,7 +224,6 @@ namespace Unity.Pipeline.Compilation
             catch (Exception ex)
             {
                 stopwatch.Stop();
-                Debug.LogError($"MethodReload: Cleanup failed: {ex.Message}");
 
                 return new MethodReloadCleanupResult
                 {
@@ -265,7 +264,7 @@ namespace Unity.Pipeline.Compilation
             var result = CompileMethodReloadAssembly(transformedCode, assemblyName, emitPdb: false, documentPath: documentPath, loadAssembly: false, embedPdb: EmitSourceLineInfo, preprocessorSymbols: preprocessorSymbols);
             if (!result.Success)
             {
-                diagnostics = result.Diagnostics.Select(FormatDiagnostic).ToList();
+                diagnostics = result.Diagnostics.ConvertAll(FormatDiagnostic);
                 var dumpPath = DumpFailedSource(assemblyName, transformedCode);
                 if (dumpPath != null)
                     diagnostics.Add($"Generated source written to {dumpPath}");
@@ -325,9 +324,6 @@ namespace Unity.Pipeline.Compilation
                 PreprocessorSymbols = preprocessorSymbols,
                 SourceCode = sourceCode,
                 AssemblyName = assemblyName,
-                // Ensure Unity.Pipeline assemblies are included (contains MethodReloadOverrideMethodAttribute)
-                // Also include test assemblies for testing scenarios
-                AdditionalAssemblyPrefixes = new[] { "Unity.Pipeline", "Unity.Pipeline.Tests" },
                 EmitDebugInformation = emitPdb,
                 EmbedDebugInformation = embedPdb,
                 DocumentPath = documentPath,
@@ -366,7 +362,7 @@ namespace Unity.Pipeline.Compilation
                     MethodReloadRegistry.RegisterMethodReloadType(type, assemblyId);
 
                     // Find methods with [MethodReloadOverrideMethod] attribute for overrides
-                    var staticMethods = type.GetMethods(BindingFlags.Public | BindingFlags.Static);
+                    var staticMethods = type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
 
                     foreach (var method in staticMethods)
                     {
@@ -375,11 +371,10 @@ namespace Unity.Pipeline.Compilation
                         if (methodReloadAttr == null)
                         {
                             // Try by name in case of type loading issues
-                            var attrByName = method.GetCustomAttributes(true)
-                                .FirstOrDefault(a => a.GetType().Name == "MethodReloadOverrideMethodAttribute");
+                            var attrByName = Array.Find(method.GetCustomAttributes(true),
+                                a => a.GetType().Name == "MethodReloadOverrideMethodAttribute");
                             if (attrByName != null)
                             {
-                                // Cast to the attribute type
                                 methodReloadAttr = attrByName as MethodReloadOverrideMethodAttribute;
                             }
                         }
@@ -398,12 +393,10 @@ namespace Unity.Pipeline.Compilation
                     }
                 }
 
-                Debug.Log($"MethodReload: Registered {registeredMethods.Count} override methods: {string.Join(", ", registeredMethods)}");
             }
             catch (Exception ex)
             {
-                Debug.LogError($"MethodReload: Error registering methods from assembly {assemblyId}: {ex.Message}");
-                Debug.LogError($"MethodReload: Stack trace: {ex.StackTrace}");
+                PipelineLog.Error($"Method reload could not register the methods of assembly {assemblyId}: {ex}");
             }
 
             return registeredMethods;

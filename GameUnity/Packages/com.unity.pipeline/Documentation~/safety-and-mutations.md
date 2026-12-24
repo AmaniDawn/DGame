@@ -1,116 +1,89 @@
-# Safety & mutations
+---
+uid: safety-and-mutations
+---
+# Safety conventions for mutating commands
 
-Mutating commands — asset writes, project-settings changes, package/build changes —
-share two conventions so command authors and clients know what to expect: a `confirm`/`dry-run` gate
-on destructive or overwriting operations, and Undo grouping via `AuthoringUndoScope`. Commands that
-resolve caller-supplied asset paths confine them with `ProjectPaths` (see
-[Creating authoring commands](authoring-commands.md)). The helpers live in `Editor/Authoring/`.
+Understand the conventions that mutating commands follow so that clients and agents can call them safely.
 
-### The confirm / dry-run convention
+A mutating command is any command that changes the project. For example, a mutating command writes assets, edits project settings, changes packages, or runs builds. Mutating commands follow shared conventions, so command authors and clients can rely on consistent behavior. For steps to apply these conventions, refer to [Create safe mutating commands](create-safe-mutating-commands.md).
 
-Destructive or overwriting commands expose two boolean `[CliArg]`s — `confirm` and `dry-run` — and
-gate their own mutation on them. There is no central dispatcher; each command applies the same simple
-rules inline:
+Mutating commands follow these conventions:
 
-- **`dry-run == true`** → validate and describe the intended change, mutate nothing, write a preview.
-  This wins even if `confirm` is also true.
-- **`confirm == false`** (and not a dry run) → refuse without mutating: log why with `cmd.Log.Error`
-  and return `ExitCode.InvalidUsage`.
-- **otherwise** (`confirm == true`, not a dry run) → perform the mutation. Group *scene/object*
-  mutations in an `AuthoringUndoScope` (see below). Asset/settings/package writes are **not** part of
-  Unity's Undo, so they run directly — say so in the command description ("Not undoable via Ctrl+Z.").
+- Confirmation before destructive changes: destructive commands require `confirm` and support a `dry-run` preview.
+- Undo grouping: scene and object changes revert as a single Undo step.
+- Path confinement: caller-supplied asset paths stay inside the authoring root or a writable package.
 
-```csharp
-[CliGroupCommand(Group, "Clear baked lightmap data for the open scene(s). Destructive: requires confirm=true (use dry-run to preview). Not undoable via Ctrl+Z.")]
-internal static ExitCode ClearBake(
-    CommandContext cmd,
-    [CliArg("confirm", "Apply the clear. Without it the call is refused.")] bool confirm = false,
-    [CliArg("dry-run", "Preview what would be cleared without clearing it.")] bool dryRun = false)
-{
-    // …resolve the open scene(s)…
-    if (dryRun)
-    {
-        cmd.Result.Write(new { status = "dry_run", wouldClear = true });
-        return ExitCode.Success;
-    }
-    if (!confirm)
-    {
-        cmd.Log.Error("Refusing to clear baked lighting. Pass confirm=true to apply, or dry-run=true to preview.");
-        return ExitCode.InvalidUsage;
-    }
+Command authors can find the helpers for these conventions in the package's `Editor/Authoring/` folder.
 
-    // Clearing baked GI is not part of Unity's Undo — no AuthoringUndoScope.
-    Lightmapping.Clear();
+## Confirmation before destructive changes
 
-    cmd.Result.Write(new { cleared = true });
-    return ExitCode.Success;
-}
-```
+Commands that delete, overwrite, or otherwise permanently change data refuse to run unless the caller passes `confirm`. The `confirm` requirement protects users from losing work by accident. Callers can also pass `dry-run` to preview a change before they apply it.
 
-Purely additive, non-destructive commands (e.g. `asset create_folder`, `animation.animator add_parameter`)
-do not take `confirm`/`dry-run`; they just perform the mutation directly.
+Each destructive command exposes two boolean `[CliArg]` parameters:
 
-### Undo grouping
+- `confirm`: the caller agrees to the change.
+- `dry-run`: the caller wants a preview of the change without applying it.
 
-Scene/object mutations are grouped with `AuthoringUndoScope` so a multi-step command reverts as a
-single Ctrl+Z step. It increments Unity's current Undo group on construction and calls
-`Undo.CollapseUndoOperations` on dispose, collapsing everything the body registers — via
-`Undo.RecordObject`, `Undo.RegisterCreatedObjectUndo`, and similar — into one named step. The command
-opts into Undo by calling those APIs inside the scope. See
-[Creating authoring commands](authoring-commands.md) for the full pattern and the per-mutation `Undo`
-API table.
+The package doesn't enforce confirmation for you. Instead, each command checks these two arguments itself and follows the same rules:
 
-> **Caveat.** Some operations are not part of Unity's Undo system. `AssetDatabase` operations, UPM
-> package changes, and settings backed by native assets may not be undoable; for those the collapse is
-> simply a no-op and Ctrl+Z will not revert the change. Don't rely on Undo to clean up such writes —
-> validate up front and fail before writing.
+| **`dry-run`** | **`confirm`** | **Result** |
+| :--- | :--- | :--- |
+| `true` | `true` or `false` | The command validates its input, describes the intended change, and writes a preview. It doesn't change anything. |
+| `false` | `false` | The command refuses to run. It logs the reason with `cmd.Log.Error` and returns `ExitCode.InvalidUsage`. |
+| `false` | `true` | The command performs the change. |
 
-### Path confinement
+### Commands that don't need confirmation
 
-Commands that accept a caller-supplied asset path resolve it through `ProjectPaths.Resolve`, which
-normalizes the path, rejects `..` traversal, and confines it to the configurable authoring root
-(default `Assets`) or to an embedded or local package under `Packages/`, so agent-supplied paths cannot
-escape the project. Registry, Git and built-in packages are read-only and refused. It returns a
-project-relative path, or `null` with an `error` string when the path escapes both.
+Commands that only add something, and don't remove or overwrite existing data, don't take `confirm` or `dry-run`. They perform the change directly. For example, `asset create_folder` and `animation.animator add_parameter` don't need confirmation.
 
-```csharp
-var normalized = ProjectPaths.Resolve(path, out var error);
-if (normalized == null)
-{
-    cmd.Log.Error(error);
-    return ExitCode.InvalidUsage;
-}
-// normalized is project-relative, under the authoring root or an embedded/local package.
-```
+## Undo grouping
 
-See [Creating authoring commands](authoring-commands.md) for the full path-handling rules and the
-`authoring set_root` / `authoring get_root` commands that adjust the root.
+A command that makes several scene or object changes can use `AuthoringUndoScope` to revert all of them as a single Undo step. When a command creates the scope, the scope increments Unity's current Undo group. When the command disposes of the scope, the scope calls `Undo.CollapseUndoOperations`, which collapses every change the command registered inside it into one named step.
 
-Parameters that name an arbitrary file rather than a project asset are not confined, and accept any
-path the user can access:
+A command registers a change through `Undo.RecordObject`, `Undo.RegisterCreatedObjectUndo`, and similar APIs. Undo support is opt-in: a change that the command doesn't register this way isn't part of the step. For the full pattern and the per-change `Undo` API table, refer to [Creating authoring commands](authoring-commands.md).
 
-| Command | Parameter |
-|---|---|
-| `asset import` | `source` (the destination `path` is confined) |
-| `capture editor_element`, `capture runtime_element` | `output` |
-| `diagnostics run_audit` | `output` |
-| `build run` | `outputPath` |
+Some changes are outside Unity's Undo system, including `AssetDatabase` operations, UPM package changes, project settings, and settings that native assets store. The scope has no effect on these changes, and Ctrl+Z doesn't reverse them. Undo can't clean up a partial write, so commands that make these changes validate their input before they write anything. Their descriptions also say that the change is permanent, such as `Not undoable via Ctrl+Z.`
+
+### Changes in Play mode
+
+Scene commands, such as `gameobject create`, `component add`, and `prefab instantiate`, also work in Play mode. They change the playing scene in the same way as an edit in the **Hierarchy** window: the change lasts until Play mode ends, and Unity doesn't mark the saved scene as dirty.
+
+Leaving Play mode doesn't reverse changes to assets. For example, `prefab apply_overrides` saves the instance's overrides to the prefab asset permanently.
+
+Scene commands usually call `EditorSceneManager.MarkSceneDirty` after they make a change, to mark the scene as having unsaved changes. `MarkSceneDirty` throws an exception in Play mode, so the command would fail even though its change is already in place. To avoid the exception, commands skip the `MarkSceneDirty` call in Play mode. For an example, refer to [Creating authoring commands](authoring-commands.md).
+
+## Path confinement
+
+Asset paths from a caller could point outside the project and let a command read or overwrite unintended files. To prevent unintended writes, commands pass asset paths through `ProjectPaths.Resolve`, which keeps them inside the authoring root (the folder commands write assets to, `Assets` by default) or a writable package.
+
+`ProjectPaths.Resolve` checks each path as follows:
+
+- It normalizes the path into a consistent form.
+- It rejects any path that uses `..` to move up out of a folder.
+- It confirms that the path is inside one of the allowed locations: the authoring root, which is `Assets` by default, or an embedded or local package under `Packages/`. Registry, Git, and built-in packages are read-only, so it refuses paths inside them.
+
+If the path passes, `ProjectPaths.Resolve` returns it as a project-relative path. Otherwise, it returns `null` along with an `error` string that explains why it refused the path.
+
+You can change the authoring root with the `authoring set_root` command and check its current value with `authoring get_root`. For the full path-handling rules, refer to [Creating authoring commands](authoring-commands.md).
+
+### Parameters that aren't confined
+
+Parameters that name an arbitrary file rather than a project asset aren't confined and accept any path the user can access:
+
+| **Command** | **Parameter** |
+| :--- | :--- |
+| `asset import` | `source` (the command confines the destination `path`) |
+| `capture editor_element`, `capture runtime_element` | `output-path` |
+| `diagnostics run_audit` | `output-path` |
+| `build run` | `output-path` |
 | `script eval`, `script run` | `file` |
 | `script.methodreload reload_player` | `filename` |
 
-`script.methodreload reload` only accepts files under `Assets/` or a loaded package.
+Unlike `reload_player`, the `script.methodreload reload` command confines its file parameter. It accepts only files under `Assets/` or in a package that the project has loaded.
 
-### For command authors
+## Additional resources
 
-To make a mutating command safe:
-
-1. If the operation is destructive or overwrites existing content, add `confirm` and `dry-run` boolean
-   `[CliArg]`s and gate on them inline (preview on `dry-run`, refuse on `!confirm`).
-2. Group scene/object mutations in `using (new AuthoringUndoScope("<operation>"))` and register Undo
-   operations inside it where the mutation is undoable.
-3. Resolve any caller-supplied asset path through `ProjectPaths.Resolve` before touching the filesystem
-   — ideally during validation, so a bad path fails before anything is applied.
-4. Declare `Effect = CommandEffect.Destructive` on a command that takes `confirm`, so a client knows to
-   ask before it runs (see [Declaring the effect](creating-commands.md#declaring-the-effect)).
-
-See [Creating commands](creating-commands.md) and [Creating authoring commands](authoring-commands.md).
+- [Custom commands](creating-commands.md)
+- [Creating authoring commands](authoring-commands.md)
+- [Batch command](commands/batch.md)
+- [Create safe mutating commands](create-safe-mutating-commands.md)
