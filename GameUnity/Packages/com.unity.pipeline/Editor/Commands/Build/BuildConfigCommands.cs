@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Reflection;
 using System.Runtime.ExceptionServices;
 using Unity.Pipeline.Commands;
@@ -13,12 +12,6 @@ using Unity.Scripting.LifecycleManagement;
 
 namespace Unity.Pipeline.Editor.Commands.Build
 {
-    /// <summary>
-    /// Read/inspect build configuration for agents (CLI-204): enumerate targets, read/write the mutable
-    /// <c>EditorUserBuildSettings</c> fields, and list Build Profile assets. Scene-list management and
-    /// target switching are intentionally elsewhere (<c>add_scene_to_build</c>/<c>remove_scene_from_build</c>
-    /// from CLI-189, and <c>switch_build_target</c>).
-    /// </summary>
 #if UNITY_6000_5_OR_NEWER
     [NoAutoStaticsCleanup]
 #endif
@@ -68,7 +61,12 @@ namespace Unity.Pipeline.Editor.Commands.Build
                 });
             }
 
-            foreach (var target in targets.OrderBy(t => t.TargetGroup).ThenBy(t => t.Name))
+            targets.Sort((a, b) =>
+            {
+                var byGroup = string.Compare(a.TargetGroup, b.TargetGroup);
+                return byGroup != 0 ? byGroup : string.Compare(a.Name, b.Name);
+            });
+            foreach (var target in targets)
                 cmd.Result.WriteRecord(target);
             return ExitCode.Success;
         }
@@ -100,12 +98,12 @@ namespace Unity.Pipeline.Editor.Commands.Build
                 BuildScriptsOnly = EditorUserBuildSettings.buildScriptsOnly,
                 SymlinkSources = EditorUserBuildSettings.symlinkSources,
                 Il2CppCodeGeneration = ReadIl2CppCodeGeneration(group),
-                Scenes = EditorBuildSettings.scenes.Select(s => new BuildSceneEntry
+                Scenes = new List<BuildSceneEntry>(Array.ConvertAll(EditorBuildSettings.scenes, s => new BuildSceneEntry
                 {
                     Path = s.path,
                     Guid = s.guid.ToString(),
                     Enabled = s.enabled
-                }).ToList()
+                }))
             };
         }
 
@@ -321,7 +319,7 @@ namespace Unity.Pipeline.Editor.Commands.Build
 
         public static BuildProfileInfo FindByName(string name)
         {
-            return List().FirstOrDefault(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase));
+            return List().Find(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase));
         }
 
         /// <summary>
@@ -403,7 +401,8 @@ namespace Unity.Pipeline.Editor.Commands.Build
             return false;
         }
 
-        static UnityEngine.Object GetActive()
+        /// <summary>The active Build Profile, or null when none is active or this editor has none.</summary>
+        public static UnityEngine.Object GetActive()
         {
             try
             {

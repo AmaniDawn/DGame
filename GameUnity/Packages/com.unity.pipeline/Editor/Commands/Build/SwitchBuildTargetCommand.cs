@@ -3,7 +3,6 @@ using System.IO;
 using Newtonsoft.Json;
 using Unity.Pipeline.Commands;
 using UnityEditor;
-using UnityEngine;
 using static Unity.Pipeline.Editor.Commands.CommandFailure;
 #if UNITY_6000_5_OR_NEWER
 using Unity.Scripting.LifecycleManagement;
@@ -12,17 +11,8 @@ using Unity.Scripting.LifecycleManagement;
 namespace Unity.Pipeline.Editor.Commands.Build
 {
     /// <summary>
-    /// Switches the active build target (CLI-204). <see cref="BuildPipeline.SwitchActiveBuildTarget"/> is
-    /// synchronous, blocks the main thread, and triggers a full asset reimport + domain reload for the new
-    /// platform — minutes on a large project. So this follows the trigger-then-poll pattern: the command
-    /// validates and queues the switch, returns <c>switching</c> immediately, and an
-    /// <see cref="EditorApplication.update"/> tick performs the switch. The switch is confirm-gated
-    /// (destructive and long-running) and is not part of Unity's Undo.
-    ///
-    /// The status is persisted to a Temp file that survives the domain reload the switch causes; on the
-    /// next load <see cref="RecoverInterruptedOperation"/> reconciles a left-over <c>switching</c> record
-    /// against the now-active target. <c>switch_build_target_status</c> reads the file off the main thread,
-    /// so it keeps answering while the switch holds the main thread.
+    /// SwitchActiveBuildTarget blocks the main thread and reloads the domain, so the switch is queued
+    /// and its status kept in a Temp file that survives the reload.
     /// </summary>
     [InitializeOnLoad]
 #if UNITY_6000_5_OR_NEWER
@@ -50,24 +40,43 @@ namespace Unity.Pipeline.Editor.Commands.Build
             "reload). Requires confirm=true. Returns immediately; poll " + CommandNames.BuildTargetSwitchStatus + ".",
             MainThreadRequired = false,
             Tags = new[] { "build/targets" },
-            Effect = CommandEffect.Destructive)]
+            Effect = CommandEffect.Destructive, MayReloadDomain = true)]
         internal static ExitCode Switch(CommandContext cmd,
             [CliArg("target", "BuildTarget name to switch to (must be installed; see " + CommandNames.BuildTargetList + ").", Required = true)] string target = "",
             [CliArg("confirm", "Apply the switch. Without it the call is refused.")] bool confirm = false,
             [CliArg("timeout", "Seconds to wait for the switch to be validated and queued (poll " + CommandNames.BuildTargetSwitchStatus + ").")] double timeoutInSeconds = 60)
         {
-            // Validation and queueing touch Unity APIs, so they run on the main thread.
-            return RunOnMain(() => ValidateAndQueue(cmd, target, confirm), PipelineTimeout.FromSeconds(timeoutInSeconds));
-        }
-
-        static ExitCode ValidateAndQueue(CommandContext cmd, string targetArg, bool confirm)
-        {
-            if (string.IsNullOrWhiteSpace(targetArg))
+            if (string.IsNullOrWhiteSpace(target))
                 return Fail(cmd, ExitCode.InvalidUsage, "A 'target' is required.");
 
-            if (!TryParseTarget(targetArg, out var target))
-                return Fail(cmd, ExitCode.InvalidUsage, $"Unknown BuildTarget '{targetArg}'. Use a name from {CommandNames.BuildTargetList}.");
+            if (!TryParseTarget(target, out var buildTarget))
+                return Fail(cmd, ExitCode.InvalidUsage, $"Unknown BuildTarget '{target}'. Use a name from {CommandNames.BuildTargetList}.");
 
+            // A running switch holds the main thread, so the busy check runs here first, or a second
+            // switch would wait out the first and then queue. The rest touches Unity APIs, so it runs
+            // on the main thread.
+            if (IsBusy())
+                return Fail(cmd, ExitCode.Failed, BusyMessage);
+            return RunOnMain(() => ValidateAndQueue(cmd, buildTarget, confirm), PipelineTimeout.FromSeconds(timeoutInSeconds));
+        }
+
+        const string BusyMessage = "A target switch is already queued or in progress. Poll " + CommandNames.BuildTargetSwitchStatus + ".";
+
+        static bool IsBusy()
+        {
+            lock (s_Lock)
+                return s_Pending || s_Switching;
+        }
+
+        /// <summary>Test-only: marks a switch as running, so the update pump leaves it alone.</summary>
+        internal static void SetSwitchingForTests(bool switching)
+        {
+            lock (s_Lock)
+                s_Switching = switching;
+        }
+
+        static ExitCode ValidateAndQueue(CommandContext cmd, BuildTarget target, bool confirm)
+        {
             var group = BuildPipeline.GetBuildTargetGroup(target);
             if (!BuildPipeline.IsBuildTargetSupported(group, target))
                 return Fail(cmd, ExitCode.Failed, $"Build target '{target}' is not installed (isInstalled=false in {CommandNames.BuildTargetList}).");
@@ -80,11 +89,8 @@ namespace Unity.Pipeline.Editor.Commands.Build
                 return ExitCode.Success;
             }
 
-            lock (s_Lock)
-            {
-                if (s_Pending || s_Switching)
-                    return Fail(cmd, ExitCode.Failed, "A target switch is already queued or in progress. Poll " + CommandNames.BuildTargetSwitchStatus + ".");
-            }
+            if (IsBusy())
+                return Fail(cmd, ExitCode.Failed, BusyMessage);
 
             // Confirm gate. The queue below only sets pending state; the switch runs on the next tick.
             if (!confirm)
@@ -210,7 +216,7 @@ namespace Unity.Pipeline.Editor.Commands.Build
             }
             catch (Exception ex)
             {
-                Debug.LogWarning($"[pipeline] {CommandNames.BuildTargetSwitch} status recovery failed: {ex.Message}");
+                PipelineLog.Warning($"{CommandNames.BuildTargetSwitch} status recovery failed: {ex.Message}");
             }
         }
 
@@ -225,7 +231,7 @@ namespace Unity.Pipeline.Editor.Commands.Build
             }
             catch
             {
-                target = EditorUserBuildSettings.activeBuildTarget;
+                target = default;
                 return false;
             }
         }
@@ -246,7 +252,7 @@ namespace Unity.Pipeline.Editor.Commands.Build
             }
             catch (Exception ex)
             {
-                Debug.LogError($"[SwitchBuildTarget] Failed to write status file: {ex.Message}");
+                PipelineLog.Warning($"[SwitchBuildTarget] Failed to write status file: {ex.Message}");
             }
         }
     }

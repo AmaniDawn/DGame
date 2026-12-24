@@ -1,8 +1,6 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Reflection;
-using UnityEngine;
 #if UNITY_6000_5_OR_NEWER
 using Unity.Scripting.LifecycleManagement;
 #endif
@@ -118,12 +116,14 @@ namespace Unity.Pipeline.Commands
         {
             if (m_CachedCommands == null)
             {
-                m_CachedCommands = RejectDuplicateNames(DiscoverCommandsInternal()).ToList();
+                m_CachedCommands = new List<CommandInfo>(RejectDuplicateNames(DiscoverCommandsInternal()));
             }
 
             if (m_CachedAllCommands == null)
             {
-                var byName = m_CachedCommands.ToDictionary(c => c.FullName, StringComparer.Ordinal);
+                var byName = new Dictionary<string, CommandInfo>(m_CachedCommands.Count, StringComparer.Ordinal);
+                foreach (var c in m_CachedCommands)
+                    byName.Add(c.FullName, c);
                 var all = m_CachedCommands;
                 if (m_DynamicCommands.Count > 0)
                 {
@@ -135,7 +135,7 @@ namespace Unity.Pipeline.Commands
                         // command is part of the code and wins.
                         if (byName.ContainsKey(dynamic.FullName))
                         {
-                            Debug.LogError($"Dynamic command '{dynamic.FullName}' is hidden by a [CliGroupCommand] with the same name.");
+                            PipelineLog.Error($"Dynamic command '{dynamic.FullName}' is hidden by a [CliGroupCommand] with the same name.");
                             continue;
                         }
                         byName.Add(dynamic.FullName, dynamic);
@@ -163,6 +163,7 @@ namespace Unity.Pipeline.Commands
             "Unity.Pipeline.IlInterpreter",
             "Unity.Pipeline.CodeGen",
             "Unity.Pipeline.ScenePreview",
+            "Unity.Pipeline.Editor.Previews.Gltf",
         };
 
         /// <summary>Whether <paramref name="assemblyName"/> is one of the <see cref="PackageAssemblyNames"/>.</summary>
@@ -189,28 +190,40 @@ namespace Unity.Pipeline.Commands
         /// </summary>
         internal static IEnumerable<CommandInfo> RejectDuplicateNames(IEnumerable<CommandInfo> commands)
         {
-            var result = new List<CommandInfo>();
-            foreach (var sameName in commands.GroupBy(c => c.FullName, StringComparer.Ordinal))
+            var groups = new List<List<CommandInfo>>();
+            var byName = new Dictionary<string, List<CommandInfo>>(StringComparer.Ordinal);
+            foreach (var command in commands)
             {
-                var declared = sameName.ToList();
+                if (!byName.TryGetValue(command.FullName, out var group))
+                {
+                    group = new List<CommandInfo>();
+                    byName.Add(command.FullName, group);
+                    groups.Add(group);
+                }
+                group.Add(command);
+            }
+
+            var result = new List<CommandInfo>();
+            foreach (var declared in groups)
+            {
                 if (declared.Count == 1)
                 {
                     result.Add(declared[0]);
                     continue;
                 }
 
-                var own = declared.Where(c => IsPackageAssembly(c.Package)).ToList();
+                var own = declared.FindAll(c => IsPackageAssembly(c.Package));
                 var name = declared[0].FullName;
                 if (own.Count == 1)
                 {
-                    var refused = declared.Where(c => c != own[0]).ToList();
-                    Debug.LogError($"Command '{name}' is declared {declared.Count} times; the package's own declaration " +
-                        $"({DescribeMethod(own[0])}) is kept and the others are refused ({string.Join(", ", refused.Select(DescribeMethod))}).");
+                    var refused = declared.FindAll(c => c != own[0]);
+                    PipelineLog.Error($"Command '{name}' is declared {declared.Count} times; the package's own declaration " +
+                        $"({DescribeMethod(own[0])}) is kept and the others are refused ({string.Join(", ", refused.ConvertAll(DescribeMethod))}).");
                     result.Add(own[0]);
                     continue;
                 }
 
-                Debug.LogError($"Command '{name}' is declared {declared.Count} times ({string.Join(", ", declared.Select(DescribeMethod))}); none of them is registered.");
+                PipelineLog.Error($"Command '{name}' is declared {declared.Count} times ({string.Join(", ", declared.ConvertAll(DescribeMethod))}); none of them is registered.");
             }
             return result;
         }
@@ -286,9 +299,9 @@ namespace Unity.Pipeline.Commands
                 mainThreadRequired,
                 false,
                 method,
-                DiscoverParameters(method).ToList(),
+                new List<CommandParameterInfo>(DiscoverParameters(method)),
                 tags,
-                method.DeclaringType?.Assembly.GetName().Name,
+                PipelineUtils.GetAssemblyName(method.DeclaringType?.Assembly),
                 handler.Target,
                 group,
                 effect);
@@ -314,6 +327,7 @@ namespace Unity.Pipeline.Commands
                 m_CachedAllCommands = null;
                 m_CachedIndex = null;
             }
+            WarnOfReservedParameterNames(command);
         }
 
         /// <summary>
@@ -379,7 +393,13 @@ namespace Unity.Pipeline.Commands
                 if (m_PrePlayModeCommands == null)
                     return;
 
-                foreach (var fullName in m_DynamicCommands.Keys.Where(n => !m_PrePlayModeCommands.Contains(n)).ToList())
+                var sessionCommands = new List<string>();
+                foreach (var n in m_DynamicCommands.Keys)
+                {
+                    if (!m_PrePlayModeCommands.Contains(n))
+                        sessionCommands.Add(n);
+                }
+                foreach (var fullName in sessionCommands)
                     m_DynamicCommands.Remove(fullName);
 
                 m_PrePlayModeCommands = null;
@@ -417,14 +437,14 @@ namespace Unity.Pipeline.Commands
 
                 if (m_Discovery != null)
                 {
-                    methods = m_Discovery.GetMethodsWithAttribute<CliGroupCommandAttribute>()
-                        .Union(m_Discovery.GetMethodsWithAttribute<CliCommandAttribute>());
+                    methods = Union(m_Discovery.GetMethodsWithAttribute<CliGroupCommandAttribute>(),
+                        m_Discovery.GetMethodsWithAttribute<CliCommandAttribute>());
                 }
                 else
                 {
                     // Fallback: Use reflection to scan loaded assemblies
-                    methods = GetMethodsWithAttributeViaReflection<CliGroupCommandAttribute>()
-                        .Union(GetMethodsWithAttributeViaReflection<CliCommandAttribute>());
+                    methods = Union(GetMethodsWithAttributeViaReflection<CliGroupCommandAttribute>(),
+                        GetMethodsWithAttributeViaReflection<CliCommandAttribute>());
                 }
 
                 foreach (var method in methods)
@@ -439,16 +459,33 @@ namespace Unity.Pipeline.Commands
                     }
                     catch (Exception ex)
                     {
-                        Debug.LogWarning($"Failed to register command from method {method.DeclaringType?.Name}.{method.Name}: {ex.Message}");
+                        PipelineLog.Warning($"Failed to register command from method {method.DeclaringType?.Name}.{method.Name}: {ex.Message}");
                     }
                 }
             }
             catch (Exception ex)
             {
-                Debug.LogError($"Failed to discover commands: {ex.Message}");
+                PipelineLog.Error($"Command discovery failed: {ex}");
             }
 
             return commands;
+        }
+
+        private static List<MethodInfo> Union(IEnumerable<MethodInfo> first, IEnumerable<MethodInfo> second)
+        {
+            var seen = new HashSet<MethodInfo>();
+            var union = new List<MethodInfo>();
+            foreach (var method in first)
+            {
+                if (seen.Add(method))
+                    union.Add(method);
+            }
+            foreach (var method in second)
+            {
+                if (seen.Add(method))
+                    union.Add(method);
+            }
+            return union;
         }
 
         /// <summary>
@@ -490,7 +527,7 @@ namespace Unity.Pipeline.Commands
             }
             catch (Exception ex)
             {
-                Debug.LogWarning($"Reflection-based command discovery failed: {ex.Message}");
+                PipelineLog.Error($"Reflection-based command discovery failed: {ex}");
             }
 
             return methods;
@@ -501,7 +538,7 @@ namespace Unity.Pipeline.Commands
         /// </summary>
         private static bool IsSystemAssembly(Assembly assembly)
         {
-            var name = assembly.GetName().Name;
+            var name = PipelineUtils.GetAssemblyName(assembly);
             return name.StartsWith("System.") ||
                    name.StartsWith("Microsoft.") ||
                    name.StartsWith("mscorlib") ||
@@ -525,28 +562,27 @@ namespace Unity.Pipeline.Commands
             // (public, internal, or private) — invocation goes through MethodInfo.Invoke.
             if (!method.IsStatic)
             {
-                Debug.LogWarning($"Command method {method.DeclaringType?.Name}.{method.Name} must be static");
+                PipelineLog.Warning($"Command method {method.DeclaringType?.Name}.{method.Name} must be static");
                 return null;
             }
 
             var declarationError = ReadDeclaration(method, grouped, cliCommand, out var group, out var name);
             if (declarationError != null)
             {
-                Debug.LogError($"Command {method.DeclaringType?.FullName}.{method.Name} is not registered: {declarationError}");
+                PipelineLog.Error($"Command {method.DeclaringType?.FullName}.{method.Name} is not registered: {declarationError}");
                 return null;
             }
 
             var signatureError = CommandSignature.Error(method);
             if (signatureError != null)
             {
-                Debug.LogError($"Command {method.DeclaringType?.FullName}.{method.Name} is not registered: {signatureError}");
+                PipelineLog.Error($"Command {method.DeclaringType?.FullName}.{method.Name} is not registered: {signatureError}");
                 return null;
             }
 
-            // Discover parameters
-            var parameters = DiscoverParameters(method).ToList();
+            var parameters = new List<CommandParameterInfo>(DiscoverParameters(method));
 
-            return new CommandInfo(
+            var command = new CommandInfo(
                 name,
                 grouped?.Description ?? cliCommand.Description,
                 grouped?.MainThreadRequired ?? cliCommand.MainThreadRequired,
@@ -554,11 +590,28 @@ namespace Unity.Pipeline.Commands
                 method,
                 parameters,
                 grouped != null ? grouped.Tags : cliCommand.Tags,
-                method.DeclaringType?.Assembly.GetName().Name,
+                PipelineUtils.GetAssemblyName(method.DeclaringType?.Assembly),
                 null,
                 group,
-                grouped?.Effect ?? cliCommand.Effect
+                grouped?.Effect ?? cliCommand.Effect,
+                grouped?.MayReloadDomain ?? false,
+                grouped?.Revertible ?? cliCommand.Revertible
             );
+            WarnOfReservedParameterNames(command);
+            return command;
+        }
+
+        /// <summary>Warns of each parameter named after an executor option, which takes that flag off a command line first.</summary>
+        static void WarnOfReservedParameterNames(CommandInfo command)
+        {
+            foreach (var parameter in command.Parameters)
+            {
+                var option = "--" + parameter.Name;
+                if (CommandRequest.Options.Contains(option))
+                    PipelineLog.Warning(
+                        $"Command '{command.FullName}' declares the parameter '{parameter.Name}', but the pipeline takes {option} " +
+                        $"from the command line as its own option, so {option} never reaches it. Rename the parameter.");
+            }
         }
 
         /// <summary>
@@ -636,19 +689,29 @@ namespace Unity.Pipeline.Commands
             parameter = "group";
             if (string.IsNullOrEmpty(group))
                 return "the group is empty.";
-            if (group.Any(char.IsWhiteSpace))
+            if (ContainsWhiteSpace(group))
                 return $"the group '{group}' contains whitespace.";
-            if (group.Split('.').Any(segment => segment.Length == 0))
+            if (Array.Exists(group.Split('.'), segment => segment.Length == 0))
                 return $"the group '{group}' has an empty segment.";
             parameter = "name";
             if (string.IsNullOrEmpty(name))
                 return "the name is empty.";
-            if (name.Any(char.IsWhiteSpace))
+            if (ContainsWhiteSpace(name))
                 return $"the name '{name}' contains whitespace.";
             if (name.Contains("."))
                 return $"the name '{name}' contains a '.', which separates the group from the name.";
             parameter = null;
             return null;
+        }
+
+        private static bool ContainsWhiteSpace(string value)
+        {
+            foreach (var c in value)
+            {
+                if (char.IsWhiteSpace(c))
+                    return true;
+            }
+            return false;
         }
 
         /// <summary>

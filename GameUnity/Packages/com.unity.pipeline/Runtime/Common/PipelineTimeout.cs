@@ -39,7 +39,7 @@ namespace Unity.Pipeline
         /// The effective timeout: the request's own timeout, else the value bound to the command's
         /// <c>timeout</c> parameter (explicit or its default), else <see cref="DefaultTimeout"/>.
         /// </summary>
-        /// <exception cref="ArgumentException">The bound <c>timeout</c> is not a positive number.</exception>
+        /// <exception cref="InvalidUsageException">The bound <c>timeout</c> is not a positive number.</exception>
         internal static TimeSpan Resolve(CommandInfo command, TimeSpan? requestTimeout, object[] parameters)
         {
             if (requestTimeout.HasValue)
@@ -51,7 +51,7 @@ namespace Unity.Pipeline
 
             var timeoutInSeconds = (double)parameters[index];
             if (!(timeoutInSeconds > 0))
-                throw new ArgumentException($"Parameter '{ParameterName}' must be a positive number of seconds, got {timeoutInSeconds}.");
+                throw new InvalidUsageException($"Parameter '{ParameterName}' must be a positive number of seconds, got {timeoutInSeconds}.");
             return FromSeconds(timeoutInSeconds);
         }
 

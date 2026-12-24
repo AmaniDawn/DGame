@@ -7,20 +7,33 @@ uid: index
 `com.unity.pipeline` lets a client — CLI, CI, or an agent — drive a running Unity Editor (or a
 development Player) over a local HTTP API by executing registered commands.
 
+## Use with an AI agent
+
+An AI agent drives the Editor through `unity command`. Install the `unity-pipeline` agent skill so the agent knows the command set and the workflows:
+
+```bash
+unity pipeline install                                    # adds the package and the skill
+unity skill install claude-code --skill unity-pipeline    # the skill only; name your own client
+```
+
+`unity pipeline upgrade` and `unity skill sync <client>` keep the skill current. `unity command editor skill_info` reports where it is installed.
+
+To upgrade a project from a 0.x version of the package, install a 1.0.x or 1.1.x version first and open the project once. Those versions carry 0.x settings over; later versions don't. A leftover `EditorPipelineManager.asset` from 0.x shows as a missing script and is safe to delete.
+
 ## Guides
 
-| Page | What it covers |
-|------|----------------|
-| [Creating commands](creating-commands.md) | The command-authoring API: `[CliGroupCommand]`/`[CliArg]`, groups and names, the handler + response pattern, the `MainThreadRequired` flag and the `runtime` tag. |
+| **Page** | **What it covers** |
+| :--- | :--- |
+| [Custom commands](creating-commands.md) | Create commands that clients and agents can discover and run in the Editor or a Player. |
 | [Creating authoring commands](authoring-commands.md) | Building content-authoring commands: the authoring root sandbox, `ObjectRef` in / `AuthoringResult` out, and undo grouping — with a worked example for a new content type. |
-| [Safety & mutations](safety-and-mutations.md) | Conventions shared by state-changing commands: the `confirm`/`dry-run` gate, Undo grouping via `AuthoringUndoScope`, and the path sandbox. |
+| [Safety conventions for mutating commands](safety-and-mutations.md) | Understand the conventions that mutating commands follow so that clients and agents can call them safely. |
+| [Create safe mutating commands](create-safe-mutating-commands.md) | Add confirmation, Undo grouping, and path confinement to a command that changes the project so that clients and agents can call it safely. |
 | [Connectivity](connectivity.md) | How servers bind the loopback address, the port ranges, the port/descriptor file, and the bearer-token auth workflow. |
-| [Runtime connection & setup](runtime-setup.md) | Running the server in a Player via Project Settings → Pipeline → Runtime, and how the build gating works. |
+| [Introduction to the runtime Pipeline](runtime-setup.md) | Understand how the runtime server runs inside a built Player, which builds include it, and how to configure it. |
+| [Run Pipeline in a development build](run-in-development-build.md) | Build a Player with the Pipeline runtime server enabled, then connect a client to control the Player. |
 | [Reloading code](method-reload.md) | Updating `[MethodReload]` methods in a running game: the `Assembly.Load` and interpreter backends, supported changes, the watcher, and how the woven dispatch works. |
 | [Scene Preview](scene-preview.md) | Building a content archive for any asset on demand and loading it in a player: the preview build profile and preview assemblies settings, `PreviewSceneArtifactImporter`, and `ContentArchiveLoader`. |
-| [Tests architecture](testing.md) | Writing command tests via `PipelineClient` (over HTTP) and via direct command calls. |
-| [Analytics](analytics.md) | The three usage events the Editor server reports, what each field means, and what is deliberately not collected. |
-| [Samples](samples.md) | Where the samples live (`com.unity.pipeline.samples`), how to add the package and import a sample, and what each one demonstrates. |
+| [Import the Pipeline samples](samples.md) | Where the samples live (`com.unity.pipeline.samples`), how to add the package and import a sample, and what each one demonstrates. |
 
 ## Command index
 
@@ -28,8 +41,8 @@ Every available command, grouped by area. Each entry is the command as typed on 
 
 ### Asset & file commands
 
-| Command | Description |
-|---------|-------------|
+| **Command** | **Description** |
+| :--- | :--- |
 | [`asset create`](commands/assets-and-files.md#asset-create) | Create a ScriptableObject / Object asset at a path. |
 | [`asset import`](commands/assets-and-files.md#asset-import) | Import an external file into the project. |
 | [`asset move`](commands/assets-and-files.md#asset-move) | Move / rename an asset (keeps its GUID). |
@@ -37,6 +50,7 @@ Every available command, grouped by area. Each entry is the command as typed on 
 | [`asset rename`](commands/assets-and-files.md#asset-rename) | Rename an asset in place. |
 | [`asset delete`](commands/assets-and-files.md#asset-delete) | Delete an asset (needs confirm). |
 | [`asset find`](commands/assets-and-files.md#asset-find) | Find assets by type / name / label. |
+| [`asset refresh`](commands/assets-and-files.md#asset-refresh) | Import changes made to project files on disk. |
 | [`asset set_import_settings`](commands/assets-and-files.md#asset-set_import_settings) | Set an asset's importer settings and re-import. |
 | [`asset get_import_settings`](commands/assets-and-files.md#asset-get_import_settings) | Read an asset's importer settings. |
 | [`asset create_folder`](commands/assets-and-files.md#asset-create_folder) | Create a folder under the authoring root. |
@@ -45,12 +59,13 @@ Every available command, grouped by area. Each entry is the command as typed on 
 
 ### Scene commands
 
-| Command | Description |
-|---------|-------------|
+| **Command** | **Description** |
+| :--- | :--- |
 | [`scene create`](commands/scenes.md#scene-create) | Create and save a new scene. |
 | [`scene open`](commands/scenes.md#scene-open) | Open an existing scene. |
 | [`scene save`](commands/scenes.md#scene-save) | Save an open scene. |
 | [`editor save_all`](commands/scenes.md#editor-save_all) | Save all dirty open scenes. |
+| [`editor save_project`](commands/scenes.md#editor-save_project) | Save all unsaved assets and project settings. |
 | [`scene list_open`](commands/scenes.md#scene-list_open) | List open scenes and their state. |
 | [`scene set_active`](commands/scenes.md#scene-set_active) | Set which open scene is active. |
 | [`scene get_hierarchy`](commands/scenes.md#scene-get_hierarchy) | Return a scene's GameObject tree. |
@@ -59,8 +74,8 @@ Every available command, grouped by area. Each entry is the command as typed on 
 
 ### GameObject & component commands
 
-| Command | Description |
-|---------|-------------|
+| **Command** | **Description** |
+| :--- | :--- |
 | [`gameobject create`](commands/gameobjects-and-components.md#gameobject-create) | Create a GameObject or primitive. |
 | [`gameobject create_many`](commands/gameobjects-and-components.md#gameobject-create_many) | Batch-create GameObjects / primitives. |
 | [`gameobject find`](commands/gameobjects-and-components.md#gameobject-find) | Find GameObjects by name / tag / component / path. |
@@ -78,8 +93,8 @@ Every available command, grouped by area. Each entry is the command as typed on 
 
 ### Prefab commands
 
-| Command | Description |
-|---------|-------------|
+| **Command** | **Description** |
+| :--- | :--- |
 | [`prefab create`](commands/prefabs.md#prefab-create) | Save a GameObject as a prefab. |
 | [`prefab instantiate`](commands/prefabs.md#prefab-instantiate) | Instantiate a prefab into a scene. |
 | [`prefab create_variant`](commands/prefabs.md#prefab-create_variant) | Create a prefab variant. |
@@ -90,8 +105,8 @@ Every available command, grouped by area. Each entry is the command as typed on 
 
 ### Script commands
 
-| Command | Description |
-|---------|-------------|
+| **Command** | **Description** |
+| :--- | :--- |
 | [`script create`](commands/scripts.md#script-create) | Create a C# script from a template. |
 | [`script attach`](commands/scripts.md#script-attach) | Attach a MonoBehaviour by type / asset. |
 | [`component set_field`](commands/scripts.md#component-set_field) | Set a serialized field on a component / asset. |
@@ -101,8 +116,8 @@ Every available command, grouped by area. Each entry is the command as typed on 
 
 ### Animation commands
 
-| Command | Description |
-|---------|-------------|
+| **Command** | **Description** |
+| :--- | :--- |
 | [`animation.clip create`](commands/animation.md#animationclip-create) | Create an empty .anim AnimationClip. |
 | [`animation.clip set_curve`](commands/animation.md#animationclip-set_curve) | Add / replace a float curve on a clip. |
 | [`animation.clip get`](commands/animation.md#animationclip-get) | Read a clip's curves and metadata. |
@@ -120,17 +135,29 @@ Every available command, grouped by area. Each entry is the command as typed on 
 
 ### Material & shader commands
 
-| Command | Description |
-|---------|-------------|
+| **Command** | **Description** |
+| :--- | :--- |
 | [`material get_properties`](commands/materials.md#material-get_properties) | Read a material's shader and properties. |
 | [`material set_properties`](commands/materials.md#material-set_properties) | Set material shader properties / keywords. |
 | [`material list_shaders`](commands/materials.md#material-list_shaders) | Discover available shaders. |
 | [`material get_shader_properties`](commands/materials.md#material-get_shader_properties) | Introspect a shader's property list. |
 
+### Terrain commands
+
+Unity 7000.0.0a12 and later, with the Terrain module enabled.
+
+| **Command** | **Description** |
+| :--- | :--- |
+| [`terrain measure`](commands/terrain.md#terrain-measure) | Measure heights, slopes, layers, trees and details in a shape, and what changed since a snapshot. |
+| [`terrain snapshot`](commands/terrain.md#terrain-snapshot) | Store the terrain's state, named after the time unless a name is given. |
+| [`terrain list_snapshots`](commands/terrain.md#terrain-list_snapshots) | List the terrain's snapshots and whether they still match it. |
+| [`terrain delete_snapshots`](commands/terrain.md#terrain-delete_snapshots) | Delete snapshots by name, or all of them, to free their space. |
+| [`terrain restore`](commands/terrain.md#terrain-restore) | Put a snapshot back, whole or inside a shape. |
+
 ### Baking commands
 
-| Command | Description |
-|---------|-------------|
+| **Command** | **Description** |
+| :--- | :--- |
 | [`lighting bake`](commands/baking.md#lighting-bake) | Async lightmap bake (poll `lighting bake_status`). |
 | [`lighting bake_status`](commands/baking.md#lighting-bake_status) | Status of the last lighting bake. |
 | [`lighting cancel_bake`](commands/baking.md#lighting-cancel_bake) | Cancel an in-progress lighting bake. |
@@ -151,16 +178,16 @@ Every available command, grouped by area. Each entry is the command as typed on 
 
 ### Navigation & selection commands
 
-| Command | Description |
-|---------|-------------|
+| **Command** | **Description** |
+| :--- | :--- |
 | [`gameobject get_selection`](commands/navigation.md#gameobject-get_selection) | Read the current Editor selection. |
 | [`gameobject set_selection`](commands/navigation.md#gameobject-set_selection) | Set the Editor selection. |
 | [`editor search`](commands/navigation.md#editor-search) | Run a Unity Search query. |
 
 ### Capture commands
 
-| Command | Description |
-|---------|-------------|
+| **Command** | **Description** |
+| :--- | :--- |
 | [`capture game_view`](commands/capture.md#capture-game_view) | Capture the game view to a PNG (base64). |
 | [`capture scene_view`](commands/capture.md#capture-scene_view) | Render the Scene View to a PNG (base64). |
 | [`capture editor_element`](commands/capture.md#capture-editor_element) | Capture a UI Toolkit element from an EditorWindow (6000.7+). |
@@ -168,10 +195,11 @@ Every available command, grouped by area. Each entry is the command as typed on 
 
 ### Build, compilation & test commands
 
-| Command | Description |
-|---------|-------------|
-| [`build run`](commands/build-and-compilation.md#build-run) | Async Player build (poll `build status`). |
-| [`build status`](commands/build-and-compilation.md#build-status) | Status / report of the current build. |
+| **Command** | **Description** |
+| :--- | :--- |
+| [`build run`](commands/build-and-compilation.md#build-run) | Async Player build: wait with `--wait`, or poll `build status`. |
+| [`build status`](commands/build-and-compilation.md#build-status) | Status / summary of the current build. |
+| [`build export_status`](commands/build-and-compilation.md#build-export_status) | Write the completed build's full report to a file. |
 | [`build.target switch`](commands/build-and-compilation.md#buildtarget-switch) | Switch the active build target (needs confirm). |
 | [`build.target switch_status`](commands/build-and-compilation.md#buildtarget-switch_status) | Status of the last target switch. |
 | [`build.target list`](commands/build-and-compilation.md#buildtarget-list) | List known build targets. |
@@ -181,6 +209,7 @@ Every available command, grouped by area. Each entry is the command as typed on 
 | [`build list_platforms`](commands/build-and-compilation.md#build-list_platforms) | List platforms a Build Profile can target (Unity 6). |
 | [`build create_profile`](commands/build-and-compilation.md#build-create_profile) | Create a Build Profile asset for a platform (Unity 6). |
 | [`build set_profile`](commands/build-and-compilation.md#build-set_profile) | Edit a Build Profile's scene list and scripting defines (Unity 6). |
+| [`build activate_profile`](commands/build-and-compilation.md#build-activate_profile) | Make a Build Profile the active one, without building (Unity 6). |
 | [`script recompile`](commands/build-and-compilation.md#script-recompile) | Force a script recompile (poll `script recompile_status`). |
 | [`script recompile_status`](commands/build-and-compilation.md#script-recompile_status) | Status of the last recompile. |
 | [`test list`](commands/build-and-compilation.md#test-list) | List available tests without running. |
@@ -190,8 +219,8 @@ Every available command, grouped by area. Each entry is the command as typed on 
 
 ### Project settings commands
 
-| Command | Description |
-|---------|-------------|
+| **Command** | **Description** |
+| :--- | :--- |
 | [`settings.audio get`](commands/project-settings.md#settingsaudio-get) | Read Audio settings. |
 | [`settings.audio set`](commands/project-settings.md#settingsaudio-set) | Change Audio settings (needs confirm). |
 | [`settings.graphics get`](commands/project-settings.md#settingsgraphics-get) | Read Graphics settings. |
@@ -215,8 +244,8 @@ Every available command, grouped by area. Each entry is the command as typed on 
 
 ### Package Manager commands
 
-| Command | Description |
-|---------|-------------|
+| **Command** | **Description** |
+| :--- | :--- |
 | [`package list`](commands/package-manager.md#package-list) | List packages by scope. |
 | [`package search`](commands/package-manager.md#package-search) | Search the registry. |
 | [`package add`](commands/package-manager.md#package-add) | Add a UPM package (needs confirm). |
@@ -226,28 +255,30 @@ Every available command, grouped by area. Each entry is the command as typed on 
 
 ### Editor lifecycle & observability commands
 
-| Command | Description |
-|---------|-------------|
+| **Command** | **Description** |
+| :--- | :--- |
 | [`editor.playmode start`](commands/editor-lifecycle-and-observability.md#editorplaymode-start) | Enter play mode. |
 | [`editor.playmode set_run_in_background`](commands/editor-lifecycle-and-observability.md#editorplaymode-set_run_in_background) | Override the project's Run In Background Player Setting. |
 | [`editor.playmode stop`](commands/editor-lifecycle-and-observability.md#editorplaymode-stop) | Exit play mode. |
 | [`editor.playmode pause`](commands/editor-lifecycle-and-observability.md#editorplaymode-pause) | Toggle play mode pause. |
 | [`editor status`](commands/editor-lifecycle-and-observability.md#editor-status) | Detailed Editor status. |
-| [`editor focus`](commands/editor-lifecycle-and-observability.md#editor-focus) | Bring the Editor to the foreground. |
+| [`editor get_bug_report_args`](commands/editor-lifecycle-and-observability.md#editor-get_bug_report_args) | Launch arguments the Editor passes to the Unity Bug Reporter. |
+| [`editor focus`](commands/editor-lifecycle-and-observability.md#editor-focus) | Bring the Editor to the foreground and, in Play Mode, give the Game view focus. |
 | [`editor invoke_menu`](commands/editor-lifecycle-and-observability.md#editor-invoke_menu) | Execute (or list) Editor menu items. |
 | [`editor quit`](commands/editor-lifecycle-and-observability.md#editor-quit) | Quit the Editor, saving or discarding unsaved changes. |
 | [`editor set_auto_tick`](commands/editor-lifecycle-and-observability.md#editor-set_auto_tick) | Keep the editor ticking while unfocused. |
+| [`editor skill_info`](commands/editor-lifecycle-and-observability.md#editor-skill_info) | Whether the `unity-pipeline` agent skill is installed, and how to install it. |
 | [`diagnostics get_performance`](commands/editor-lifecycle-and-observability.md#diagnostics-get_performance) | Read render / memory / frame stats. |
 | [`diagnostics run_audit`](commands/editor-lifecycle-and-observability.md#diagnostics-run_audit) | Run a Project Auditor scan, producing a CSV of issues. |
 | [`diagnostics audit_status`](commands/editor-lifecycle-and-observability.md#diagnostics-audit_status) | Poll the audit scan; returns the CSV path + issue count. |
-| [`diagnostics report_evals`](commands/editor-lifecycle-and-observability.md#diagnostics-report_evals) | Ranked report of local eval-usage telemetry + command-coverage suggestions. |
+| [`diagnostics command_log`](commands/editor-lifecycle-and-observability.md#diagnostics-command_log) | Turn the command log (`Logs/pipeline.log`) on or off. |
 | [`authoring get_root`](commands/editor-lifecycle-and-observability.md#authoring-get_root) | Get the authoring-root folder. |
 | [`authoring set_root`](commands/editor-lifecycle-and-observability.md#authoring-set_root) | Set the authoring-root folder. |
 
 ### Profiling & memory capture commands
 
-| Command | Description |
-|---------|-------------|
+| **Command** | **Description** |
+| :--- | :--- |
 | [`diagnostics profiler_targets`](commands/profiling-and-memory.md#diagnostics-profiler_targets) | List the Editor and connected Players the Profiler can connect to. |
 | [`diagnostics profiler_connect`](commands/profiling-and-memory.md#diagnostics-profiler_connect) | Point the Profiler connection at a target. |
 | [`diagnostics profiler_record`](commands/profiling-and-memory.md#diagnostics-profiler_record) | Record Profiler frames to a .data file. |
@@ -265,8 +296,8 @@ Every available command, grouped by area. Each entry is the command as typed on 
 
 ### Multiplayer Play Mode & instance commands
 
-| Command | Description |
-|---------|-------------|
+| **Command** | **Description** |
+| :--- | :--- |
 | [`editor.playmode list_scenarios`](commands/multiplayer-play-mode.md#editorplaymode-list_scenarios) | List Play Mode Scenario assets. |
 | [`editor.playmode list_players`](commands/multiplayer-play-mode.md#editorplaymode-list_players) | List the players a scenario declares. |
 | [`editor.playmode set_active_scenario`](commands/multiplayer-play-mode.md#editorplaymode-set_active_scenario) | Set the active scenario (Idle only). |
@@ -276,12 +307,13 @@ Every available command, grouped by area. Each entry is the command as typed on 
 | [`editor.playmode create_scenario`](commands/multiplayer-play-mode.md#editorplaymode-create_scenario) | Create a scenario asset. |
 | [`editor.playmode add_player`](commands/multiplayer-play-mode.md#editorplaymode-add_player) | Add a clone / local player to a scenario. |
 | [`editor.playmode remove_player`](commands/multiplayer-play-mode.md#editorplaymode-remove_player) | Remove a scenario player by id. |
+| [`editor.playmode set_player_role`](commands/multiplayer-play-mode.md#editorplaymode-set_player_role) | Set the Multiplayer Role a scenario player runs as, such as the Main Editor as the server. |
 | [`editor.playmode list_instances`](commands/multiplayer-play-mode.md#editorplaymode-list_instances) | List running Editor instances (this Editor + its clones). |
 
 ### Multiplayer Roles commands
 
-| Command | Description |
-|---------|-------------|
+| **Command** | **Description** |
+| :--- | :--- |
 | [`multiplayer.role get_active`](commands/multiplayer-roles.md#multiplayerrole-get_active) | Get the Editor's role and whether roles are enabled. |
 | [`multiplayer.role set_active`](commands/multiplayer-roles.md#multiplayerrole-set_active) | Set the role the Editor runs as in Play Mode. |
 | [`multiplayer.role get_game_object`](commands/multiplayer-roles.md#multiplayerrole-get_game_object) | Get the roles a GameObject is kept for. |
@@ -295,8 +327,8 @@ Every available command, grouped by area. Each entry is the command as typed on 
 
 ### Runtime commands
 
-| Command | Description |
-|---------|-------------|
+| **Command** | **Description** |
+| :--- | :--- |
 | [`runtime status`](commands/runtime.md#runtime-status) | Runtime application status. |
 | [`runtime quit`](commands/runtime.md#runtime-quit) | Quit the application. |
 | [`runtime set_target_frame_rate`](commands/runtime.md#runtime-set_target_frame_rate) | Set the target frame rate. |
@@ -316,15 +348,15 @@ Every available command, grouped by area. Each entry is the command as typed on 
 
 ### Pipeline commands
 
-| Command | Description |
-|---------|-------------|
+| **Command** | **Description** |
+| :--- | :--- |
 | [`pipeline progress`](commands/pipeline.md#pipeline-progress) | Progress of the running command. |
 | [`pipeline list_commands`](commands/pipeline.md#pipeline-list_commands) | List, filter and group the registered commands. |
 
 ### Batch command
 
-| Command | Description |
-|---------|-------------|
+| **Command** | **Description** |
+| :--- | :--- |
 | [`job batch`](commands/batch.md#job-batch) | Run multiple registered commands in one transactional request. |
 
 ## Additional resources

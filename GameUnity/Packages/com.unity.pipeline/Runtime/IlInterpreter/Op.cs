@@ -184,9 +184,7 @@ enum Op : uint
     newarr_vt,
     ldlen,          // [op, dst, arr_src]
     arr_bounds_check, // [op, arr_src, idx_src] — throw IndexOutOfRange if (uint)idx >= len; no dst.
-                      // Emitted eagerly at ldelema: .NET bounds-checks AT ldelema, but the
-                      // interpreter's element-address phantom defers to the consumer, so an
-                      // unconsumed address (unused ref local, release codegen) skipped the check.
+                      // Emitted at ldelema: the address phantom defers the check to a consumer that may never run.
     ldelem_i4,      // [op, dst, arr, idx]
     ldelem_r4,
     ldelem_o,

@@ -13,34 +13,7 @@ using Unity.Scripting.LifecycleManagement;
 namespace Unity.Pipeline.Editor.Commands.Assets
 {
     /// <summary>
-    /// <para>
-    /// Import-settings authoring commands (CLI-191 + CLI-212). Reads and edits the
-    /// <see cref="AssetImporter"/> for an asset.
-    /// </para>
-    ///
-    /// <para>
-    /// <c>set_import_settings</c> sets named members on the importer from a JSON object and re-imports.
-    /// For the <c>Default</c> platform it sets top-level public properties/fields via reflection (works
-    /// across every importer kind). For a real platform on a <see cref="TextureImporter"/> /
-    /// <see cref="AudioImporter"/>, keys are applied onto the platform-override struct
-    /// (<see cref="TextureImporterPlatformSettings"/> / <see cref="AudioImporterSampleSettings"/>) which
-    /// is unreachable by top-level reflection. <see cref="ModelImporter"/> has no per-platform overrides.
-    /// </para>
-    ///
-    /// <para>
-    /// <c>get_import_settings</c> reads the importer state structured by importer type (texture / model /
-    /// audio), including the default-platform fields and, for textures/audio, one platform override block.
-    /// </para>
-    ///
-    /// <para>
-    /// Unknown keys are reported back rather than silently ignored, so an agent gets actionable feedback.
-    /// </para>
-    ///
-    /// <para>
-    /// NOTE: import settings live in the asset's .meta file via the importer; this is an AssetDatabase
-    /// operation and is not part of Unity's Undo system. SaveAndReimport is not destructive to the
-    /// source file, so no <c>confirm</c> is required.
-    /// </para>
+    /// Import settings are not undoable, but SaveAndReimport leaves the source file intact, so no <c>confirm</c> is required.
     /// </summary>
 #if UNITY_6000_5_OR_NEWER
     [NoAutoStaticsCleanup]
@@ -59,11 +32,11 @@ namespace Unity.Pipeline.Editor.Commands.Assets
         [CliGroupCommand(Group, "Set import settings on an asset's AssetImporter (default platform top-level properties, or a texture/audio per-platform override) and re-import it.", Tags = new[] { "assets/import" }, Effect = CommandEffect.Idempotent)]
         internal static ExitCode SetImportSettings(CommandContext cmd,
             [CliArg("asset", "Reference to the asset whose importer to edit (path / guid / globalId).", Required = true)] ObjectRef asset,
-            [CliArg("settings", "JSON object of importer property/field names to values, e.g. {\"isReadable\": true, \"textureType\": \"NormalMap\"}. For platform != Default on a texture/audio importer, keys map onto the platform-settings struct (e.g. maxTextureSize, format, compressionFormat, quality, and overridden).", Required = true)] JObject settings,
+            [CliArg("settings", "JSON object of importer property/field names to values, e.g. {\"isReadable\": true, \"textureType\": \"NormalMap\"}. On a texture at platform Default, keys the importer lacks go to its TextureImporterSettings (e.g. spriteMeshType, spriteAlignment, spriteExtrude). For platform != Default on a texture/audio importer, keys map onto the platform-settings struct (e.g. maxTextureSize, format, compressionFormat, quality, and overridden).", Required = true)] JObject settings,
             [CliArg("platform", "Target platform: Default | Standalone | iOS | Android | WebGL | tvOS. Defaults to Default (top-level importer properties). A real platform writes a per-platform override (textures/audio only).")] string platform = "Default",
             [CliArg("dry-run", "If true, validate which settings would apply (and which are unknown) without writing or re-importing.")] bool dryRun = false)
         {
-            var code = ResolveImporter(cmd, asset, out var importer, out var assetPath);
+            var code = ResolveImporter(cmd, asset, forRead: false, out var importer, out var assetPath);
             if (code != ExitCode.Success)
                 return code;
 
@@ -136,11 +109,16 @@ namespace Unity.Pipeline.Editor.Commands.Assets
         [CliGroupCommand(Group, "Read an asset's import settings, structured by importer type (texture/model/audio), including the default-platform fields and (for textures/audio) one platform override block.", Tags = new[] { "assets/import" }, Effect = CommandEffect.ReadOnly)]
         internal static ExitCode GetImportSettings(CommandContext cmd,
             [CliArg("asset", "Reference to the asset whose importer to read (path / guid / globalId).", Required = true)] ObjectRef asset,
-            [CliArg("platform", "Platform whose override to read: Default | Standalone | iOS | Android | WebGL | tvOS. Defaults to Default.")] string platform = "Default")
+            [CliArg("platform", "Platform whose override to read: Default | Standalone | iOS | Android | WebGL | tvOS. Defaults to Default.")] string platform = "Default",
+            [CliArg("importer-type", "Importer type the asset must have, such as TextureImporter or AssetImporter (case-insensitive). Fails when it has another.")] string importerType = null)
         {
-            var code = ResolveImporter(cmd, asset, out var importer, out var assetPath);
+            var code = ResolveImporter(cmd, asset, forRead: true, out var importer, out var assetPath);
             if (code != ExitCode.Success)
                 return code;
+
+            var actualType = importer.GetType().Name;
+            if (!string.IsNullOrEmpty(importerType) && !string.Equals(actualType, importerType, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidUsageException($"Asset '{asset}' is imported by {actualType}, not '{importerType}'.");
 
             if (!IsSupportedPlatform(cmd, platform))
                 return ExitCode.InvalidUsage;
@@ -151,7 +129,7 @@ namespace Unity.Pipeline.Editor.Commands.Assets
             var result = new GetImportSettingsResult
             {
                 AssetPath = assetPath,
-                ImporterType = importer.GetType().Name,
+                ImporterType = actualType,
                 Platform = canonicalPlatform
             };
 
@@ -160,6 +138,11 @@ namespace Unity.Pipeline.Editor.Commands.Assets
                 case TextureImporter texture:
                     result.Settings = ReadTextureDefaults(texture);
                     result.PlatformOverride = ReadTexturePlatformOverride(texture, canonicalPlatform, isDefault);
+                    if (AssetDatabase.LoadMainAssetAtPath(assetPath) is UnityEngine.Texture imported)
+                    {
+                        result.ImportedWidth = imported.width;
+                        result.ImportedHeight = imported.height;
+                    }
                     break;
                 case ModelImporter model:
                     result.Settings = ReadModelDefaults(model);
@@ -189,9 +172,9 @@ namespace Unity.Pipeline.Editor.Commands.Assets
 
         /// <summary>
         /// Resolve an <see cref="ObjectRef"/> to its <see cref="AssetImporter"/>, confined to the
-        /// authoring root. Logs why and returns the exit code to end with when it can't.
+        /// authoring root, plus any package for a read. Logs why and returns the exit code to end with when it can't.
         /// </summary>
-        private static ExitCode ResolveImporter(CommandContext cmd, ObjectRef asset, out AssetImporter importer, out string assetPath)
+        private static ExitCode ResolveImporter(CommandContext cmd, ObjectRef asset, bool forRead, out AssetImporter importer, out string assetPath)
         {
             importer = null;
             assetPath = null;
@@ -209,8 +192,10 @@ namespace Unity.Pipeline.Editor.Commands.Assets
             }
 
             // Confine to the authoring root so a GUID/globalId handle cannot reach an asset outside the
-            // sandbox.
+            // sandbox. A read changes nothing, so it may also reach registry and git packages.
             assetPath = ProjectPaths.Resolve(objectPath, out var confineError);
+            if (assetPath == null && forRead && objectPath.StartsWith("Packages/", StringComparison.Ordinal))
+                assetPath = objectPath;
             if (assetPath == null)
             {
                 cmd.Log.Error($"Asset '{asset}' is outside the authoring root '{ProjectPaths.AuthoringRoot}': {confineError}");
@@ -264,6 +249,7 @@ namespace Unity.Pipeline.Editor.Commands.Assets
             var importerType = importer.GetType();
             const BindingFlags flags = BindingFlags.Public | BindingFlags.Instance | BindingFlags.IgnoreCase;
 
+            var textureSettingsKeys = new List<string>();
             foreach (var key in keys)
             {
                 // In dry-run we only validate the member exists and the value converts — never mutate the
@@ -271,9 +257,43 @@ namespace Unity.Pipeline.Editor.Commands.Assets
                 var applied = TryApplyMember(importer, importerType, flags, key, settings[key], write);
                 if (applied)
                     result.Applied.Add(key);
+                else if (importer is TextureImporter && !HasWritableMember(importerType, flags, key))
+                    textureSettingsKeys.Add(key);
                 else
                     result.Unknown.Add(key);
             }
+
+            if (textureSettingsKeys.Count > 0)
+                ApplyTextureSettings((TextureImporter)importer, settings, textureSettingsKeys, result, write);
+        }
+
+        /// <summary>
+        /// Apply keys the TextureImporter lacks to its TextureImporterSettings (spriteMeshType, spriteAlignment, …).
+        /// Read after the importer writes: SetTextureSettings writes every member, so an earlier copy would undo them.
+        /// </summary>
+        private static void ApplyTextureSettings(TextureImporter texture, JObject settings, List<string> keys, SetImportSettingsResult result, bool write)
+        {
+            var textureSettings = new TextureImporterSettings();
+            texture.ReadTextureSettings(textureSettings);
+            var type = typeof(TextureImporterSettings);
+            const BindingFlags flags = BindingFlags.Public | BindingFlags.Instance | BindingFlags.IgnoreCase;
+
+            var anyApplied = false;
+            foreach (var key in keys)
+            {
+                if (TryApplyMember(textureSettings, type, flags, key, settings[key], write))
+                {
+                    result.Applied.Add(key);
+                    anyApplied = true;
+                }
+                else
+                {
+                    result.Unknown.Add(key);
+                }
+            }
+
+            if (write && anyApplied)
+                texture.SetTextureSettings(textureSettings);
         }
 
         /// <summary>
@@ -298,6 +318,15 @@ namespace Unity.Pipeline.Editor.Commands.Assets
             }
 
             return false;
+        }
+
+        /// <summary>True when <see cref="TryApplyMember"/> would find a member by that name, whatever the value.</summary>
+        private static bool HasWritableMember(Type type, BindingFlags flags, string memberName)
+        {
+            var property = type.GetProperty(memberName, flags);
+            if (property != null && property.CanWrite && property.GetIndexParameters().Length == 0)
+                return true;
+            return type.GetField(memberName, flags) != null;
         }
 
         /// <summary>
@@ -461,6 +490,10 @@ namespace Unity.Pipeline.Editor.Commands.Assets
 
         private static Dictionary<string, object> ReadTextureDefaults(TextureImporter texture)
         {
+            var textureSettings = new TextureImporterSettings();
+            texture.ReadTextureSettings(textureSettings);
+            var border = textureSettings.spriteBorder;
+            var pivot = textureSettings.spritePivot;
             return new Dictionary<string, object>
             {
                 ["textureType"] = texture.textureType.ToString(),
@@ -476,6 +509,12 @@ namespace Unity.Pipeline.Editor.Commands.Assets
                 ["anisoLevel"] = texture.anisoLevel,
                 ["spriteImportMode"] = texture.spriteImportMode.ToString(),
                 ["spritePixelsPerUnit"] = texture.spritePixelsPerUnit,
+                ["spriteMeshType"] = textureSettings.spriteMeshType.ToString(),
+                ["spriteAlignment"] = textureSettings.spriteAlignment,
+                ["spriteExtrude"] = textureSettings.spriteExtrude,
+                // Same {x,y,z,w} shape asset set_import_settings accepts; Vector4 itself doesn't serialize cleanly.
+                ["spriteBorder"] = new Dictionary<string, float> { ["x"] = border.x, ["y"] = border.y, ["z"] = border.z, ["w"] = border.w },
+                ["spritePivot"] = new Dictionary<string, float> { ["x"] = pivot.x, ["y"] = pivot.y },
                 ["npotScale"] = texture.npotScale.ToString(),
                 ["maxTextureSize"] = texture.maxTextureSize
             };
@@ -653,9 +692,9 @@ namespace Unity.Pipeline.Editor.Commands.Assets
     }
 
     /// <summary>
-    /// Result of <c>get_import_settings</c>: the importer type, default-platform settings, and (for
-    /// textures/audio) one platform-override block. <c>platformOverride</c> is null for ModelImporter and
-    /// non-import assets.
+    /// Result of <c>get_import_settings</c>: the importer type, default-platform settings, (for
+    /// textures/audio) one platform-override block, and (for textures) the imported size.
+    /// <c>platformOverride</c> is null for ModelImporter and non-import assets.
     /// </summary>
     [Serializable]
     class GetImportSettingsResult
@@ -674,5 +713,11 @@ namespace Unity.Pipeline.Editor.Commands.Assets
 
         [Newtonsoft.Json.JsonProperty("platformOverride")]
         public Dictionary<string, object> PlatformOverride { get; set; }
+
+        [Newtonsoft.Json.JsonProperty("importedWidth", NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public int? ImportedWidth { get; set; }
+
+        [Newtonsoft.Json.JsonProperty("importedHeight", NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+        public int? ImportedHeight { get; set; }
     }
 }

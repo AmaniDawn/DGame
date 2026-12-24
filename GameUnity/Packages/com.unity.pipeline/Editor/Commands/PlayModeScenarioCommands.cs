@@ -1,7 +1,6 @@
 #if UNITY_6000_5_OR_NEWER && MPPM_AVAILABLE
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Reflection;
 using Unity.Pipeline.Commands;
 using Unity.Pipeline.Editor.Authoring;
@@ -77,7 +76,7 @@ namespace Unity.Pipeline.Editor.Commands
         [CliGroupCommand(Group,
             "Start the active Play Mode Scenario (enters Play Mode with its players). Turns Run In Background on in this Editor until play mode exits, so the game keeps running while it is unfocused; builds keep the project's value",
             Tags = new[] { "editor/playmode" },
-            Effect = CommandEffect.Additive)]
+            Effect = CommandEffect.Additive, MayReloadDomain = true)]
         internal static ExitCode StartScenario(CommandContext cmd,
             [CliArg("run-in-background", "Turn Run In Background on in this Editor for the Play session (true, default) so the game keeps running while it is unfocused, or keep the project's own value (false)")] bool runInBackground = true)
         {
@@ -203,13 +202,15 @@ namespace Unity.Pipeline.Editor.Commands
             var mppmPlayers = MppmReflection.ReadPlayers(out var mppmError);
             var live = InstanceCommands.LiveInstances();
 
-            var players = (declared ?? new List<ScenarioPlayer>()).Select(p =>
+            var source = declared ?? new List<ScenarioPlayer>();
+            var players = new List<object>(source.Count);
+            foreach (var p in source)
             {
-                var mppmPlayer = mppmPlayers.FirstOrDefault(
+                var mppmPlayer = mppmPlayers.Find(
                     m => string.Equals(m.Name, p.Name, StringComparison.OrdinalIgnoreCase));
                 var instance = FindInstance(live, p, mppmPlayer);
 
-                return (object)new
+                players.Add(new
                 {
                     id = p.Id,
                     name = p.Name,
@@ -220,8 +221,8 @@ namespace Unity.Pipeline.Editor.Commands
                     port = instance?.Port,
                     endpoints = instance?.Endpoints,
                     projectPath = instance?.ProjectPath
-                };
-            }).ToList();
+                });
+            }
 
             if (playerError != null || mppmError != null)
                 cmd.Log.Warning($"Could not read the scenario's players: {playerError ?? mppmError}");
@@ -243,7 +244,7 @@ namespace Unity.Pipeline.Editor.Commands
             List<EditorInstanceDescriptor> live, ScenarioPlayer declared, MppmPlayer mppmPlayer)
         {
             if (declared.Type == MppmInstanceInfo.RoleMain)
-                return live.FirstOrDefault(d => d.Role == MppmInstanceInfo.RoleMain);
+                return live.Find(d => d.Role == MppmInstanceInfo.RoleMain);
 
             // MPPM records are joined to declared players by name alone, so a local player sharing a
             // clone's name can carry that clone's vpId. Only a declared clone may use it.
@@ -252,12 +253,12 @@ namespace Unity.Pipeline.Editor.Commands
 
             if (!string.IsNullOrEmpty(mppmPlayer?.VpId))
             {
-                return live.FirstOrDefault(
+                return live.Find(
                     d => d.Role == MppmInstanceInfo.RoleClone
                         && string.Equals(d.VpId, mppmPlayer.VpId, StringComparison.OrdinalIgnoreCase));
             }
 
-            return live.FirstOrDefault(
+            return live.Find(
                 d => d.Role == MppmInstanceInfo.RoleClone
                     && string.Equals(d.InstanceName, declared.Name, StringComparison.OrdinalIgnoreCase));
         }
@@ -304,7 +305,8 @@ namespace Unity.Pipeline.Editor.Commands
                     name = p.Name,
                     type = p.Type,
                     controller = p.Controller,
-                    runMode = p.RunMode
+                    runMode = p.RunMode,
+                    role = p.Role
                 });
             }
 
@@ -424,7 +426,7 @@ namespace Unity.Pipeline.Editor.Commands
                     return ExitCode.Failed;
                 }
 
-                var player = players.FirstOrDefault(p => string.Equals(p.Id, id, StringComparison.OrdinalIgnoreCase));
+                var player = players.Find(p => string.Equals(p.Id, id, StringComparison.OrdinalIgnoreCase));
                 if (player == null)
                 {
                     cmd.Log.Error($"No player with id '{id}' in '{scenarioPath}'. List them with editor.playmode list_players.");
@@ -448,6 +450,57 @@ namespace Unity.Pipeline.Editor.Commands
             }
 
             cmd.Result.Write(new { id, path = scenarioPath });
+            return ExitCode.Success;
+        }
+
+        [CliGroupCommand(Group,
+            "Set the Multiplayer Role a scenario player runs as: the Main Editor (id 'main') or a clone. Every player defaults to client, and the scenario applies the role when it starts, overriding multiplayer.role set_active. role: client | server | client_and_server.",
+            Tags = new[] { "editor/playmode", "multiplayer/roles" },
+            Effect = CommandEffect.Idempotent)]
+        internal static ExitCode SetPlayerRole(CommandContext cmd,
+            [CliArg("id", "Player id (GUID) from editor.playmode list_players, or 'main' for the Main Editor.", Required = true)] string id,
+            [CliArg("role", "Role to run as: client | server | client_and_server.", Required = true)] string role,
+            [CliArg("path", "Scenario asset path (defaults to the active scenario).")] string path = null)
+        {
+            var state = PlayModeScenarioManager.State;
+            if (state != PlayModeScenarioState.Idle)
+            {
+                cmd.Log.Error($"Cannot change a player's role while state is '{state}'. Stop it first (editor.playmode stop_scenario).");
+                return ExitCode.Failed;
+            }
+
+            var scenario = PlayModeScenarioReflection.ResolveScenario(path, out var resolveError);
+            if (scenario == null)
+                return ScenarioNotResolved(cmd, path, resolveError);
+
+            var scenarioPath = AssetDatabase.GetAssetPath(scenario);
+            if (!ProjectPaths.IsUnderAuthoringRoot(scenarioPath))
+            {
+                cmd.Log.Error($"The scenario '{scenarioPath}' is outside the authoring root '{ProjectPaths.AuthoringRoot}', so its roles cannot be changed. Widen the root with {CommandNames.AuthoringSetRoot} to edit it.");
+                return ExitCode.InvalidUsage;
+            }
+
+            var outcome = PlayModeScenarioReflection.SetPlayerRole(scenario, id, role, out var player, out var previousRole, out var error);
+            if (outcome != ExitCode.Success)
+            {
+                cmd.Log.Error(error);
+                return outcome;
+            }
+
+#if UNITY_6000_6_OR_NEWER
+            if (!Unity.Multiplayer.Editor.EditorMultiplayerRolesManager.EnableMultiplayerRoles)
+                cmd.Log.Warning("Multiplayer Roles are disabled, so the scenario applies no role until they are enabled (settings.multiplayer_roles set settings={\"enabled\":true} confirm=true).");
+#endif
+
+            cmd.Result.Write(new
+            {
+                id = player.Id,
+                name = player.Name,
+                type = player.Type,
+                role = player.Role,
+                previousRole,
+                path = scenarioPath
+            });
             return ExitCode.Success;
         }
 
@@ -520,35 +573,128 @@ namespace Unity.Pipeline.Editor.Commands
             if (items == null)
                 return new List<ScenarioPlayer>();
 
+            var serialized = new SerializedObject(scenario);
             var described = new List<ScenarioPlayer>();
+            var index = -1;
             foreach (var item in items)
             {
+                index++;
                 if (item == null)
                     continue;
 
                 var itemType = item.GetType();
                 var controllerType = itemType.GetMethod("GetInstanceType", MemberFlags)?.Invoke(item, null) as Type;
+                var roleProperty = FindRoleProperty(serialized, index);
                 described.Add(new ScenarioPlayer
                 {
                     Id = itemType.GetMethod("GetId", MemberFlags)?.Invoke(item, null)?.ToString(),
                     Name = itemType.GetMethod("GetName", MemberFlags)?.Invoke(item, null) as string,
                     Type = ControllerTypeToKey(controllerType),
                     Controller = controllerType?.Name,
-                    RunMode = itemType.GetMethod("GetRunMode", MemberFlags)?.Invoke(item, null)?.ToString()
+                    RunMode = itemType.GetMethod("GetRunMode", MemberFlags)?.Invoke(item, null)?.ToString(),
+                    Role = roleProperty == null ? null : Scripts.SerializedPropertyConverter.GetValue(roleProperty)?.ToString(),
+                    Index = index
                 });
             }
 
             return described;
         }
 
+        // A scenario stores its players in m_InstanceItems, in the order the player list reports them, and
+        // the Main Editor and clone settings carry a RoleMask (MultiplayerRoleFlags). It is the field the
+        // Play Mode Scenario window edits, reached the same way through SerializedObject. A local player
+        // has none, so it reads as null rather than as a role it doesn't have.
+        private static SerializedProperty FindRoleProperty(SerializedObject serialized, int index)
+        {
+            var property = serialized.FindProperty($"m_Settings.m_InstanceItems.Array.data[{index}].m_Settings.RoleMask");
+            return property != null && property.propertyType == SerializedPropertyType.Enum ? property : null;
+        }
+
+        public static ExitCode SetPlayerRole(
+            PlayModeScenario scenario, string idOrMain, string role,
+            out ScenarioPlayer player, out string previousRole, out string error)
+        {
+            player = null;
+            previousRole = null;
+
+            var players = DescribePlayers(scenario, out error);
+            if (players == null)
+                return ExitCode.Failed;
+
+            var wantMain = string.Equals(idOrMain?.Trim(), "main", StringComparison.OrdinalIgnoreCase);
+            var target = players.Find(p => wantMain
+                ? p.Type == "main"
+                : string.Equals(p.Id, idOrMain, StringComparison.OrdinalIgnoreCase));
+            if (target == null)
+            {
+                error = $"No player with id '{idOrMain}' in this scenario. List the ids with editor.playmode list_players, or pass 'main' for the Main Editor.";
+                return ExitCode.NotFound;
+            }
+
+            var serialized = new SerializedObject(scenario);
+            var roleProperty = FindRoleProperty(serialized, target.Index);
+            if (roleProperty == null)
+            {
+                error = $"A {target.Type} player has no Multiplayer Role in this Editor. Only the Main Editor and clones run as a role.";
+                return ExitCode.InvalidUsage;
+            }
+
+            if (!TryParseRole(roleProperty.enumNames, role, out var roleName))
+            {
+                error = $"Unknown multiplayer role '{role}'. Use client | server | client_and_server.";
+                return ExitCode.InvalidUsage;
+            }
+
+            previousRole = target.Role;
+            using (new AuthoringUndoScope($"Set {target.Name} role"))
+            {
+                Undo.RegisterCompleteObjectUndo(scenario, $"Set {target.Name} role");
+                Scripts.SerializedPropertyConverter.SetValue(roleProperty, roleName);
+                serialized.ApplyModifiedProperties();
+                EditorUtility.SetDirty(scenario);
+            }
+            AssetDatabase.SaveAssetIfDirty(scenario);
+
+            player = DescribePlayers(scenario, out _)?.Find(p => p.Index == target.Index);
+            if (player == null)
+            {
+                error = "The role was written, but the player could not be read back from the scenario.";
+                return ExitCode.Failed;
+            }
+
+            return ExitCode.Success;
+        }
+
+        // Matches a role name ignoring case, '_' and '-', so client_and_server reads as ClientAndServer.
+        // Only the three single roles are accepted, never a composite, and only when the field has them.
+        internal static bool TryParseRole(string[] roleNames, string role, out string roleName)
+        {
+            var keyChars = new List<char>();
+            foreach (var c in role ?? string.Empty)
+            {
+                if (!char.IsWhiteSpace(c) && c != '_' && c != '-')
+                    keyChars.Add(c);
+            }
+            var key = new string(keyChars.ToArray());
+            roleName = Array.Find(new[] { "Client", "Server", "ClientAndServer" },
+                name => string.Equals(name, key, StringComparison.OrdinalIgnoreCase) && Array.IndexOf(roleNames, name) >= 0);
+            return roleName != null;
+        }
+
         // The settings method that lists a scenario's players. Every 6000.5+ release names it
         // GetAllInstanceItems; one 6000.7 alpha renamed it GetAllControllerItems before MPPM renamed it back.
         internal static readonly string[] PlayerItemsMethodNames = { "GetAllInstanceItems", "GetAllControllerItems" };
 
-        internal static MethodInfo FindPlayerItemsMethod(Type settingsStructType) =>
-            PlayerItemsMethodNames
-                .Select(name => settingsStructType.GetMethod(name, MemberFlags, null, Type.EmptyTypes, null))
-                .FirstOrDefault(method => method != null);
+        internal static MethodInfo FindPlayerItemsMethod(Type settingsStructType)
+        {
+            foreach (var name in PlayerItemsMethodNames)
+            {
+                var method = settingsStructType.GetMethod(name, MemberFlags, null, Type.EmptyTypes, null);
+                if (method != null)
+                    return method;
+            }
+            return null;
+        }
 
         public static PlayModeScenario LoadScenarioAsset(string path, out string error)
         {
@@ -629,7 +775,7 @@ namespace Unity.Pipeline.Editor.Commands
             }
 
             AssetDatabase.CreateAsset(scenario, path);
-            AssetDatabase.SaveAssets();
+            AssetDatabase.SaveAssetIfDirty(scenario);
             AssetDatabase.Refresh();
 
             var imported = AssetDatabase.LoadAssetAtPath<PlayModeScenario>(path);
@@ -740,10 +886,10 @@ namespace Unity.Pipeline.Editor.Commands
             settingsField.SetValue(scenario, boxedSettings);
             MakeSettingsConsistent(scenario);
             EditorUtility.SetDirty(scenario);
-            AssetDatabase.SaveAssets();
+            AssetDatabase.SaveAssetIfDirty(scenario);
 
             var idString = id?.ToString();
-            var added = DescribePlayers(scenario, out _)?.FirstOrDefault(p => p.Id == idString);
+            var added = DescribePlayers(scenario, out _)?.Find(p => p.Id == idString);
             if (added?.Name != null)
                 addedName = added.Name;
 
@@ -770,7 +916,7 @@ namespace Unity.Pipeline.Editor.Commands
             if (players == null)
                 return false;
 
-            var existingClones = players.Count(p => p.Type == MppmInstanceInfo.RoleClone);
+            var existingClones = players.FindAll(p => p.Type == MppmInstanceInfo.RoleClone).Count;
             if (existingClones >= MaxCloneEditorInstances)
             {
                 error = $"The scenario already has {existingClones} clone players, the most Multiplayer Play Mode can launch. " +
@@ -847,7 +993,7 @@ namespace Unity.Pipeline.Editor.Commands
             settingsField.SetValue(scenario, boxedSettings);
             MakeSettingsConsistent(scenario);
             EditorUtility.SetDirty(scenario);
-            AssetDatabase.SaveAssets();
+            AssetDatabase.SaveAssetIfDirty(scenario);
             return true;
         }
 

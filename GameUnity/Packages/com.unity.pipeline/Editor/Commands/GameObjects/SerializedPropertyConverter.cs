@@ -1,5 +1,6 @@
 using System;
 using Newtonsoft.Json.Linq;
+using Unity.Pipeline.Commands;
 using Unity.Pipeline.Editor.Authoring;
 using Unity.Pipeline.Models;
 using UnityEditor;
@@ -75,7 +76,7 @@ namespace Unity.Pipeline.Editor.Commands.GameObjects
         }
 
         /// <summary>
-        /// Write a JSON value into a property. Throws <see cref="ArgumentException"/> with a clear
+        /// Write a JSON value into a property. Throws <see cref="InvalidUsageException"/> with a clear
         /// message on a type mismatch so set_component_properties reports exactly which field/value
         /// failed. Object references are resolved from an <see cref="ObjectRef"/>-shaped JSON object
         /// (or a bare string treated as an asset path / globalId).
@@ -88,7 +89,7 @@ namespace Unity.Pipeline.Editor.Commands.GameObjects
             if (property.isArray && property.propertyType != SerializedPropertyType.String)
             {
                 if (!(value is JArray array))
-                    throw new ArgumentException(
+                    throw new InvalidUsageException(
                         $"Property '{property.name}' is an array; provide a JSON array of elements.");
 
                 property.arraySize = array.Count;
@@ -139,10 +140,10 @@ namespace Unity.Pipeline.Editor.Commands.GameObjects
                     break;
                 }
                 case SerializedPropertyType.ObjectReference:
-                    property.objectReferenceValue = ResolveObjectReference(value, property.name);
+                    ObjectResolver.AssignReference(property, ResolveObjectReference(value, property.name));
                     break;
                 default:
-                    throw new ArgumentException(
+                    throw new InvalidUsageException(
                         $"Property '{property.name}' has unsupported type '{property.propertyType}' for set.");
             }
         }
@@ -159,7 +160,7 @@ namespace Unity.Pipeline.Editor.Commands.GameObjects
                     // Fall back to display names (Editor humanized form), then error.
                     index = Array.IndexOf(property.enumDisplayNames, name);
                     if (index < 0)
-                        throw new ArgumentException(
+                        throw new InvalidUsageException(
                             $"Enum value '{name}' is not valid for property '{property.name}'. Valid: [{string.Join(", ", property.enumNames)}].");
                 }
 
@@ -176,9 +177,7 @@ namespace Unity.Pipeline.Editor.Commands.GameObjects
 
         private static Object ResolveObjectReference(JToken value, string propertyName)
         {
-            // An explicit null clears the reference; anything else MUST resolve — never silently no-op
-            // (a handle that doesn't resolve used to be dropped, so the command reported success while
-            // assigning nothing).
+            // Anything but an explicit null must resolve, or the call would report success while assigning nothing.
             if (value == null || value.Type == JTokenType.Null)
                 return null;
 
@@ -186,12 +185,12 @@ namespace Unity.Pipeline.Editor.Commands.GameObjects
             // ObjectRefConverter so path / guid / globalId / instanceId forms all parse identically.
             var handle = value.ToObject<ObjectRef>();
             if (handle == null || handle.IsEmpty)
-                throw new ArgumentException(
+                throw new InvalidUsageException(
                     $"Property '{propertyName}': '{value}' is not a recognized object reference handle. " +
                     "Provide a path, guid, globalId, or instanceId (or null to clear).");
 
             if (!ObjectResolver.TryResolve(handle, out var obj, out var error))
-                throw new ArgumentException($"Could not resolve object reference for '{propertyName}': {error}");
+                throw new InvalidUsageException($"Could not resolve object reference for '{propertyName}': {error}");
 
             return obj;
         }
@@ -201,7 +200,7 @@ namespace Unity.Pipeline.Editor.Commands.GameObjects
             if (value is JArray array)
             {
                 if (array.Count != expected)
-                    throw new ArgumentException(
+                    throw new InvalidUsageException(
                         $"Property '{propertyName}' expects {expected} components, got {array.Count}.");
                 var result = new float[expected];
                 for (int i = 0; i < expected; i++)
@@ -209,7 +208,7 @@ namespace Unity.Pipeline.Editor.Commands.GameObjects
                 return result;
             }
 
-            throw new ArgumentException(
+            throw new InvalidUsageException(
                 $"Property '{propertyName}' expects an array of {expected} numbers.");
         }
 

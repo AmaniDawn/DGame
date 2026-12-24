@@ -8,8 +8,8 @@ namespace Unity.Pipeline
     /// or failed) and how many method overrides are active. Deliberately IMGUI — no canvas,
     /// EventSystem or render-pipeline dependency, and it is development-only anyway (the body
     /// compiles out of release players; the type itself stays so AddComponent call sites compile).
-    /// Added automatically by <see cref="RuntimePipelineDriver"/> when its
-    /// reload-overlay flag is on. Hidden entirely while idle with no overrides.
+    /// Added and ticked by <see cref="RuntimePipelineDriver"/> when its reload-overlay flag is on.
+    /// Disabled while idle with no overrides.
     /// </summary>
     [DisallowMultipleComponent]
     class MethodReloadStatusOverlay : MonoBehaviour
@@ -30,13 +30,16 @@ namespace Unity.Pipeline
         private float m_NextStatsPoll;
         private GUIStyle m_Style;
 
-        private void Update()
+        /// <summary>
+        /// Called every frame by <see cref="RuntimePipelineDriver"/>. Keeps the overlay disabled while it has
+        /// nothing to show, because an enabled OnGUI allocates every frame even when it draws nothing.
+        /// </summary>
+        internal void Tick()
         {
-            // GetStats() allocates; poll at 1 Hz instead of per frame.
             if (Time.unscaledTime >= m_NextStatsPoll)
             {
                 m_NextStatsPoll = Time.unscaledTime + StatsPollSeconds;
-                m_OverrideCount = MethodReloadRegistry.GetStats().ActiveOverrideCount;
+                m_OverrideCount = MethodReloadRegistry.ActiveOverrideCount;
 
                 long calls = MethodReloadActivity.OverrideCallCount;
                 float elapsed = Time.unscaledTime - m_LastPollTime;
@@ -45,26 +48,41 @@ namespace Unity.Pipeline
                 m_LastCallCount = calls;
                 m_LastPollTime = Time.unscaledTime;
             }
+
+            var phase = MethodReloadActivity.Snapshot(out _, out var ageMs);
+            var visible = ShowsActivity(phase, ageMs) || m_OverrideCount > 0;
+            if (enabled != visible)
+                enabled = visible;
         }
+
+        private static bool ShowsActivity(MethodReloadActivity.Phase phase, int ageMs) => phase switch
+        {
+            MethodReloadActivity.Phase.Compiling => ageMs < CompilingStaleMs,
+            MethodReloadActivity.Phase.Applied => ageMs < AppliedFlashMs,
+            MethodReloadActivity.Phase.Failed => true, // sticky until the next reload attempt
+            _ => false,
+        };
 
         private void OnGUI()
         {
             var phase = MethodReloadActivity.Snapshot(out var message, out var ageMs);
+            if (!ShowsActivity(phase, ageMs))
+                phase = MethodReloadActivity.Phase.Idle;
 
             string activity = null;
             Color activityColor = Color.white;
             switch (phase)
             {
-                case MethodReloadActivity.Phase.Compiling when ageMs < CompilingStaleMs:
+                case MethodReloadActivity.Phase.Compiling:
                     activity = $"compiling {Truncate(message)}…";
                     activityColor = new Color(1f, 0.8f, 0.25f); // amber
                     break;
-                case MethodReloadActivity.Phase.Applied when ageMs < AppliedFlashMs:
+                case MethodReloadActivity.Phase.Applied:
                     activity = Truncate(message);
                     activityColor = new Color(0.45f, 1f, 0.45f); // green
                     break;
                 case MethodReloadActivity.Phase.Failed:
-                    activity = Truncate(message); // sticky until the next reload attempt
+                    activity = Truncate(message);
                     activityColor = new Color(1f, 0.45f, 0.45f); // red
                     break;
             }

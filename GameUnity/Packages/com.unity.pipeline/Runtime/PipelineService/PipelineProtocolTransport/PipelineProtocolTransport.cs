@@ -6,7 +6,6 @@ using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
 using Unity.Pipeline.Commands;
-using UnityEngine;
 
 namespace Unity.Pipeline
 {
@@ -215,7 +214,7 @@ namespace Unity.Pipeline
                     // Any other failure is retried too, rather than ending the loop: the endpoint
                     // stays advertised while it runs, so a loop that ended would leave clients
                     // connecting to a port nothing accepts on. This is why it has no watchdog.
-                    Debug.LogWarning($"Pipeline: The Pipeline protocol transport failed to accept a connection: {ex.Message}");
+                    PipelineLog.Warning($"The Pipeline protocol transport failed to accept a connection: {ex.Message}");
 
                     // Backs off so a failure that persists, such as running out of file
                     // descriptors, doesn't spin the loop.

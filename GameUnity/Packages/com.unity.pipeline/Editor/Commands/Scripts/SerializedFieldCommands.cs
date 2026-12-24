@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Text;
 using Newtonsoft.Json.Linq;
 using Unity.Pipeline.Commands;
@@ -14,34 +13,22 @@ using static Unity.Pipeline.Editor.Commands.CommandFailure;
 
 namespace Unity.Pipeline.Editor.Commands.Scripts
 {
-    /// <summary>
-    /// Read and write serialized ([SerializeField] / public) fields on a component or asset through
-    /// Unity's <see cref="SerializedObject"/> model (CLI-195).
-    ///
-    /// Why SerializedObject and not plain reflection: it honours Unity's serialization rules (private
-    /// [SerializeField] fields, property drawers, prefab overrides), marks the object dirty correctly,
-    /// and integrates with Undo. Writes are wrapped in an <see cref="AuthoringUndoScope"/> so an
-    /// agent's change reverts as one step.
-    ///
-    /// Field addressing uses Unity's native SerializedProperty path syntax, so array elements are
-    /// reachable directly: "myArray.Array.data[2]" sets the third element; "myArray.Array.size" sets
-    /// the array length. Nested fields use dotted paths ("settings.speed").
-    /// </summary>
     static class SerializedFieldCommands
     {
         const string Group = "component";
 
         [CliGroupCommand(Group,
-            "Set a serialized field on a component/asset. Supports primitives, enums, Vector/Color/Rect/Bounds, " +
+            "Set a serialized field on a component/asset. Supports primitives, enums, Vector/Color/Rect/Bounds and their Int variants, LayerMask, RenderingLayerMask (Unity 6+), Hash128, " +
             "object references (value = an ObjectRef: asset by guid/fileId/path or scene object by instanceId/hierarchyPath), " +
             "[Serializable] structs/classes (value = an object of their fields), whole arrays/lists, " +
-            "and array elements via 'name.Array.data[i]' (or 'name.Array.size' to resize).",
+            "and array elements via 'name.Array.data[i]' (or 'name.Array.size' to resize). " +
+            "An asset target is saved to its file; Ctrl+Z reverts the value in memory, not the saved file.",
             Tags = new[] { "scripts", "gameobjects/components" },
-            Effect = CommandEffect.Idempotent)]
+            Effect = CommandEffect.Idempotent, Revertible = true)]
         internal static ExitCode SetField(CommandContext cmd,
             [CliArg("target", "Reference to the component or asset to modify (globalId/path/guid/instanceId/hierarchyPath). May be a GameObject when 'component' is given.", Required = true)] ObjectRef target,
             [CliArg("field", "SerializedProperty path, e.g. 'speed', 'settings.speed', or 'waypoints.Array.data[0]'.", Required = true)] string field,
-            [CliArg("value", "JSON value to assign. Vectors, colors and rects as {\"x\":1,\"y\":2}, [1,2] or \"1,2\". A struct/class as an object of the fields to change. Enums by name ([Flags]: \"A|B\") or underlying value. For object references pass an ObjectRef object (or null to clear).", Required = true)] JToken value,
+            [CliArg("value", "JSON value to assign. Vectors, colors and rects as {\"x\":1,\"y\":2}, [1,2] or \"1,2\" (whole numbers for the Int variants). A struct/class as an object of the fields to change. Enums by name ([Flags]: \"A|B\") or underlying value. A LayerMask or RenderingLayerMask (Unity 6+) by layer names (\"Default|UI\") or its bits. A char as a one-character string, a Hash128 as its 32 hex digits. For object references pass an ObjectRef object (or null to clear).", Required = true)] JToken value,
             [CliArg("component", "Component type name on the target GameObject (e.g. 'Rigidbody'). Use when 'target' is a GameObject; omit when 'target' is already a component handle.")] string component = null)
         {
             if (target == null || target.IsEmpty)
@@ -53,6 +40,10 @@ namespace Unity.Pipeline.Editor.Commands.Scripts
             if (code != ExitCode.Success)
                 return Fail(cmd, code, error);
 
+            var refusal = AssetTargets.Refusal(CommandNames.ComponentSetField, obj);
+            if (refusal != null)
+                return Fail(cmd, ExitCode.InvalidUsage, refusal);
+
             // Find the field before the Undo scope so a wrong path changes nothing.
             var so = new SerializedObject(obj);
             var prop = so.FindProperty(field);
@@ -61,6 +52,7 @@ namespace Unity.Pipeline.Editor.Commands.Scripts
                     $"Field '{field}' was not found on '{obj.GetType().Name}'. " +
                     "Use a SerializedProperty path (e.g. 'speed', 'settings.speed', 'items.Array.data[0]').");
 
+            bool changed;
             using (new AuthoringUndoScope($"Set {field}"))
             {
                 // RegisterCompleteObjectUndo captures the pre-change state for revert; the
@@ -68,9 +60,11 @@ namespace Unity.Pipeline.Editor.Commands.Scripts
                 Undo.RegisterCompleteObjectUndo(obj, $"Set {field}");
 
                 SerializedPropertyConverter.SetValue(prop, value);
-                so.ApplyModifiedProperties();
+                changed = so.ApplyModifiedProperties();
                 EditorUtility.SetDirty(obj);
             }
+            if (changed)
+                AssetTargets.SaveIfAsset(obj);
 
             cmd.Result.Write(ObjectResolver.Describe(obj) ?? new AuthoringResult { Type = obj.GetType().Name });
             return ExitCode.Success;
@@ -91,9 +85,6 @@ namespace Unity.Pipeline.Editor.Commands.Scripts
             if (target == null || target.IsEmpty)
                 return Fail(cmd, ExitCode.InvalidUsage, CommandNames.ComponentGetFields + " 'target' is required.");
 
-            // Value projection (AUTHAPI-21): drop the per-field descriptor and return only the value(s)
-            // so a scalar read costs bytes, not a descriptor. Anything other than 'value' is the default
-            // descriptor form, so existing callers are unaffected.
             var valueOnly = string.Equals(detail, "value", StringComparison.OrdinalIgnoreCase);
 
             var code = TryResolveSerializable(target, component, out var obj, out var error);
@@ -153,24 +144,8 @@ namespace Unity.Pipeline.Editor.Commands.Scripts
         }
 
         /// <summary>
-        /// Resolve a handle to an object that a SerializedObject can wrap: a Component or an asset.
-        ///
-        /// Two addressing forms (CLI-225):
-        ///   * The handle already points at a Component (or asset) → use it directly. An optional
-        ///     <paramref name="component"/> type name is validated against it as a guard.
-        ///   * The handle points at a GameObject AND <paramref name="component"/> is given → look up
-        ///     the matching component(s) on that GameObject. Exactly one match is used; MULTIPLE
-        ///     same-type components are an error that lists each instanceId so the agent can re-address
-        ///     by instanceId; zero matches is a clear error.
-        ///
-        /// A GameObject with no <paramref name="component"/> is rejected (a GameObject's "fields" are
-        /// its components), with a hint to pass --component or a specific component handle.
-        ///
-        /// This mirrors <see cref="ComponentCommands.TryResolveComponent"/>'s GO-path+type pattern, but
-        /// deliberately errors on MULTIPLE matches (that helper returns the first) so a set/get never
-        /// silently targets the wrong instance. Returns <see cref="ExitCode.NotFound"/> when the handle,
-        /// type or component doesn't exist and <see cref="ExitCode.InvalidUsage"/> when the arguments
-        /// don't fit together, with <paramref name="error"/> saying why.
+        /// Errors on several same-type components, unlike <see cref="ComponentCommands.TryResolveComponent"/>,
+        /// so a get or set never targets the wrong instance.
         /// </summary>
         private static ExitCode TryResolveSerializable(ObjectRef target, string component, out Object result, out string error)
         {
@@ -224,19 +199,24 @@ namespace Unity.Pipeline.Editor.Commands.Scripts
                     return ExitCode.NotFound;
                 }
 
-                var matches = go.GetComponents(componentType).Where(c => c != null).ToArray();
-                if (matches.Length == 0)
+                var matches = new List<Component>();
+                foreach (var c in go.GetComponents(componentType))
+                {
+                    if (c != null)
+                        matches.Add(c);
+                }
+                if (matches.Count == 0)
                 {
                     error = $"GameObject '{go.name}' has no component of type '{componentType.Name}'.";
                     return ExitCode.NotFound;
                 }
 
-                if (matches.Length > 1)
+                if (matches.Count > 1)
                 {
                     var sb = new StringBuilder();
-                    sb.Append($"GameObject '{go.name}' has {matches.Length} components of type '{componentType.Name}'. ")
+                    sb.Append($"GameObject '{go.name}' has {matches.Count} components of type '{componentType.Name}'. ")
                       .Append("Re-target a specific one by its instanceId: ");
-                    for (int i = 0; i < matches.Length; i++)
+                    for (int i = 0; i < matches.Count; i++)
                     {
                         if (i > 0) sb.Append(", ");
                         sb.Append($"instanceId {PipelineUtils.GetObjectId(matches[i])}");

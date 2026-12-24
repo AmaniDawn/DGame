@@ -13,20 +13,8 @@ using UnityEngine;
 namespace Unity.Pipeline.Editor.Commands.Animation
 {
     /// <summary>
-    /// Group A of CLI-214: author <see cref="AnimationClip"/> assets and their float curves.
-    ///
-    /// These sit on the CLI-190 authoring foundation, so:
-    /// - every agent-supplied asset path is funnelled through <see cref="ProjectPaths.Resolve"/>
-    ///   (sandboxed to the authoring root),
-    /// - an existing clip is addressed with an <see cref="ObjectRef"/> resolved by
-    ///   <see cref="ObjectResolver"/> and re-confined to the authoring root,
-    /// - destructive/overwriting operations require an explicit <c>confirm</c> argument and every
-    ///   command supports <c>dry-run</c>.
-    ///
-    /// NOTE: AnimationClip sub-object edits (curves, clip settings) are NOT covered by Unity's Undo,
-    /// so changes are persisted with <see cref="EditorUtility.SetDirty"/> + <see cref="AssetDatabase.SaveAssets"/>
-    /// rather than wrapped in an <see cref="AuthoringUndoScope"/>. Only float curves are supported in
-    /// v1 (object-reference / PPtr curves are out of scope).
+    /// Clip edits are not covered by Undo, so they are saved with SetDirty + SaveAssetIfDirty
+    /// instead of an <see cref="AuthoringUndoScope"/>.
     /// </summary>
     static class AnimationClipCommands
     {
@@ -91,7 +79,7 @@ namespace Unity.Pipeline.Editor.Commands.Animation
 
             AssetDatabase.CreateAsset(clip, normalized);
             EditorUtility.SetDirty(clip);
-            AssetDatabase.SaveAssets();
+            AssetDatabase.SaveAssetIfDirty(clip);
             AssetDatabase.ImportAsset(normalized);
 
             var loaded = AssetDatabase.LoadMainAssetAtPath(normalized);
@@ -145,7 +133,7 @@ namespace Unity.Pipeline.Editor.Commands.Animation
             AnimationUtility.SetEditorCurve(clipAsset, binding, curve);
 
             EditorUtility.SetDirty(clipAsset);
-            AssetDatabase.SaveAssets();
+            AssetDatabase.SaveAssetIfDirty(clipAsset);
 
             var described = ObjectResolver.Describe(clipAsset);
             if (described != null)
@@ -269,7 +257,7 @@ namespace Unity.Pipeline.Editor.Commands.Animation
 
             AnimationUtility.SetEditorCurve(clipAsset, binding, null);
             EditorUtility.SetDirty(clipAsset);
-            AssetDatabase.SaveAssets();
+            AssetDatabase.SaveAssetIfDirty(clipAsset);
 
             cmd.Result.Write(result);
             return ExitCode.Success;
@@ -331,11 +319,11 @@ namespace Unity.Pipeline.Editor.Commands.Animation
         private static Type ResolveCurveType(string type)
         {
             if (string.IsNullOrWhiteSpace(type))
-                throw new ArgumentException("type is required.");
+                throw new InvalidUsageException("type is required.");
 
             var resolved = TypeResolver.ResolveComponentType(type);
             if (resolved == null)
-                throw new ArgumentException(
+                throw new InvalidUsageException(
                     $"Could not resolve component type '{type}'. Use a short name (e.g. Transform) or a fully-qualified name (e.g. UnityEngine.Light).");
 
             return resolved;
@@ -345,16 +333,16 @@ namespace Unity.Pipeline.Editor.Commands.Animation
         private static AnimationCurve BuildCurve(JArray keys, out int keyCount)
         {
             if (keys == null || keys.Count == 0)
-                throw new ArgumentException("keys must be a non-empty array of { time, value, ... }.");
+                throw new InvalidUsageException("keys must be a non-empty array of { time, value, ... }.");
 
             var keyframes = new List<Keyframe>(keys.Count);
             foreach (var token in keys)
             {
                 if (!(token is JObject keyObj))
-                    throw new ArgumentException("Each key must be an object: { time, value, inTangent?, outTangent?, weightedMode? }.");
+                    throw new InvalidUsageException("Each key must be an object: { time, value, inTangent?, outTangent?, weightedMode? }.");
 
                 if (keyObj["time"] == null || keyObj["value"] == null)
-                    throw new ArgumentException("Each key requires a 'time' and a 'value'.");
+                    throw new InvalidUsageException("Each key requires a 'time' and a 'value'.");
 
                 var time = keyObj["time"].ToObject<float>();
                 var value = keyObj["value"].ToObject<float>();
@@ -368,7 +356,7 @@ namespace Unity.Pipeline.Editor.Commands.Animation
                 {
                     var name = weightedToken.ToObject<string>();
                     if (!Enum.TryParse<WeightedMode>(name, ignoreCase: true, out var weightedMode))
-                        throw new ArgumentException($"Unknown weightedMode '{name}'. Use None | In | Out | Both.");
+                        throw new InvalidUsageException($"Unknown weightedMode '{name}'. Use None | In | Out | Both.");
                     keyframe.weightedMode = weightedMode;
                 }
 
@@ -397,7 +385,7 @@ namespace Unity.Pipeline.Editor.Commands.Animation
             var parent = Path.GetDirectoryName(assetsPath)?.Replace('\\', '/');
             var name = Path.GetFileName(assetsPath);
             if (string.IsNullOrEmpty(parent) || string.IsNullOrEmpty(name))
-                throw new ArgumentException($"Invalid folder path '{assetsPath}'.");
+                throw new InvalidUsageException($"Invalid folder path '{assetsPath}'.");
 
             if (!AssetDatabase.IsValidFolder(parent))
                 CreateFolderRecursive(parent);

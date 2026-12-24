@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Threading.Tasks;
 using Unity.Pipeline.Commands;
 using UnityEditor.Profiling;
@@ -61,10 +60,23 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
                     if (series.Error != null)
                         return series.Error.Report(cmd);
 
+                    var candidates = series.Timings;
+                    if (gpu && !candidates.Exists(t => t.GpuMs.HasValue))
+                    {
+                        var gpuMarkers = await s.GpuMarkerMsAsync(first, last, slicer);
+                        if (gpuMarkers.Error != null)
+                            return gpuMarkers.Error.Report(cmd);
+                        if (FrameRanking.TryUseMarkerGpuTime(candidates, gpuMarkers.Ms, out var withMarkerGpu))
+                        {
+                            candidates = withMarkerGpu;
+                            cmd.Log.Info(FrameRanking.GpuMarkerRankingNote);
+                        }
+                    }
+
                     var found = false;
                     var best = default(FrameTiming);
                     var bestKey = 0.0;
-                    foreach (var t in series.Timings)
+                    foreach (var t in candidates)
                     {
                         var key = gpu ? t.GpuMs : t.CpuMs;
                         if (key.HasValue && (!found || key.Value > bestKey))
@@ -104,7 +116,10 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
 
                 var threadIndices = new List<int>();
                 if (string.Equals(thread, "all", StringComparison.OrdinalIgnoreCase))
-                    threadIndices.AddRange(threads.Select(t => t.Index));
+                {
+                    foreach (var t in threads)
+                        threadIndices.Add(t.Index);
+                }
                 else
                 {
                     var index = s.ResolveThread(frame, thread, out error);
@@ -160,7 +175,9 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
                         return built;
                     });
 
-                    var viewByThread = views.ToDictionary(v => v.Thread, v => v.View);
+                    var viewByThread = new Dictionary<int, RawFrameDataView>(views.Count);
+                    foreach (var v in views)
+                        viewByThread.Add(v.Thread, v.View);
                     var topSelf = RankMarkers(aggregate, threads, viewByThread, excludeNames, limit, byGc: false);
                     var topGc = RankMarkers(aggregate, threads, viewByThread, excludeNames, limit, byGc: true);
 
@@ -183,6 +200,25 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
                     if (hotPaths.Count == 0)
                         cmd.Log.Warning("No thread has a hot path after exclusions.");
 
+                    for (var i = 1; i < hotPaths.Count; i++)
+                    {
+                        var item = hotPaths[i];
+                        var j = i - 1;
+                        while (j >= 0 && hotPaths[j].Total < item.Total)
+                        {
+                            hotPaths[j + 1] = hotPaths[j];
+                            j--;
+                        }
+                        hotPaths[j + 1] = item;
+                    }
+
+                    var threadNames = new List<string>(threads.Count);
+                    foreach (var t in threads)
+                        threadNames.Add(t.Name);
+                    var topHotPaths = new List<object>();
+                    for (var i = 0; i < hotPaths.Count && i < limit; i++)
+                        topHotPaths.Add(hotPaths[i].Entry);
+
                     cmd.Result.Write(new
                     {
                         sessionId = s.Id,
@@ -200,8 +236,8 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
                             bottleneck = ProfilerAnalysisMath.Bottleneck(timing, target),
                             targetFrameMs = Math.Round(target, 3)
                         },
-                        threads = threads.Select(t => t.Name).ToList(),
-                        hotPaths = hotPaths.OrderByDescending(h => h.Total).Take(Math.Max(0, limit)).Select(h => h.Entry).ToList(),
+                        threads = threadNames,
+                        hotPaths = topHotPaths,
                         topSelf,
                         topGc,
                         excluded = matched
@@ -261,7 +297,7 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
         static List<object> RankMarkers(MarkerAggregate aggregate, List<ThreadInfo> threads,
             Dictionary<int, RawFrameDataView> viewByThread, HashSet<string> excludeNames, int limit, bool byGc)
         {
-            var rows = new List<(int Id, string Name, MarkerStats Stats, SampleRef Ref)>();
+            var rows = new List<(int Id, string Name, MarkerStats Stats, SampleRef Ref, int Order)>();
             foreach (var pair in aggregate.Aggregator.Markers)
             {
                 aggregate.Names.TryGetValue(pair.Key, out var name);
@@ -272,16 +308,21 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
                 var reference = byGc ? pair.Value.HeaviestGc : pair.Value.HeaviestSelf;
                 if (byGc && (pair.Value.GcBytes == 0 || !reference.IsSet))
                     continue;
-                rows.Add((pair.Key, name, pair.Value, reference));
+                rows.Add((pair.Key, name, pair.Value, reference, rows.Count));
             }
 
-            var ordered = byGc
-                ? rows.OrderByDescending(r => r.Stats.GcBytes)
-                : rows.OrderByDescending(r => r.Stats.SelfNs);
+            rows.Sort((a, b) =>
+            {
+                var c = byGc ? b.Stats.GcBytes.CompareTo(a.Stats.GcBytes) : b.Stats.SelfNs.CompareTo(a.Stats.SelfNs);
+                if (c == 0)
+                    c = StringComparer.Ordinal.Compare(a.Name, b.Name);
+                return c != 0 ? c : a.Order.CompareTo(b.Order);
+            });
 
             var result = new List<object>();
-            foreach (var row in ordered.ThenBy(r => r.Name, StringComparer.Ordinal).Take(Math.Max(0, limit)))
+            for (var i = 0; i < rows.Count && i < limit; i++)
             {
+                var row = rows[i];
                 aggregate.Categories.TryGetValue(row.Id, out var category);
                 string path = null;
                 if (row.Ref.IsSet && viewByThread.TryGetValue(row.Ref.Thread, out var view))

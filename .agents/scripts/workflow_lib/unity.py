@@ -36,7 +36,7 @@ RESERVED = {"project-path", "project_path", "runtime", "runtime-path", "runtime_
             "port", "pid", "instance",
             "format", "json", "confirm", "dry_run", "dry-run", "non-interactive", "non_interactive", "timeout",
             "fields", "verbose", "omit-nulls", "omit_nulls", "host", "token", "no-log-proxy", "no_log_proxy",
-            "result-only", "result_only", "detach"}
+            "result-only", "result_only", "detach", "wait"}
 
 STATUS_QUERIES = frozenset({
     "editor status", "test status", "script recompile_status", "build status", "build.target switch_status",
@@ -343,14 +343,29 @@ class Unity:
             self.discover(require_ready=not status_query)
         return self.call(command, parameters)
 
-    def poll(self, command, terminal, timeout=300, interval=1):
+    def poll_operation(self, started, command, terminal, timeout):
+        if not isinstance(started, dict) or "operation" not in started:
+            return self.poll(command, terminal, timeout)
+        # Pipeline 1.2 identifies the run twice. Only poll the audited command for that same id.
+        operation = started["operation"]
+        status = operation.get("status") if isinstance(operation, dict) else None
+        if not isinstance(status, dict) or status.get("command") != command:
+            blocked(f"Unexpected operation handle for {command}.")
+        operation_id = operation.get("id")
+        if (not isinstance(operation_id, str) or not operation_id.strip()
+                or status.get("args") != {"id": operation_id}):
+            blocked(f"Missing or inconsistent operation id for {command}.")
+        return self.poll(command, terminal, timeout, operation_id=operation_id)
+
+    def poll(self, command, terminal, timeout=300, interval=1, *, operation_id=None):
         deadline = time.monotonic() + timeout
+        parameters = {"id": operation_id} if operation_id else None
         errors = 0
         while time.monotonic() < deadline:
             try:
                 # Domain reload may reconnect to a restarted/other instance; rebind every observation.
                 self.ready(require_ready=False)
-                value = self.call(command, timeout=min(15, max(1, int(deadline - time.monotonic()))))
+                value = self.call(command, parameters, timeout=min(15, max(1, int(deadline - time.monotonic()))))
                 errors = 0
             except WorkflowError as exc:
                 if exc.status != "blocked":
@@ -360,7 +375,11 @@ class Unity:
                     raise
                 time.sleep(interval)
                 continue
+            if isinstance(value, dict) and value.get("status") == "superseded":
+                blocked(f"Another operation superseded {command}. Do not replay it.")
             if isinstance(value, dict) and value.get("status") in terminal:
+                if operation_id and value.get("id") != operation_id:
+                    blocked(f"{command} returned a result for a different or unknown operation.")
                 return value
             time.sleep(interval)
         blocked(f"Timed out polling {command}. Operation may still be active; do not replay it.")
@@ -370,11 +389,11 @@ class Unity:
         if self.call("test status").get("status") == "running":
             blocked("Another test run is active; compilation was not started.")
         started = self.call("script recompile", mutating=True)
-        if not isinstance(started, dict) or started.get("status") not in ("compiling", "completed", "up_to_date"):
+        if not isinstance(started, dict) or started.get("status") not in ("resolving", "compiling", "completed", "up_to_date"):
             blocked("Compilation start not acknowledged; retained results cannot establish success.")
         try:
             value = (started if started["status"] == "completed" else
-                     self.poll("script recompile_status", {"completed", "up_to_date"}, timeout))
+                     self.poll_operation(started, "script recompile_status", {"completed", "up_to_date"}, timeout))
         except WorkflowError:
             # Import/asmdef errors can prevent compilation callbacks entirely.
             # Collect the read-only console without hiding the original incomplete operation.
@@ -407,12 +426,12 @@ class Unity:
         if isinstance(started, dict) and started.get("status") == "completed":
             summary = validate_test_result(started, expected)
             return {"mode": mode, "filter": query, "summary": summary, "results": started["results"]}
-        if started is not None and started != []:
+        if started is not None and started != [] and not (isinstance(started, dict) and "operation" in started):
             if not isinstance(started, dict) or started.get("result", started.get("Result")) != "running":
                 blocked("Async test start was not acknowledged; do not accept the last retained result.")
             if started.get("mode", started.get("Mode")) != {"editor": "EditMode", "playmode": "PlayMode"}[mode]:
                 blocked("Async test acknowledgement differs from the requested test mode.")
-        value = self.poll("test status", {"completed"}, timeout)
+        value = self.poll_operation(started, "test status", {"completed"}, timeout)
         if started is None or started == []:
             stamp = test_status_stamp(self.context.project)
             if stamp is None or stamp == previous_stamp:

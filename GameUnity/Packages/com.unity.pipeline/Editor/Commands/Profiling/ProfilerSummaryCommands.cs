@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Threading.Tasks;
 using Unity.Pipeline.Commands;
 
@@ -32,6 +31,32 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
             }
         }
 
+        internal const string GpuMarkerRankingNote = "No frame has a GPU Frame Time counter, so frames are ranked by their GPU marker time.";
+
+        /// <summary>
+        /// When no frame has a GPU Frame Time counter, the frames with their GPU marker time as GPU time, so they can
+        /// still be ranked by GPU time.
+        /// </summary>
+        internal static bool TryUseMarkerGpuTime(IReadOnlyList<FrameTiming> frames, IReadOnlyDictionary<int, double> markerMs, out List<FrameTiming> withMarkerGpu)
+        {
+            withMarkerGpu = null;
+            if (markerMs == null)
+                return false;
+            foreach (var t in frames)
+            {
+                if (t.GpuMs.HasValue)
+                    return false;
+            }
+
+            withMarkerGpu = new List<FrameTiming>(frames.Count);
+            foreach (var t in frames)
+            {
+                withMarkerGpu.Add(new FrameTiming(t.Frame, t.CpuMs, t.MainActiveMs, t.RenderActiveMs,
+                    markerMs.TryGetValue(t.Frame, out var ms) && ms > 0 ? ms : (double?)null, t.GcAllocBytes));
+            }
+            return true;
+        }
+
         /// <summary>Frames with a key, largest key first, earlier frame on ties.</summary>
         internal static List<FrameTiming> Rank(IEnumerable<FrameTiming> frames, FrameSort sort, int limit)
         {
@@ -54,7 +79,10 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
                     top.RemoveAt(top.Count - 1);
             }
 
-            return top.Select(p => p.t).ToList();
+            var ranked = new List<FrameTiming>(top.Count);
+            foreach (var p in top)
+                ranked.Add(p.t);
+            return ranked;
         }
 
         internal static bool IsHiccup(double cpuMs, double medianCpuMs, double factor)
@@ -127,12 +155,62 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
                 if (error != null)
                     return error.Report(cmd);
 
-                var ordered = timings.OrderBy(t => t.CpuMs).ToList();
-                var median = ordered[(int)((ordered.Count - 1) * 0.5)];
-                var over = timings.Count(t => t.CpuMs > target);
+                var ordered = new int[timings.Count];
+                for (var i = 0; i < ordered.Length; i++)
+                    ordered[i] = i;
+                Array.Sort(ordered, (a, b) =>
+                {
+                    var byCpu = timings[a].CpuMs.CompareTo(timings[b].CpuMs);
+                    return byCpu != 0 ? byCpu : a.CompareTo(b);
+                });
+                var median = timings[ordered[(int)((ordered.Length - 1) * 0.5)]];
+                var over = CountWhere(timings, t => t.CpuMs > target);
                 var medianCpu = median.CpuMs;
-                if (sortBy == FrameSort.Gpu && !timings.Any(t => t.GpuMs.HasValue))
-                    cmd.Log.Warning("No frame has GPU timing. Record with the GPU Usage module enabled; a capture's last 4 frames never have a GPU value.");
+                var gpuMarkers = await s.GpuMarkerMsAsync(first, last, slicer);
+                if (gpuMarkers.Error != null)
+                    return gpuMarkers.Error.Report(cmd);
+
+                var notes = new List<object>();
+                var ranked = timings;
+                if (sortBy == FrameSort.Gpu)
+                {
+                    if (FrameRanking.TryUseMarkerGpuTime(timings, gpuMarkers.Ms, out var withMarkerGpu))
+                    {
+                        ranked = withMarkerGpu;
+                        cmd.Log.Info(FrameRanking.GpuMarkerRankingNote);
+                        notes.Add(new { level = "info", code = "gpu_ranked_by_marker_time", text = FrameRanking.GpuMarkerRankingNote });
+                    }
+                    if (!ranked.Exists(t => t.GpuMs.HasValue))
+                        cmd.Log.Warning("No frame has GPU timing. Record with the GPU Usage module enabled; a capture's last 3 or 4 frames never have a GPU value.");
+                }
+
+                GpuFrameCheck.Result gpuCheck = null;
+                if (gpuMarkers.Ms != null)
+                {
+                    var gpuFrames = new List<(double?, double, bool)>(timings.Count);
+                    foreach (var t in timings)
+                        gpuFrames.Add((t.GpuMs, gpuMarkers.Ms.TryGetValue(t.Frame, out var ms) ? ms : 0, s.Last - t.Frame >= ProfilerCaptureSession.DefaultGpuFrameDelay));
+                    gpuCheck = GpuFrameCheck.Check(gpuFrames);
+                    foreach (var gpuNote in gpuCheck.Notes)
+                    {
+                        if (gpuNote.Warning)
+                            cmd.Log.Warning(gpuNote.Text);
+                        else
+                            cmd.Log.Info(gpuNote.Text);
+                        notes.Add(new { level = gpuNote.Warning ? "warning" : "info", code = "gpu_detail", text = gpuNote.Text });
+                    }
+                }
+
+                var gpuTrust = gpuCheck == null ? null : GpuTrust.AssessFrame(gpuCheck, timings.Count, medianCpu, s.GpuTiled(first, last));
+                if (gpuTrust != null)
+                {
+                    foreach (var n in gpuTrust.Notes)
+                        notes.Add(n.ToJson());
+                }
+
+                var spikeJson = new List<object>();
+                foreach (var t in FrameRanking.Rank(ranked, sortBy, spikes))
+                    spikeJson.Add(SpikeJson(t, target, medianCpu, hiccupFactor));
 
                 cmd.Result.Write(new
                 {
@@ -143,11 +221,18 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
                     frameRange = new { first = s.First, last = s.Last, count = s.FrameCount },
                     analyzedRange = new { first, last, count = timings.Count },
                     sort = sortBy.ToString().ToLowerInvariant(),
-                    cpuFrameMs = SeriesStats.From(timings.Select(t => t.CpuMs))?.ToJson(),
-                    mainActiveMs = SeriesStats.From(timings.Where(t => t.MainActiveMs.HasValue).Select(t => t.MainActiveMs.Value))?.ToJson(),
-                    renderActiveMs = SeriesStats.From(timings.Where(t => t.RenderActiveMs.HasValue).Select(t => t.RenderActiveMs.Value))?.ToJson(),
-                    gpuFrameMs = SeriesStats.From(timings.Where(t => t.GpuMs.HasValue).Select(t => t.GpuMs.Value))?.ToJson(),
-                    gcAllocBytes = SeriesStats.From(timings.Where(t => t.GcAllocBytes.HasValue).Select(t => (double)t.GcAllocBytes.Value))?.ToJson(0),
+                    cpuFrameMs = SeriesStats.From(Values(timings, t => t.CpuMs))?.ToJson(),
+                    mainActiveMs = SeriesStats.From(Values(timings, t => t.MainActiveMs))?.ToJson(),
+                    renderActiveMs = SeriesStats.From(Values(timings, t => t.RenderActiveMs))?.ToJson(),
+                    gpuFrameMs = SeriesStats.From(Values(timings, t => t.GpuMs))?.ToJson(),
+                    gpuMarkerMs = gpuCheck?.MarkerMs?.ToJson(),
+                    gpuFrames = gpuCheck?.MarkerMs == null ? null : new { withData = gpuCheck.FramesWithGpuData, withoutData = gpuCheck.FramesWithoutGpuData },
+                    gpuMissing = gpuTrust?.GpuMissing,
+                    gpuValid = gpuTrust?.GpuValid,
+                    tiledGpu = s.GpuTiled(first, last),
+                    gpuTrust = gpuTrust?.TrustJson(),
+                    notes,
+                    gcAllocBytes = SeriesStats.From(Values(timings, t => t.GcAllocBytes))?.ToJson(0),
                     budget = new
                     {
                         targetFrameMs = Math.Round(target, 3),
@@ -155,11 +240,9 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
                         percentOverBudget = Math.Round(100.0 * over / timings.Count, 1)
                     },
                     medianFrame = median.Frame,
-                    hiccupFrames = timings.Count(t => FrameRanking.IsHiccup(t.CpuMs, medianCpu, hiccupFactor)),
-                    gcFrames = timings.Count(t => t.GcAllocBytes.HasValue && t.GcAllocBytes.Value > 0),
-                    spikes = FrameRanking.Rank(timings, sortBy, spikes)
-                        .Select(t => SpikeJson(t, target, medianCpu, hiccupFactor))
-                        .ToList()
+                    hiccupFrames = CountWhere(timings, t => FrameRanking.IsHiccup(t.CpuMs, medianCpu, hiccupFactor)),
+                    gcFrames = CountWhere(timings, t => t.GcAllocBytes.HasValue && t.GcAllocBytes.Value > 0),
+                    spikes = spikeJson
                 });
                 return ExitCode.Success;
             }
@@ -168,6 +251,29 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
                 cmd.Log.Error(ex.Message);
                 return ExitCode.Failed;
             }
+        }
+
+        static List<double> Values(List<FrameTiming> frames, Func<FrameTiming, double?> select)
+        {
+            var values = new List<double>(frames.Count);
+            foreach (var t in frames)
+            {
+                var value = select(t);
+                if (value.HasValue)
+                    values.Add(value.Value);
+            }
+            return values;
+        }
+
+        static int CountWhere(List<FrameTiming> frames, Func<FrameTiming, bool> match)
+        {
+            var count = 0;
+            foreach (var t in frames)
+            {
+                if (match(t))
+                    count++;
+            }
+            return count;
         }
 
         static object SpikeJson(FrameTiming t, double target, double medianCpu, double hiccupFactor)

@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using UnityEngine;
 
 namespace Unity.Pipeline
 {
@@ -76,7 +75,7 @@ namespace Unity.Pipeline
                 }
                 catch (Exception ex)
                 {
-                    Debug.LogWarning($"Pipeline: An endpoints registry change handler threw: {ex.Message}");
+                    PipelineLog.Error($"An endpoints registry change handler threw: {ex}");
                 }
             }
         }

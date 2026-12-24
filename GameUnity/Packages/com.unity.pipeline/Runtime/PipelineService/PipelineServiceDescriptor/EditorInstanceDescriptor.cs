@@ -31,12 +31,6 @@ namespace Unity.Pipeline.Models
         private const string VpIdFlag = "-vpId";
         private const string NameFlag = "-name";
 
-        /// <summary>
-        /// Corrective guidance surfaced via <see cref="Info"/> when the Editor is interactive and
-        /// wasn't launched with -automated (UUM-149977). Read by every client before it can even
-        /// connect (see <see cref="Info"/>), unlike a console warning which was logged once per
-        /// server instance and nobody watches anyway.
-        /// </summary>
         private const string AutomationInfoMessage =
             "This editor has not been opened in automated mode and therefore could get stuck on modal dialogs. Human intervention may be required.";
 
@@ -94,17 +88,7 @@ namespace Unity.Pipeline.Models
         [JsonProperty("evalToken")]
         public string EvalToken { get; set; }
 
-        /// <summary>
-        /// Corrective guidance for the client, e.g. warning that this instance could get stuck on
-        /// a modal dialog. Null when there is nothing to say (launched with -automated, or
-        /// batchmode — which can't show modals regardless, see <see cref="Mode"/>) — omitted from
-        /// the JSON entirely, same convention as <see cref="BaseResponse.Warnings"/>. Read this
-        /// before issuing commands: it's the one piece of state every client sees, since reading
-        /// the descriptor is a mandatory first step just to connect (UUM-149977). There is no
-        /// separate "automated" flag: it would only ever disagree with a null/non-null `Info` for
-        /// batchmode instances, and that distinction carries no information — batchmode can't show
-        /// modal dialogs either way.
-        /// </summary>
+        /// <summary>Guidance for the client, e.g. that the instance could stall on a modal dialog; null when there is none.</summary>
         [JsonProperty("info", NullValueHandling = NullValueHandling.Ignore)]
         public string Info { get; set; }
 
@@ -154,55 +138,46 @@ namespace Unity.Pipeline.Models
         /// <returns>A populated descriptor for this Editor session.</returns>
         public static EditorInstanceDescriptor CreateCurrent(int port, bool automated)
         {
-            try
+            var projectPath = Path.GetDirectoryName(Application.dataPath);
+            var projectName = Path.GetFileName(projectPath);
+            var pid = Process.GetCurrentProcess().Id;
+            var unityVersion = Application.unityVersion;
+            var isBatchMode = Application.isBatchMode;
+
+            // Generate eval token at server startup for CLI auto-discovery
+            var evalToken = SecurityTokenManager.GetOrCreateToken();
+
+            // Multiplayer Play Mode identity, derived from the launch args so a virtual-player
+            // clone publishes its own role/name/vpId instead of looking like the main Editor.
+            // Mirrors the arg flags in Unity.Pipeline.Editor.MppmInstanceInfo (kept in sync),
+            // resolved here because the descriptor is published from this (Runtime) assembly.
+            var args = Environment.GetCommandLineArgs();
+            var isClone = HasCommandLineFlag(args, CloneFlag);
+            var role = isClone ? "clone" : "main";
+            var vpId = isClone ? GetCommandLineValue(args, VpIdFlag) : null;
+            var instanceName = isClone
+                ? (GetCommandLineValue(args, NameFlag) ?? "clone")
+                : "Main Editor";
+
+            return new EditorInstanceDescriptor
             {
-                var projectPath = Path.GetDirectoryName(Application.dataPath);
-                var projectName = Path.GetFileName(projectPath);
-                var pid = Process.GetCurrentProcess().Id;
-                var unityVersion = Application.unityVersion;
-                var isBatchMode = Application.isBatchMode;
-
-                // Generate eval token at server startup for CLI auto-discovery
-                var evalToken = SecurityTokenManager.GetOrCreateToken();
-
-                // Multiplayer Play Mode identity, derived from the launch args so a virtual-player
-                // clone publishes its own role/name/vpId instead of looking like the main Editor.
-                // Mirrors the arg flags in Unity.Pipeline.Editor.MppmInstanceInfo (kept in sync),
-                // resolved here because the descriptor is published from this (Runtime) assembly.
-                var args = Environment.GetCommandLineArgs();
-                var isClone = HasCommandLineFlag(args, CloneFlag);
-                var role = isClone ? "clone" : "main";
-                var vpId = isClone ? GetCommandLineValue(args, VpIdFlag) : null;
-                var instanceName = isClone
-                    ? (GetCommandLineValue(args, NameFlag) ?? "clone")
-                    : "Main Editor";
-
-                return new EditorInstanceDescriptor
-                {
-                    Capabilities = BasePipelineServer.EditorCapabilities,
-                    Pid = pid,
-                    Port = port,
-                    ProjectPath = projectPath,
-                    ProjectName = projectName,
-                    UnityVersion = unityVersion,
-                    Mode = isBatchMode ? "batchmode" : "editor",
-                    StartedAt = DateTime.UtcNow,
-                    LastHeartbeat = DateTime.UtcNow,
-                    EvalToken = evalToken,
-                    // Only in an interactive Editor: batchmode (CI, upm-pvp, UTR) can't show modal
-                    // popups, so the guidance would be pure noise there.
-                    Info = (!automated && !isBatchMode) ? AutomationInfoMessage : null,
-                    Role = role,
-                    InstanceName = instanceName,
-                    VpId = vpId
-                };
-            }
-            catch (Exception ex)
-            {
-                UnityEngine.Debug.LogError($"CreateCurrent failed: {ex.Message}");
-                UnityEngine.Debug.LogError($"Stack trace: {ex.StackTrace}");
-                throw;
-            }
+                Capabilities = BasePipelineServer.EditorCapabilities,
+                Pid = pid,
+                Port = port,
+                ProjectPath = projectPath,
+                ProjectName = projectName,
+                UnityVersion = unityVersion,
+                Mode = isBatchMode ? "batchmode" : "editor",
+                StartedAt = DateTime.UtcNow,
+                LastHeartbeat = DateTime.UtcNow,
+                EvalToken = evalToken,
+                // Only in an interactive Editor: batchmode (CI, upm-pvp, UTR) can't show modal
+                // popups, so the guidance would be pure noise there.
+                Info = (!automated && !isBatchMode) ? AutomationInfoMessage : null,
+                Role = role,
+                InstanceName = instanceName,
+                VpId = vpId
+            };
         }
 
         /// <summary>

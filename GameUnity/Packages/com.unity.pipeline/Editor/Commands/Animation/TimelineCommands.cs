@@ -2,7 +2,6 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.IO;
-using System.Linq;
 using System.Reflection;
 using Newtonsoft.Json;
 using Unity.Pipeline.Commands;
@@ -18,21 +17,8 @@ using Unity.Scripting.LifecycleManagement;
 namespace Unity.Pipeline.Editor.Commands.Animation
 {
     /// <summary>
-    /// Group C of CLI-214: author <c>TimelineAsset</c>s (tracks + clips). Timeline ships in the OPTIONAL
-    /// <c>com.unity.timeline</c> package, so the Editor assembly does NOT reference <c>Unity.Timeline</c>
-    /// (that would break compilation when the package is absent). Every command:
-    ///
-    /// 1. runs <see cref="TimelineGuard.IsInstalled"/>; if Timeline is absent it logs
-    ///    <see cref="TimelineGuard.NotInstalledMessage"/> and exits <see cref="ExitCode.Failed"/>, and
-    /// 2. reaches the Timeline API entirely through reflection.
-    ///
-    /// Type names used (all in <c>Unity.Timeline</c>): <c>UnityEngine.Timeline.TimelineAsset</c>,
-    /// <c>TrackAsset</c>, <c>TimelineClip</c>, and the concrete track types
-    /// (<c>AnimationTrack</c>, <c>AudioTrack</c>, <c>ActivationTrack</c>, <c>ControlTrack</c>,
-    /// <c>PlayableTrack</c>, <c>SignalTrack</c>, <c>MarkerTrack</c>).
-    ///
-    /// Out of scope (v1): markers, signal emitters/receivers, custom playable tracks, and track bindings
-    /// to scene objects.
+    /// Reaches Timeline through reflection: referencing the optional com.unity.timeline package
+    /// would break compilation when it is absent.
     /// </summary>
 #if UNITY_6000_5_OR_NEWER
     [NoAutoStaticsCleanup]
@@ -115,7 +101,7 @@ namespace Unity.Pipeline.Editor.Commands.Animation
 
             AssetDatabase.CreateAsset(timeline, normalized);
             EditorUtility.SetDirty(timeline);
-            AssetDatabase.SaveAssets();
+            AssetDatabase.SaveAssetIfDirty(timeline);
             AssetDatabase.ImportAsset(normalized);
 
             var loaded = AssetDatabase.LoadMainAssetAtPath(normalized);
@@ -197,7 +183,7 @@ namespace Unity.Pipeline.Editor.Commands.Animation
             createTrack.Invoke(asset, new object[] { concreteTrackType, parent, trackName });
 
             EditorUtility.SetDirty(asset);
-            AssetDatabase.SaveAssets();
+            AssetDatabase.SaveAssetIfDirty(asset);
 
             FillIdentity(result, asset);
             cmd.Result.Write(result);
@@ -303,7 +289,7 @@ namespace Unity.Pipeline.Editor.Commands.Animation
             SetClipTiming(clip, start, duration);
 
             EditorUtility.SetDirty(timelineAsset);
-            AssetDatabase.SaveAssets();
+            AssetDatabase.SaveAssetIfDirty(timelineAsset);
 
             FillIdentity(result, timelineAsset);
             cmd.Result.Write(result);
@@ -548,10 +534,10 @@ namespace Unity.Pipeline.Editor.Commands.Animation
             var isAudio = trackType.FullName == "UnityEngine.Timeline.AudioTrack";
 
             if ((isAnimation || isAudio) && sourceAsset == null)
-                throw new ArgumentException($"Track type '{FriendlyTrackType(trackType)}' requires an 'asset' (AnimationClip / AudioClip) to create a clip.");
+                throw new InvalidUsageException($"Track type '{FriendlyTrackType(trackType)}' requires an 'asset' (AnimationClip / AudioClip) to create a clip.");
 
             if (sourceAsset != null && FindCreateClipForAsset(trackType, sourceAsset) == null)
-                throw new ArgumentException(
+                throw new InvalidUsageException(
                     $"Track type '{FriendlyTrackType(trackType)}' has no CreateClip overload accepting a {sourceAsset.GetType().Name}.");
         }
 
@@ -563,7 +549,7 @@ namespace Unity.Pipeline.Editor.Commands.Animation
             {
                 var createClip = FindCreateClipForAsset(trackType, sourceAsset);
                 if (createClip == null)
-                    throw new ArgumentException(
+                    throw new InvalidUsageException(
                         $"Track type '{FriendlyTrackType(trackType)}' has no CreateClip overload accepting a {sourceAsset.GetType().Name}.");
                 return createClip.Invoke(track, new object[] { sourceAsset });
             }
@@ -571,7 +557,7 @@ namespace Unity.Pipeline.Editor.Commands.Animation
             var isAnimation = trackType.FullName == "UnityEngine.Timeline.AnimationTrack";
             var isAudio = trackType.FullName == "UnityEngine.Timeline.AudioTrack";
             if (isAnimation || isAudio)
-                throw new ArgumentException($"Track type '{FriendlyTrackType(trackType)}' requires an 'asset' (AnimationClip / AudioClip) to create a clip.");
+                throw new InvalidUsageException($"Track type '{FriendlyTrackType(trackType)}' requires an 'asset' (AnimationClip / AudioClip) to create a clip.");
 
             // For tracks that don't take a source asset, create a default (empty) clip.
             var createDefault = trackType.GetMethod("CreateDefaultClip", Type.EmptyTypes);
@@ -661,7 +647,7 @@ namespace Unity.Pipeline.Editor.Commands.Animation
             var parent = Path.GetDirectoryName(assetsPath)?.Replace('\\', '/');
             var name = Path.GetFileName(assetsPath);
             if (string.IsNullOrEmpty(parent) || string.IsNullOrEmpty(name))
-                throw new ArgumentException($"Invalid folder path '{assetsPath}'.");
+                throw new InvalidUsageException($"Invalid folder path '{assetsPath}'.");
 
             if (!AssetDatabase.IsValidFolder(parent))
                 CreateFolderRecursive(parent);

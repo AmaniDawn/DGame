@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using Newtonsoft.Json.Linq;
 using Unity.Pipeline.Commands;
 using UnityEditor.Profiling;
@@ -47,7 +46,7 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
             if (threads == null)
                 return error.Report(cmd);
 
-            var threadNames = threads.Select(t => t.Name).ToList();
+            var threadNames = threads.ConvertAll(t => t.Name);
             var threadIndex = string.IsNullOrEmpty(thread) ? (threadNames.Count > 0 ? 0 : -1) : threadNames.IndexOf(thread);
             if (threadIndex < 0)
             {
@@ -169,7 +168,7 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
         {
             var children = new List<int>();
             view.GetItemChildren(parentId, children);
-            return children.Select(view.GetItemName).ToList();
+            return children.ConvertAll(view.GetItemName);
         }
 
         static List<object> TopChildren(HierarchyFrameDataView view, int parentId, int maxChildren, double threadMs,
@@ -177,23 +176,31 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
         {
             var children = new List<int>();
             view.GetItemChildren(parentId, children);
-            return children
-                .Select(id => new { id, total = view.GetItemColumnDataAsFloat(id, HierarchyFrameDataView.columnTotalTime) })
-                .OrderByDescending(c => c.total)
-                .Take(Math.Max(0, maxChildren))
-                .Select(c =>
+            var ranked = new List<(int id, float total, int index)>(children.Count);
+            for (var i = 0; i < children.Count; i++)
+                ranked.Add((children[i], view.GetItemColumnDataAsFloat(children[i], HierarchyFrameDataView.columnTotalTime), i));
+            ranked.Sort((a, b) =>
+            {
+                var byTotal = b.total.CompareTo(a.total);
+                return byTotal != 0 ? byTotal : a.index.CompareTo(b.index);
+            });
+
+            var take = Math.Min(ranked.Count, Math.Max(0, maxChildren));
+            var described = new List<object>(take);
+            for (var i = 0; i < take; i++)
+            {
+                var id = ranked[i].id;
+                var objects = SampleObjects.Collect(view, id, out var count);
+                var from = (string)null;
+                if (count == 0)
                 {
-                    var objects = SampleObjects.Collect(view, c.id, out var count);
-                    var from = (string)null;
-                    if (count == 0)
-                    {
-                        objects = inheritedObjects;
-                        count = inheritedCount;
-                        from = inheritedFrom;
-                    }
-                    return (object)Describe(view, c.id, view.GetItemName(c.id), threadMs, parentMs, objects, count, from);
-                })
-                .ToList();
+                    objects = inheritedObjects;
+                    count = inheritedCount;
+                    from = inheritedFrom;
+                }
+                described.Add(Describe(view, id, view.GetItemName(id), threadMs, parentMs, objects, count, from));
+            }
+            return described;
         }
 
         /// <summary>
@@ -209,7 +216,7 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
             var totalMs = view.GetItemColumnDataAsFloat(id, HierarchyFrameDataView.columnTotalTime);
             var entry = MarkerDescriptions.Annotate(new
             {
-                sampleId = raw.Count > 0 ? raw.Min() : -1,
+                sampleId = raw.Count > 0 ? Min(raw) : -1,
                 instances = view.GetItemMergedSamplesCount(id),
                 name,
                 totalMs,
@@ -234,6 +241,34 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
 
         static double Percent(double part, double whole) => whole <= 0 ? 0 : Math.Round(100.0 * part / whole, 1);
 
+        static int Min(List<int> values)
+        {
+            var min = values[0];
+            for (var i = 1; i < values.Count; i++)
+            {
+                if (values[i] < min)
+                    min = values[i];
+            }
+            return min;
+        }
+
+        /// <summary>The ancestors other than <paramref name="root"/>, by depth; ancestors of equal depth keep their order.</summary>
+        static List<int> AncestorsByDepth(HierarchyFrameDataView view, List<int> ancestors, int root, bool deepestFirst)
+        {
+            var sorted = new List<(int id, int depth)>(ancestors.Count);
+            foreach (var ancestor in ancestors)
+            {
+                if (ancestor == root)
+                    continue;
+                var item = (id: ancestor, depth: view.GetItemDepth(ancestor));
+                var i = sorted.Count;
+                while (i > 0 && (deepestFirst ? sorted[i - 1].depth < item.depth : sorted[i - 1].depth > item.depth))
+                    i--;
+                sorted.Insert(i, item);
+            }
+            return sorted.ConvertAll(a => a.id);
+        }
+
         /// <summary>
         /// The Unity objects of the item, or of its nearest ancestor that has any: Unity records the object only on
         /// the sample that ran for it (a script's <c>Update</c>), not on the samples below it. <paramref name="from"/>
@@ -253,7 +288,7 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
 
             var ancestors = new List<int>();
             view.GetItemAncestors(itemId, ancestors);
-            foreach (var ancestor in ancestors.Where(a => a != root).OrderByDescending(view.GetItemDepth))
+            foreach (var ancestor in AncestorsByDepth(view, ancestors, root, deepestFirst: true))
             {
                 objects = SampleObjects.Collect(view, ancestor, out count);
                 if (count > 0)
@@ -310,11 +345,7 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
             var root = view.GetRootItemID();
             var ancestors = new List<int>();
             view.GetItemAncestors(id, ancestors);
-            var names = ancestors
-                .Where(a => a != root)
-                .OrderBy(view.GetItemDepth)
-                .Select(view.GetItemName)
-                .ToList();
+            var names = AncestorsByDepth(view, ancestors, root, deepestFirst: false).ConvertAll(view.GetItemName);
             names.Add(view.GetItemName(id));
             return string.Join("/", names);
         }

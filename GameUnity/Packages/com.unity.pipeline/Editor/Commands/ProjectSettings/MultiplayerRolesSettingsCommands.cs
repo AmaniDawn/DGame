@@ -47,8 +47,6 @@ namespace Unity.Pipeline.Editor.Commands.ProjectSettings
                     $"Multiplayer Roles settings cannot change while the Editor is in (or entering) Play Mode, where roles have already been applied. " +
                     $"Exit Play Mode ({CommandNames.EditorPlaymodeStop}) and retry. Nothing was changed.");
 
-            var planText = "Set Multiplayer Roles settings: " + string.Join("; ", changes);
-
             void Apply()
             {
                 if (settings.Enabled.HasValue) EditorMultiplayerRolesManager.EnableMultiplayerRoles = settings.Enabled.Value;
@@ -58,7 +56,7 @@ namespace Unity.Pipeline.Editor.Commands.ProjectSettings
                 if (settings.StripUI.HasValue) ServerStripping.StripUIComponents = settings.StripUI.Value;
             }
 
-            return ProjectSettingsCommand.Apply(cmd, Domain, confirm, dryRun, settings, () => planText, Apply, Read);
+            return ProjectSettingsCommand.Apply(cmd, Domain, confirm, dryRun, settings, "Set Multiplayer Roles settings", changes, Apply, Read);
         }
 
         static void Describe(List<string> changes, string name, bool current, bool? requested)

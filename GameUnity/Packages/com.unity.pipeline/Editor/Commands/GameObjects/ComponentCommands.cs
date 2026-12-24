@@ -11,16 +11,8 @@ using static Unity.Pipeline.Editor.Commands.CommandFailure;
 namespace Unity.Pipeline.Editor.Commands.GameObjects
 {
     /// <summary>
-    /// Component authoring commands (CLI-192): add/remove a component on a GameObject and get/set its
-    /// serialized properties.
-    ///
-    /// WHY property get/set goes exclusively through <see cref="SerializedObject"/> /
-    /// <see cref="SerializedProperty"/>: it is the only mutation path that dirties the object, records
-    /// prefab overrides, and registers a single Undo step (via <see cref="Undo.RecordObject"/> +
-    /// <see cref="SerializedObject.ApplyModifiedProperties"/>) the way the Inspector does. Direct
-    /// reflection on backing fields would silently desync the Editor. Component types are resolved by
-    /// name across all loaded assemblies (<see cref="TypeResolver"/>) so agents can use short or
-    /// fully-qualified names.
+    /// Properties go through SerializedObject, the only path that dirties the object, records prefab
+    /// overrides and registers Undo the way the Inspector does.
     /// </summary>
     static class ComponentCommands
     {
@@ -31,7 +23,7 @@ namespace Unity.Pipeline.Editor.Commands.GameObjects
         /// <see cref="Undo.AddComponent{T}(GameObject)"/> via the non-generic overload so the addition
         /// is reversible. Writes the new component's identity so its properties can be set next.
         /// </summary>
-        [CliGroupCommand(Group, "Add a component (by type name) to a GameObject.", Tags = new[] { "gameobjects/components" }, Effect = CommandEffect.Additive)]
+        [CliGroupCommand(Group, "Add a component (by type name) to a GameObject.", Tags = new[] { "gameobjects/components" }, Effect = CommandEffect.Additive, Revertible = true)]
         internal static ExitCode Add(CommandContext cmd,
             [CliArg("target", "Handle of the GameObject.", Required = true)] ObjectRef target,
             [CliArg("type", "Component type name (e.g. 'Rigidbody' or 'UnityEngine.Camera').", Required = true)] string type)
@@ -66,7 +58,7 @@ namespace Unity.Pipeline.Editor.Commands.GameObjects
         [CliGroupCommand(Group,
             "Remove a component from a GameObject. Provide either a component handle (target) or a GameObject handle (target) plus a type name.",
             Tags = new[] { "gameobjects/components" },
-            Effect = CommandEffect.Destructive)]
+            Effect = CommandEffect.Destructive, Revertible = true)]
         internal static ExitCode Remove(CommandContext cmd,
             [CliArg("target", "Handle of the component to remove, OR of the GameObject when 'type' is given.", Required = true)] ObjectRef target,
             [CliArg("type", "Component type name to remove from the target GameObject (omit when 'target' already points at a component).")] string type = null)
@@ -118,9 +110,10 @@ namespace Unity.Pipeline.Editor.Commands.GameObjects
         /// An unknown property name fails the whole batch with a clear error (no partial apply).
         /// </summary>
         [CliGroupCommand(Group,
-            "Set serialized properties on a component (one Undo step). 'properties' maps property name -> value; object references accept an ObjectRef handle.",
+            "Set serialized properties on a component (one Undo step). 'properties' maps property name -> value; object references accept an ObjectRef handle. " +
+            "A component on a prefab asset is saved to the prefab file; Ctrl+Z reverts the value in memory, not the saved file.",
             Tags = new[] { "gameobjects/components" },
-            Effect = CommandEffect.Idempotent)]
+            Effect = CommandEffect.Idempotent, Revertible = true)]
         internal static ExitCode SetProperties(CommandContext cmd,
             [CliArg("target", "Handle of the component, OR of the GameObject when 'type' is given.", Required = true)] ObjectRef target,
             [CliArg("properties", "Map of serialized property name to value. Vectors/colors are arrays; object refs are handle objects.", Required = true)] JObject properties,
@@ -133,6 +126,11 @@ namespace Unity.Pipeline.Editor.Commands.GameObjects
             if (code != ExitCode.Success)
                 return Fail(cmd, code, error);
 
+            var refusal = AssetTargets.Refusal(CommandNames.ComponentSetProperties, component);
+            if (refusal != null)
+                return Fail(cmd, ExitCode.InvalidUsage, refusal);
+
+            bool changed;
             using (new AuthoringUndoScope("Set Component Properties"))
             {
                 Undo.RecordObject(component, "Set Component Properties");
@@ -150,9 +148,11 @@ namespace Unity.Pipeline.Editor.Commands.GameObjects
                 }
 
                 // Applies the changes, registers Undo, and dirties the object/scene.
-                so.ApplyModifiedProperties();
+                changed = so.ApplyModifiedProperties();
                 GameObjectCommands.MarkDirty(component.gameObject);
             }
+            if (changed)
+                AssetTargets.SaveIfAsset(component);
 
             // Re-read so the caller sees the committed values.
             cmd.Result.Write(ReadProperties(cmd, component));
@@ -191,18 +191,6 @@ namespace Unity.Pipeline.Editor.Commands.GameObjects
                 Component = ObjectResolver.Describe(component),
                 Properties = properties
             };
-        }
-
-        /// <summary>
-        /// Resolve a component either directly (the handle points at a Component) or by GameObject
-        /// handle + type name. Throws an <see cref="ArgumentException"/> with a descriptive message
-        /// when neither resolves.
-        /// </summary>
-        internal static Component ResolveComponent(ObjectRef handle, string type)
-        {
-            if (TryResolveComponent(handle, type, out var component, out var error) != ExitCode.Success)
-                throw new ArgumentException(error);
-            return component;
         }
 
         /// <summary>

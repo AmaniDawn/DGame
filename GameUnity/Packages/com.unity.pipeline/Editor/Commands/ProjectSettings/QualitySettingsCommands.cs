@@ -5,11 +5,6 @@ using UnityEngine;
 
 namespace Unity.Pipeline.Editor.Commands.ProjectSettings
 {
-    /// <summary>
-    /// Get/set <see cref="QualitySettings"/> (CLI-202): the active quality level plus a couple of
-    /// representative per-level toggles (vSync, anti-aliasing). Level changes apply expensive changes
-    /// so the switch takes full effect.
-    /// </summary>
     static class QualitySettingsCommands
     {
         const string Domain = "quality";
@@ -18,7 +13,7 @@ namespace Unity.Pipeline.Editor.Commands.ProjectSettings
         [CliGroupCommand(Group, "Read QualitySettings (current level, level names, vSync, anti-aliasing).", MainThreadRequired = true, Tags = new[] { "settings/quality" }, Effect = CommandEffect.ReadOnly)]
         internal static ExitCode Get(CommandContext cmd) => ProjectSettingsCommand.Get(cmd, Domain, Read);
 
-        [CliGroupCommand(Group, "Change QualitySettings. Requires confirm=true; use dry-run to preview. Not undoable via Ctrl+Z.", MainThreadRequired = true, Tags = new[] { "settings/quality" }, Effect = CommandEffect.Destructive)]
+        [CliGroupCommand(Group, "Change QualitySettings. Requires confirm=true; use dry-run to preview. Not undoable via Ctrl+Z. Not saved to disk until the project is saved.", MainThreadRequired = true, Tags = new[] { "settings/quality" }, Effect = CommandEffect.Destructive)]
         internal static ExitCode Set(CommandContext cmd,
             [CliArg("settings", "Fields to change; omitted fields are left unchanged.")] QualitySettingsInput settings = null,
             [CliArg("confirm", "Apply the change. Without it the call is refused.")] bool confirm = false,
@@ -46,17 +41,14 @@ namespace Unity.Pipeline.Editor.Commands.ProjectSettings
             if (changes.Count == 0)
                 return ProjectSettingsCommand.NoChanges(cmd, Domain, Read);
 
-            var planText = "Set quality settings: " + string.Join("; ", changes);
-
             void Apply()
             {
                 if (settings.Level.HasValue) QualitySettings.SetQualityLevel(settings.Level.Value, true);
                 if (settings.VSyncCount.HasValue) QualitySettings.vSyncCount = settings.VSyncCount.Value;
                 if (settings.AntiAliasing.HasValue) QualitySettings.antiAliasing = settings.AntiAliasing.Value;
-                AssetDatabase.SaveAssets();
             }
 
-            return ProjectSettingsCommand.Apply(cmd, Domain, confirm, dryRun, settings, () => planText, Apply, Read);
+            return ProjectSettingsCommand.Apply(cmd, Domain, confirm, dryRun, settings, "Set quality settings", changes, Apply, Read);
         }
 
         static Dictionary<string, object> Read()

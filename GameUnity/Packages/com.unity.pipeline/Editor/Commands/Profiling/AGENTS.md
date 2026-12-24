@@ -23,7 +23,10 @@ README.md and the docs page in the same change. Delete facts that stop being tru
 
 ## Data quirks
 - `CPU Main/Render Thread Active Time` counters have no unit metadata but hold nanoseconds. Other units come from `metadataInfo[0].unit`.
-- GPU frame time is read at frame+4. Per-sample GPU time exists only in hierarchy columns.
+- A frame's GPU time is in the GPU Frame Time counter as many frames later as that frame's GPU Frame Time Delay counter says (3 when the capture has none, or 4 if 3 holds no GPU time). Per-sample GPU time exists only in hierarchy columns.
+- In some older Windows Vulkan development Player captures the GPU Frame Time counter is 0 on every frame (present, not absent, at any offset). The summary's `gpuMarkerMs` sums the thread roots' GPU time instead, and GPU ranking uses it.
+- Some Player frames carry almost no GPU marker time (a few µs on workers) while their CPU frame time is normal: the Profiler dropped their GPU timing. Up to 30% of frames in older captures, only the first frames after recording starts in newer ones. Count them as missing, not as cheap frames.
+- `profiler_record` turns auto-tick on (not persisted) for its duration and stops after `stall-seconds` without a new frame.
 - A GPU marker needs `CommandBuffer.BeginSample(ProfilerMarker)` with `MarkerFlags.SampleGPU`; `BeginSample(string)` records none.
 - `HierarchyFrameDataView` default mode doesn't merge siblings; sessions use `MergeSamplesWithTheSameName`. A merged item's `sampleId` is its first raw sample; `instances` counts the merged ones.
 - Marker descriptions come from `MarkersInformationProvider` by reflection. Null is omitted, never serialized.
@@ -41,3 +44,4 @@ README.md and the docs page in the same change. Delete facts that stop being tru
   - `sampleId` from `profiler_frame` or `profiler_markers` round-trips through `profiler_sample --sample-id`.
   - `profiler_markers --thread all` output is unchanged by aggregator changes.
   - `profiler_sample` at the thread root has `threadMs` > 0 and each child's `percentOfParent` equals its `percentOfThread`.
+- Every GPU number a command returns must be explainable by a `GpuTrust` label and reason codes in the result; notes only logged with `cmd.Log` do not reach every client.

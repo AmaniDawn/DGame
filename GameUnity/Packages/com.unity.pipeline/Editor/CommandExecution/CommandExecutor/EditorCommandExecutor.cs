@@ -32,14 +32,7 @@ namespace Unity.Pipeline.Editor
         }
 
         /// <summary>
-        /// One-way settle latch (AUTHAPI-35). On a cold project import the server starts (and
-        /// writes its descriptor) while the Editor is still importing assets / compiling scripts,
-        /// so early main-thread commands land in a not-quite-ready Editor and fail opaquely. The
-        /// latch stays false until the Editor is first seen idle after startup, and is scoped to
-        /// the EDITOR SESSION via <see cref="SettledSessionKey"/>: once any executor has seen the
-        /// Editor idle, every later one (domain-reload restart, test server) starts settled — a
-        /// server coming up mid-session while a compile/import happens to be in flight
-        /// (script-creating test fixtures, recompile loops) must NOT re-arm the gate.
+        /// Latched once the Editor is first seen idle in this Editor session (<see cref="SettledSessionKey"/>).
         /// Volatile: set on the main thread, read from HTTP request threads.
         /// </summary>
         private volatile bool m_Settled;
@@ -77,16 +70,6 @@ namespace Unity.Pipeline.Editor
         /// </summary>
         internal static bool IsSessionSettled => SessionState.GetBool(SettledSessionKey, false);
 
-        /// <summary>
-        /// Arm or immediately release the settle latch. Called on the main thread when the server
-        /// starts, so the Editor state and SessionState are readable directly. The latch is released
-        /// at once when the session has already settled once (mid-session restarts after domain
-        /// reloads, test servers started while a test's own compile/import is in flight) or when
-        /// the Editor is idle right now — zero behavior change in both cases. Only a server started
-        /// before the session's first idle moment (cold import: [InitializeOnLoad] runs inside the
-        /// startup AssetDatabase refresh) arms the gate, and settles on the first update tick that
-        /// sees the Editor idle.
-        /// </summary>
         internal void ArmSettleLatch()
         {
             if (SessionState.GetBool(SettledSessionKey, false)
@@ -155,15 +138,8 @@ namespace Unity.Pipeline.Editor
         }
 
         /// <summary>
-        /// Busy gate: while settling, reject main-thread commands with a retryable busy signal —
-        /// during the post-start import/compile window they would otherwise execute into a
-        /// half-ready Editor and fail with an opaque null-data envelope (AUTHAPI-35). Background
-        /// commands (status polling: recompile_status, package_status, console, ...) and
-        /// editor_status stay servable so callers can observe progress. Reads only the volatile
-        /// latch — safe on the request thread.
+        /// Reads only the volatile latch, so it is safe on the request thread.
         /// </summary>
-        /// <param name="command">The command about to be dispatched.</param>
-        /// <returns>A busy reason while settling, or null once the Editor has been seen idle.</returns>
         private string GetSettlingReason(CommandInfo command)
         {
             if (IsSettled)
@@ -176,13 +152,37 @@ namespace Unity.Pipeline.Editor
                    "so main-thread commands are not serviceable yet. Retry once it is ready.";
         }
 
+        private volatile bool m_LogCommands;
+
+        /// <summary>Whether each command is written to the command log (<see cref="PipelineTransactionLog"/>).</summary>
+        internal bool LogCommands
+        {
+            get => m_LogCommands;
+            set => m_LogCommands = value;
+        }
+
+        protected override bool CaptureOutput => m_LogCommands;
+
+        protected override void OnCommandRefused(CommandRequest request, Exception reason)
+        {
+            if (m_LogCommands)
+                PipelineTransactionLog.Append(PipelineTransactionLog.RefusedEntry(request, reason));
+        }
+
         /// <summary>
-        /// Moves the analytics report to the main thread, on the next dispatcher pump.
+        /// Writes the command to the command log when its output was captured, then, for a command
+        /// that started, moves the analytics report to the main thread, on the next dispatcher pump.
         /// </summary>
         protected override void OnCommandEnded(in CommandExecutionInfo info)
         {
-            // Copied out of the `in` parameter because a lambda cannot capture one.
-            var posted = info;
+            if (info.Request?.CapturedOut != null)
+                PipelineTransactionLog.Append(PipelineTransactionLog.EndedEntry(info));
+            if (!info.Started)
+                return;
+
+            // The report can wait in the queue for as long as a modal dialog blocks the pump, so it
+            // drops the request and the output it buffered.
+            var posted = info.WithoutRequest();
             m_Dispatcher.Post(() => ReportOnMainThread(posted));
         }
 

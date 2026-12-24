@@ -1,4 +1,9 @@
-# Profiling & memory capture commands
+---
+uid: profiling-and-memory
+---
+# Profiling and memory capture commands
+
+Explore commands to record a Profiler capture or take a memory snapshot.
 
 Record a Profiler capture (`.data`) or take a memory snapshot (`.snap`) from a running Editor or a
 connected development Player, then read a capture's CPU timings back without opening a window. Both
@@ -34,9 +39,9 @@ the current connection is always listed even when Unity omits it.
 Point the Editor's Profiler connection at a target, as choosing it in the Profiler window does. The
 connection stays there afterwards.
 
-| Parameter | Required | Default | Description |
-|-----------|----------|---------|-------------|
-| `target` | **yes** | `–` | `editor` for this Editor, or a guid or name from `diagnostics profiler_targets`. A name may be a unique part of one. |
+| **Parameter** | **Required** | **Default** | **Description** |
+| :--- | :--- | :--- | :--- |
+| `target` | Yes | `–` | `editor` for this Editor, or a guid or name from `diagnostics profiler_targets`. A name may be a unique part of one. |
 
 **Returns:** `object` — `{ target, guid, switched }`. A switch logs at info level that the connection is settling.
 Exits `NotFound` for an unknown target (the error lists the available ones), and `Failed` for a target that
@@ -52,24 +57,31 @@ recording or snapshot started in that window stays `queued` until it has, so you
 Record Unity Profiler frames from the connected target and save them to a `.data` file. Returns
 immediately. Poll `diagnostics profiler_record_status` until status is `completed`, then read the path.
 
-| Parameter | Required | Default | Description |
-|-----------|----------|---------|-------------|
-| `frames` | no | `300` | Number of frames to record before stopping and saving. Use `0` to record until `diagnostics profiler_record_stop`. |
-| `output-path` | no | `–` | Output `.data` path (absolute, or relative to the project root). Defaults to `<Profiler capture folder>/<productName>_<timestamp>_<captureId>.data`. Always written on the Editor machine, even when recording a Player. |
-| `deep-profile` | no | `false` | Whether this is a deep-profiling recording. Must match the Profiler's Deep Profile setting; see [Deep profiling](#deep-profiling). |
-| `timeout-seconds` | no | `300` | Stop and save what was recorded after this long. |
-| `areas` | no | `–` | Comma-separated Profiler modules to turn on for this recording, as in the Profiler window: `CPU`, `GPU`, `Rendering`, `Memory`, `Audio`, `Video`, `Physics`, `Physics2D`, `NetworkMessages`, `NetworkOperations`, `UI`, `UIDetails`, `GlobalIllumination`, `VirtualTexturing`. `GPU` records per-sample GPU time; needs a graphics API that supports GPU recording. Modules not listed stay as they are; the listed ones go back to their previous setting when the recording ends. |
-| `callstacks` | no | `–` | Comma-separated allocation call stacks to record, as in the Profiler window's Call Stacks menu: `GCAlloc`, `UnsafeUtilityMalloc`, `JobHandleComplete`, `NativeAlloc`, or `none`. Empty leaves the setting as it is; it goes back to its previous value when the recording ends. |
+| **Parameter** | **Required** | **Default** | **Description** |
+| :--- | :--- | :--- | :--- |
+| `frames` | No | `300` | Number of frames to record before stopping and saving. Use `0` to record until `diagnostics profiler_record_stop`. |
+| `output-path` | No | `–` | Output `.data` path (absolute, or relative to the project root). Defaults to `<Profiler capture folder>/<productName>_<timestamp>_<captureId>.data`. Always written on the Editor machine, even when recording a Player. |
+| `deep-profile` | No | `false` | Whether this is a deep-profiling recording. Must match the Profiler's Deep Profile setting; refer to [Deep profiling](#deep-profiling). |
+| `timeout-seconds` | No | `300` | Stop and save what was recorded after this long. |
+| `areas` | No | `–` | Comma-separated Profiler modules to turn on for this recording, as in the Profiler window: `CPU`, `GPU`, `Rendering`, `Memory`, `Audio`, `Video`, `Physics`, `Physics2D`, `NetworkMessages`, `NetworkOperations`, `UI`, `UIDetails`, `GlobalIllumination`, `VirtualTexturing`. `GPU` records per-sample GPU time; needs a graphics API that supports GPU recording. Modules not listed stay as they are; the listed ones go back to their previous setting when the recording ends. |
+| `callstacks` | No | `–` | Comma-separated allocation call stacks to record, as in the Profiler window's Call Stacks menu: `GCAlloc`, `UnsafeUtilityMalloc`, `JobHandleComplete`, `NativeAlloc`, or `none`. Empty leaves the setting as it is; it goes back to its previous value when the recording ends. |
+| `stall-seconds` | No | `30` | Stop when no new frame has arrived for this long: fail if none arrived at all, otherwise save what was recorded. `0` waits for `timeout-seconds` instead. |
 
 **Returns:** `object` — `{ status: "queued", captureId, path, target }`. Exits `InvalidUsage` for a bad
-`frames`, `timeout-seconds`, `areas` or `callstacks`, and `Failed` while another recording or a snapshot runs
+`frames`, `timeout-seconds`, `stall-seconds`, `areas` or `callstacks`, and `Failed` while another recording or a snapshot runs
 or when `deep-profile` disagrees with the Profiler's setting, with the reason on stderr.
 
-**Notes:** One recording runs at a time, and not alongside a memory snapshot; a second call fails. Recording the **Editor** in Edit mode only advances frames as the Editor ticks, so keep
-`editor set_auto_tick` enabled or the recording will time out with very few frames. While it records,
-the Editor's Profiler records too, with its history cleared first. When the recording ends, Profiler
-recording, the Editor's own profiling switch, and any module or call-stack setting it changed go back to
-how they were, also when a domain reload ends the recording.
+**Notes:** One recording runs at a time, and not alongside a memory snapshot; a second call fails. The
+Editor takes in frames, its own or a Player's, only as it ticks, so the recording turns on
+`editor set_auto_tick` while it runs if it is off, and turns it off again when the recording ends. While it
+records, the Editor's Profiler records too, with its history cleared first. When the recording ends,
+Profiler recording, the Editor's own profiling switch, auto-tick, and any module or call-stack setting it
+changed go back to how they were, also when a domain reload ends the recording.
+
+A recording that receives no new frame for `stall-seconds` stops early. With no frames at all it fails,
+naming the likely cause: for a Player, that it is not connected or not sending. Check
+`diagnostics profiler_targets`, reconnect with `diagnostics profiler_connect` (relaunch the Player if
+needed), and record again.
 
 #### Frames recorded vs. frames saved
 
@@ -105,15 +117,26 @@ exits `Failed` with the error on stderr rather than writing an empty file; `diag
 then reports it `failed`.
 
 ### `diagnostics profiler_record_status`
-Get the status of the last Profiler recording: `idle` | `queued` | `recording` | `completed` | `failed` |
-`interrupted`.
+Get the status of the last Profiler recording.
 
 No parameters.
 
+| **Status** | **Meaning** |
+| :--- | :--- |
+| `idle` | No recording has run since the status file was cleared. |
+| `queued` | Accepted, waiting for script compilation or a new Profiler connection to settle. |
+| `recording` | Recording frames. |
+| `completed` | Saved; read `path`. |
+| `failed` | Ended without a file; read `error`. |
+| `interrupted` | A domain reload ended the recording; nothing was saved. |
+| `unreadable` | The status file could not be read, usually because it was being written. Poll again. |
+| `malformed` | The status file is not valid JSON. Poll again; if it persists, run `diagnostics profiler_record` again. |
+
 **Returns:** `ProfilerRecordStatus` (JSON) — `captureId`, `path`, `target`, `targetIsEditor`,
 `framesRequested` and `deepProfile` throughout. `framesRecorded`, `framesSaved` and `elapsedSeconds`
-while recording and once completed. `areas` (the Profiler modules on) and `callstacks` (the allocation call
-stacks on) once recording has started. `sizeBytes` when `completed`, `error` when `failed`.
+while recording and once completed. `framesReceived` (the same count as `framesRecorded`) and
+`secondsSinceLastFrame` while recording, so a recording that receives nothing shows it at once. `areas` (the Profiler modules on) and `callstacks` (the allocation call
+stacks on) once recording has started. For a Player they are the requested values the Editor sent; the Player does not confirm them. `sizeBytes` when `completed`, `error` when `failed`.
 
 **Notes:** `MainThreadRequired = false`, so it answers while the main thread is busy. The status is
 refreshed about twice a second while recording. `interrupted` means a domain reload ended the
@@ -155,6 +178,11 @@ and poll the job. These commands are not batchable.
 Markers in results carry `description`, the Profiler's note on what the marker means and what to investigate.
 Read it before choosing the next step. It is omitted when the Profiler has none for that marker.
 
+Info and warning lines go to stderr only on the Pipeline protocol transport (refer to
+[Connectivity](../connectivity.md#log-lines)); pass `--log-level info` to see info lines. Over HTTP (`/api/exec`) a
+successful command returns only its result, so a client that calls it never sees them. Numbers in messages
+always use a `.` decimal separator, whatever the Editor's culture.
+
 Default frame range: the capture's second frame to its last, because the first frame is usually partial. An
 info-level log line says so; pass `first-frame` to include it. Frames skipped for having no data, a GPU
 ranking with no GPU timing, and a frame with no hot path after exclusions are reported as warnings on stderr. Statistics follow the Profile Analyzer: percentiles
@@ -164,11 +192,11 @@ it appears.
 ### `diagnostics profiler_session`
 Open a capture session on a saved `.data` capture, or list the open sessions.
 
-| Parameter | Required | Default | Description |
-|-----------|----------|---------|-------------|
-| `capture` | no | `–` | Path to a `.data` capture (absolute, or relative to the project root). Omit to list the open sessions. |
-| `confirm` | no | `false` | Apply the load, replacing the Editor's current Profiler history. Without it the call is refused. Not needed when the capture is already loaded. |
-| `dry-run` | no | `false` | Preview the capture and the Profiler history it would replace, without loading anything. |
+| **Parameter** | **Required** | **Default** | **Description** |
+| :--- | :--- | :--- | :--- |
+| `capture` | No | `–` | Path to a `.data` capture (absolute, or relative to the project root). Omit to list the open sessions. |
+| `confirm` | No | `false` | Apply the load, replacing the Editor's current Profiler history. Without it the call is refused. Not needed when the capture is already loaded. |
+| `dry-run` | No | `false` | Preview the capture and the Profiler history it would replace, without loading anything. |
 
 Loading replaces the Editor's Profiler history, which is not recoverable: a capture open in the Profiler window or an
 unsaved recording is discarded. The command refuses while a recording or a memory snapshot is running. If another
@@ -184,43 +212,66 @@ nothing when none is open. Loading without `confirm` exits `InvalidUsage`; a mis
 ### `diagnostics profiler_close`
 Close a capture session, releasing its cached frame views and Profiler event subscriptions.
 
-| Parameter | Required | Default | Description |
-|-----------|----------|---------|-------------|
-| `session` | **yes** | `–` | A `sessionId`, or `all`. |
+| **Parameter** | **Required** | **Default** | **Description** |
+| :--- | :--- | :--- | :--- |
+| `session` | Yes | `–` | A `sessionId`, or `all`. |
 
 **Returns:** `object` — `{ closed }`. The Profiler keeps whatever frames it holds. An unknown session exits `NotFound`.
 
 ### `diagnostics profiler_summary`
 Summarize a capture session over a frame range: frame-time and GC statistics, frames over budget, hiccups (frames far above the median CPU time), the median frame, and the frames ranked by CPU, GC, GPU or thread active time.
 
-| Parameter | Required | Default | Description |
-|-----------|----------|---------|-------------|
-| `session` | **yes** | `–` | A `sessionId`. |
-| `first-frame` | no | second frame | First frame to analyze. |
-| `last-frame` | no | last frame | Last frame to analyze. |
+| **Parameter** | **Required** | **Default** | **Description** |
+| :--- | :--- | :--- | :--- |
+| `session` | Yes | `–` | A `sessionId`. |
+| `first-frame` | No | Second frame | First frame to analyze. |
+| `last-frame` | No | Last frame | Last frame to analyze. |
 | `target-frame-ms` | no | Profiler Target FPS | Frame budget in ms. `0` uses the Profiler's Target FPS (60 when unavailable). |
 | `spikes` | no | `5` | How many frames to list, ranked by `sort`. |
-| `sort` | no | `cpu` | `cpu`, `gc`, `gpu`, `main` or `render`; ranks the frames listed in `spikes`. |
+| `sort` | no | `cpu` | `cpu`, `gc`, `gpu`, `main` or `render`; ranks the frames listed in `spikes`. `gpu` ranks by GPU marker time when no frame has a GPU Frame Time counter. |
 | `hiccup-factor` | no | `2` | A frame is a hiccup when its CPU time is at least this many times the median. |
 
 **Returns:** `object` — `{ sessionId, capture, loaded, captureKind, frameRange, analyzedRange: { first, last, count }, sort,
-cpuFrameMs, mainActiveMs, renderActiveMs, gpuFrameMs, gcAllocBytes, budget: { targetFrameMs, framesOverBudget, percentOverBudget },
-medianFrame, hiccupFrames, gcFrames, spikes }`. Each statistic is `{ min, p25, median, p75, p95, max, mean }`, or `null` when the capture
+cpuFrameMs, mainActiveMs, renderActiveMs, gpuFrameMs, gpuMarkerMs, gpuFrames: { withData, withoutData }, gpuMissing, gpuValid, tiledGpu, gpuTrust: { level, source, reasons }, notes, gcAllocBytes,
+budget: { targetFrameMs, framesOverBudget, percentOverBudget }, medianFrame, hiccupFrames, gcFrames, spikes }`. Each statistic is `{ min, p25, median, p75, p95, max, mean }`, or `null` when the capture
 has no such series. A spike is `{ frame, cpuMs, mainActiveMs, renderActiveMs, gpuMs, gcAllocBytes, bottleneck, overBudget, hiccup }`,
 where `bottleneck` is `gpu`, `cpu`, `none`, or `unknown`. `hiccupFrames` and `gcFrames` count over every analyzed frame.
 Frames that do not allocate are not listed by `sort=gc`.
 
-**Notes:** `gpuMs` is the frame's GPU time, recorded four frames later, so it is `null` for the last frames.
+**Notes:** `gpuMs` and `gpuFrameMs` come from the GPU Frame Time counter, recorded 3 or 4 frames later (as its GPU Frame Time Delay counter says), so they are
+`null` for the last frames and for frames where the counter is 0 (a missed GPU readback). `gpuMarkerMs` is the GPU time the frame's markers recorded, summed over threads (worker threads only when the Main and Render Threads have no GPU time, since their passes contain the workers' GPU work; on tile-based
+GPUs, where they overlap, the longest thread), over the frames that have GPU data; `gpuFrames` counts those frames and the ones without. Both are `null` when no frame has
+GPU marker time. The summary logs:
+
+- an info note when some frames have no GPU marker time: the Profiler dropped their GPU timing, so average over
+  `gpuFrames.withData`, not every frame;
+- a warning when the counter is 0 or missing on most frames that have GPU marker time (some targets, such as a
+  Windows Vulkan development Player, don't report it): use `gpuMarkerMs`;
+- a warning when the counter and marker medians differ by more than 1.5 times: the counter covers all GPU work in
+  the frame (in the Editor, every window), markers only instrumented work.
+
+The same facts are also in the result, because logged notes do not reach every client:
+
+- `gpuMissing` is `true` when no frame has GPU marker time; `gpuValid` is `false` when the frame GPU time is above the median CPU frame time.
+- `tiledGpu` is the Editor's tile-based flag: `true`, `false`, or `null` when this Editor cannot say.
+- `gpuTrust.level` is `measured`, or `unavailable` when `gpuMissing` or not `gpuValid`. `gpuTrust.source` is `counter`, or `marker_root` when the
+  counter is 0 or missing and the frame time is the sum of the marker roots.
+- `gpuTrust.reasons` and `notes` (`{ level, code, text }`) use the codes `no_gpu_samples`, `gpu_time_above_frame_time`, `frame_gpu_counter_missing`,
+  `counter_marker_mismatch`, `frames_without_gpu_data` and `tiled_gpu`.
+- `profiler_markers --domain gpu` adds `trust` to each marker and `profiler_frame --domain gpu` adds `passTrust`, `tiledGpu` and `notes`:
+  on a tile-based capture where one marker holds at least 90% of GPU self time, the other markers are `unavailable` with reason
+  `pass_time_collapsed` (their times are not costs), and the dominant marker is the measured frame; other tiled captures are `estimated`
+  (overlapping spans).
 
 ### `diagnostics profiler_frame`
 Break down one frame: timings, bottleneck, the hot path through each thread's call tree, and the samples with the most
 self time and the most direct GC allocation.
 
-| Parameter | Required | Default | Description |
-|-----------|----------|---------|-------------|
-| `session` | **yes** | `–` | A `sessionId`. |
-| `frame` | no | slowest | Frame index. Defaults to the slowest frame by CPU frame time (by GPU time with `domain` `gpu`) in the default range. |
-| `thread` | no | `Main Thread` | Thread name, or `all`. With `domain` `gpu` the default means every thread that has GPU samples; pass `all` or a thread name to be explicit. |
+| **Parameter** | **Required** | **Default** | **Description** |
+| :--- | :--- | :--- | :--- |
+| `session` | Yes | `–` | A `sessionId`. |
+| `frame` | No | slowest | Frame index. Defaults to the slowest frame by CPU frame time (by GPU time with `domain` `gpu`, or GPU marker time when no frame has a GPU Frame Time counter) in the default range. |
+| `thread` | No | `Main Thread` | Thread name, or `all`. With `domain` `gpu` the default means every thread that has GPU samples; pass `all` or a thread name to be explicit. |
 | `domain` | no | `cpu` | `cpu`, or `gpu` to rank and trace GPU time per sample instead of CPU time. |
 | `limit` | no | `10` | How many entries to list in each of `hotPaths`, `topSelf` and `topGc`. |
 | `exclude` | no | `–` | Comma-separated marker names (case-sensitive) to leave out of `hotPaths` and `topSelf`. `Idle`, `Semaphore.WaitForSignal` and `GC.Alloc` are always left out. |
@@ -248,17 +299,17 @@ Exits `Failed` when this Editor's Profiler API has no GPU hierarchy columns.
 ### `diagnostics profiler_markers`
 Aggregate CPU or GPU markers over a frame range, as the Profile Analyzer does.
 
-| Parameter | Required | Default | Description |
-|-----------|----------|---------|-------------|
-| `session` | **yes** | `–` | A `sessionId`. |
-| `first-frame` | no | second frame | First frame to analyze. |
-| `last-frame` | no | last frame | Last frame to analyze. |
-| `thread` | no | `Main Thread` | Thread name, or `all` to rank leaf cost across every thread. With `domain` gpu the default means every thread that has GPU samples; pass `all` or a thread name to be explicit. |
-| `sort` | no | `self` | `self`, `total`, `gc`, or `calls`; with `domain` gpu, `self` or `total`. Self, total and gc rank by cost per analyzed frame. |
-| `filter` | no | `–` | Case-insensitive substring of the marker name. |
-| `exclude` | no | `–` | Comma-separated marker names (case-sensitive) to leave out of the ranking and of `selfPercent`, e.g. `WaitForTargetFPS,Gfx.WaitForPresentOnGfxThread`. `Idle`, `Semaphore.WaitForSignal` and `GC.Alloc` are always left out. |
-| `limit` | no | `25` | Maximum markers to return. |
-| `domain` | no | `cpu` | `cpu`, or `gpu` to aggregate GPU time per marker instead of CPU time. Needs a capture recorded with the GPU module. |
+| **Parameter** | **Required** | **Default** | **Description** |
+| :--- | :--- | :--- | :--- |
+| `session` | Yes | `–` | A `sessionId`. |
+| `first-frame` | No | Second frame | First frame to analyze. |
+| `last-frame` | No | Last frame | Last frame to analyze. |
+| `thread` | No | `Main Thread` | Thread name, or `all` to rank leaf cost across every thread. With `domain` gpu the default means every thread that has GPU samples; pass `all` or a thread name to be explicit. |
+| `sort` | No | `self` | `self`, `total`, `gc`, or `calls`; with `domain` gpu, `self` or `total`. Self, total and gc rank by cost per analyzed frame. |
+| `filter` | No | `–` | Case-insensitive substring of the marker name. |
+| `exclude` | No | `–` | Comma-separated marker names (case-sensitive) to leave out of the ranking and of `selfPercent`, for example, `WaitForTargetFPS,Gfx.WaitForPresentOnGfxThread`. `Idle`, `Semaphore.WaitForSignal` and `GC.Alloc` are always left out. |
+| `limit` | No | `25` | Maximum markers to return. |
+| `domain` | No | `cpu` | `cpu`, or `gpu` to aggregate GPU time per marker instead of CPU time. Needs a capture recorded with the GPU module. |
 
 **Returns:** one record per marker, ranked by `sort` —
 `{ name, category, description, framesPresent, calls, selfPercent, selfMs, totalMs, gcAllocBytes, heaviest, heaviestGc }`.
@@ -283,7 +334,8 @@ are refused. `filter`, `exclude` and `limit` work as for CPU.
 the `exclude` names that matched a marker are logged at info level.
 A marker is `{ name, description, threads, framesPresent, selfPercent, gpuSelfMs, gpuTotalMs, heaviest }`, where `gpuSelfMs`
 and `gpuTotalMs` are `{ sum, mean, median, max, maxFrame }` over the frames the marker appears in. A total counts only the
-outermost occurrence of a name. `selfPercent` is the marker's share of the GPU self time of all markers left after
+outermost occurrence of a name. When the capture's GPU times overlap, as on tile-based GPUs (a warning says so), a
+marker's time in a frame is its longest sample, not the sum of its samples. `selfPercent` is the marker's share of the GPU self time of all markers left after
 exclusions, before `filter` and `limit`. `heaviest` is `{ frame, thread, sampleId, gpuSelfMs }`, the single instance with
 the most GPU self time; pass it to `diagnostics profiler_sample`. Exits `Failed` when this Editor's
 Profiler API has no GPU hierarchy columns.
@@ -297,15 +349,15 @@ Narrow `first-frame` and `last-frame`, or set `thread`.
 Read one sample (a node of the merged call tree) of a capture session (`diagnostics profiler_session`), found by
 marker name path or `sampleId`, with its children and their share of it, for one frame and thread.
 
-| Parameter | Required | Default | Description |
-|-----------|----------|---------|-------------|
-| `session` | **yes** | `–` | A `sessionId` from `diagnostics profiler_session`. |
-| `frame` | no | last frame | Frame index to read. An out-of-range value fails, and the error gives the available frame range. |
-| `thread` | no | main thread | Thread name to read, e.g. `Main Thread`. An unknown name fails, and the error lists the available thread names. |
-| `marker` | no | thread root | Marker name path to drill into, `/`-separated, e.g. `PlayerLoop/Update.ScriptRunBehaviourUpdate`. The default returns the top-level markers. |
-| `max-children` | no | `25` | Maximum child markers to return under the selected node, sorted by total time descending. |
-| `sample-id` | no | `–` | A `sampleId` (raw sample index) from `diagnostics profiler_frame`, `diagnostics profiler_markers` or an earlier `diagnostics profiler_sample`, for the same frame and thread. Overrides `marker`. |
-| `callstacks` | no | `false` | Also return the GC allocations (bytes and callstack) made directly under the selected marker. |
+| **Parameter** | **Required** | **Default** | **Description** |
+| :--- | :--- | :--- | :--- |
+| `session` | Yes | `–` | A `sessionId` from `diagnostics profiler_session`. |
+| `frame` | No | Last frame | Frame index to read. An out-of-range value fails, and the error gives the available frame range. |
+| `thread` | No | Main thread | Thread name to read, for example, `Main Thread`. An unknown name fails, and the error lists the available thread names. |
+| `marker` | No | Thread root | Marker name path to drill into, `/`-separated, for example, `PlayerLoop/Update.ScriptRunBehaviourUpdate`. The default returns the top-level markers. |
+| `max-children` | No | `25` | Maximum child markers to return under the selected node, sorted by total time descending. |
+| `sample-id` | No | `–` | A `sampleId` (raw sample index) from `diagnostics profiler_frame`, `diagnostics profiler_markers` or an earlier `diagnostics profiler_sample`, for the same frame and thread. Overrides `marker`. |
+| `callstacks` | No | `false` | Also return the GC allocations (bytes and callstack) made directly under the selected marker. |
 | `related-thread` | no | `–` | Also return the samples on this thread that overlap in time with the selected marker. Needs a marker or `sample-id`. |
 
 **Returns:** `object` — `{ sessionId, capture, loaded, frame, frameRange: { first, last }, thread, threadMs, marker, children }`.
@@ -338,7 +390,7 @@ the first instance's start. `related-thread` without a marker or `sample-id`, or
 (plus `availableThreads` for the latter).
 
 **Notes:** An Editor capture's main thread starts at `EditorLoop` (and `PlayerLoop` in Play mode), so a marker
-path for one begins there. See [Capture sessions](#capture-sessions) for what reading does to the Profiler.
+path for one begins there. Refer to [Capture sessions](#capture-sessions) for what reading does to the Profiler.
 
 ### Analysis workflow
 
@@ -353,13 +405,13 @@ path for one begins there. See [Capture sessions](#capture-sessions) for what re
 ### `diagnostics profiler_counters`
 List the counters recorded in a capture, or summarize chosen counters over a frame range.
 
-| Parameter | Required | Default | Description |
-|-----------|----------|---------|-------------|
-| `session` | **yes** | `–` | A `sessionId`. |
-| `counters` | no | `–` | Comma-separated counter names, e.g. `GC Allocated In Frame,CPU Main Thread Active Time`. A name shared by several categories returns each; write `Category/Name` to pick one. Empty lists the available counters. |
-| `first-frame` | no | second frame | First frame to analyze. |
-| `last-frame` | no | last frame | Last frame to analyze. |
-| `per-frame` | no | `false` | Also return each counter's value on every analyzed frame, up to the first 500 frames of the range. |
+| **Parameter** | **Required** | **Default** | **Description** |
+| :--- | :--- | :--- | :--- |
+| `session` | Yes | `–` | A `sessionId`. |
+| `counters` | No | `–` | Comma-separated counter names, for example, `GC Allocated In Frame,CPU Main Thread Active Time`. A name shared by several categories returns each; write `Category/Name` to pick one. Empty lists the available counters. |
+| `first-frame` | No | Second frame | First frame to analyze. |
+| `last-frame` | No | Last frame | Last frame to analyze. |
+| `per-frame` | No | `false` | Also return each counter's value on every analyzed frame, up to the first 500 frames of the range. |
 
 **Returns:** `object` — listing: `{ sessionId, loaded, counters: [{ name, category, unit }] }`, sorted by category then name.
 Statistics: `{ sessionId, loaded, analyzedRange, counters: [{ name, category, unit, stats, values? }], unknown }`, where
@@ -375,11 +427,11 @@ read from the main thread, where Unity's built-in counters are emitted.
 Capture a memory snapshot (`.snap`) of the connected target. Returns immediately. Poll
 `diagnostics memory_snapshot_status` until status is `completed`, then read the path.
 
-| Parameter | Required | Default | Description |
-|-----------|----------|---------|-------------|
-| `flags` | no | see below | Comma-separated capture flags: `ManagedObjects`, `NativeObjects`, `NativeAllocations`, `NativeAllocationSites`, `NativeStackTraces`. Defaults to the Memory Profiler package's configured flags, else `ManagedObjects,NativeObjects`. |
-| `output-path` | no | `–` | Output `.snap` path (absolute, or relative to the project root). Defaults to `<snapshot folder>/<productName>_<timestamp>_<snapshotId>.snap`. Always written on the Editor machine, even for a Player. |
-| `collect-garbage` | no | `true` | Run `GC.Collect` before capturing, so entirely empty managed heap pages get unmapped. Editor only. |
+| **Parameter** | **Required** | **Default** | **Description** |
+| :--- | :--- | :--- | :--- |
+| `flags` | No | Memory Profiler package flags | Comma-separated capture flags: `ManagedObjects`, `NativeObjects`, `NativeAllocations`, `NativeAllocationSites`, `NativeStackTraces`. Defaults to the Memory Profiler package's configured flags, else `ManagedObjects,NativeObjects`. |
+| `output-path` | No | `–` | Output `.snap` path (absolute, or relative to the project root). Defaults to `<snapshot folder>/<productName>_<timestamp>_<snapshotId>.snap`. Always written on the Editor machine, even for a Player. |
+| `collect-garbage` | No | `true` | Run `GC.Collect` before capturing, so entirely empty managed heap pages get unmapped. Editor only. |
 | `timeout-seconds` | no | `600` | Give up waiting for the capture after this long. Raise it for slow remote connections. |
 
 **Returns:** `object` — `{ status: "queued", snapshotId, path, target }`. Exits `InvalidUsage` for an unknown flag
@@ -416,4 +468,8 @@ under the target that was asked for.
 
 ---
 
-See [Creating commands](../creating-commands.md) and [Connectivity](../connectivity.md).
+## Additional resources
+
+- [Command reference](../command-reference.md)
+- [Connectivity](../connectivity.md)
+- [Introduction to the runtime Pipeline](../runtime-setup.md)

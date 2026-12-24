@@ -74,7 +74,10 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
         const string RenderActiveCounter = "CPU Render Thread Active Time";
         const string GcAllocCounter = "GC Allocated In Frame";
         const string GpuFrameCounter = "GPU Frame Time";
-        const int GpuFrameLatency = 4;
+        const string GpuFrameDelayCounter = "GPU Frame Time Delay";
+        internal const int DefaultGpuFrameDelay = 3;
+        const int MaxGpuFrameDelay = 8;
+        const int GpuProbeFrames = 5;
         const double NsToMs = 1e-6;
 
         /// <summary>Markers that are waiting or bookkeeping rather than work; always left out of aggregates.</summary>
@@ -85,6 +88,9 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
         readonly Dictionary<(int frame, int thread), HierarchyFrameDataView> m_Hierarchies = new Dictionary<(int, int), HierarchyFrameDataView>();
         readonly Dictionary<int, List<ThreadInfo>> m_Threads = new Dictionary<int, List<ThreadInfo>>();
         readonly Dictionary<int, FrameTiming?> m_Timings = new Dictionary<int, FrameTiming?>();
+        readonly Dictionary<int, long?> m_GpuDelays = new Dictionary<int, long?>();
+        readonly Dictionary<int, double> m_GpuMarkerMs = new Dictionary<int, double>();
+        readonly Dictionary<int, bool?> m_GpuTiled = new Dictionary<int, bool?>();
         readonly Dictionary<(int, int, string), MarkerAggregate> m_Aggregates = new Dictionary<(int, int, string), MarkerAggregate>();
         bool m_Subscribed;
         volatile bool m_Stale;
@@ -187,6 +193,9 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
         {
             m_Threads.Clear();
             m_Timings.Clear();
+            m_GpuDelays.Clear();
+            m_GpuMarkerMs.Clear();
+            m_GpuTiled.Clear();
             m_Aggregates.Clear();
             m_IsEditorCapture = null;
             m_Counters = null;
@@ -324,16 +333,14 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
             {
                 if (raw != null && raw.valid)
                 {
-                    double? gpu = null;
-                    if (frame + GpuFrameLatency <= Last)
+                    double? GpuAt(int offset)
                     {
-                        using (var gpuRaw = ProfilerDriver.GetRawFrameDataView(frame + GpuFrameLatency, 0))
-                        {
-                            var ns = ReadCounter(gpuRaw, GpuFrameCounter);
-                            if (ns.HasValue)
-                                gpu = ns.Value * NsToMs;
-                        }
+                        using (var gpuRaw = ProfilerDriver.GetRawFrameDataView(frame + offset, 0))
+                            return GpuFrameMs(ReadCounter(gpuRaw, GpuFrameCounter));
                     }
+
+                    var offset = GpuFrameOffset(Last - frame, d => GpuDelayAt(frame + d), d => GpuAt(d).HasValue);
+                    var gpu = offset.HasValue ? GpuAt(offset.Value) : null;
 
                     var main = ReadCounter(raw, MainActiveCounter);
                     var render = ReadCounter(raw, RenderActiveCounter);
@@ -405,6 +412,43 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
             return Math.Max(0, raw.GetCounterValueAsLong(id));
         }
 
+        long? GpuDelayAt(int frame)
+        {
+            if (m_GpuDelays.TryGetValue(frame, out var cached))
+                return cached;
+            using (var raw = ProfilerDriver.GetRawFrameDataView(frame, 0))
+                return m_GpuDelays[frame] = ReadCounter(raw, GpuFrameDelayCounter);
+        }
+
+        /// <summary>
+        /// How many frames after a frame the GPU Frame Time counter holds its GPU time: the first later frame whose
+        /// GPU Frame Time Delay counter points back to it. A capture without that counter holds it 3 frames later,
+        /// or 4 when the 3-frame one has no GPU time. Null when no frame up to <paramref name="framesAfter"/> later does.
+        /// </summary>
+        internal static int? GpuFrameOffset(int framesAfter, Func<int, long?> delayCounterAt, Func<int, bool> hasGpuTimeAt)
+        {
+            var hasDelayCounter = false;
+            for (var offset = 1; offset <= Math.Min(framesAfter, MaxGpuFrameDelay); ++offset)
+            {
+                var delay = delayCounterAt(offset);
+                hasDelayCounter |= delay.HasValue;
+                if (delay == offset)
+                    return offset;
+            }
+
+            if (hasDelayCounter)
+                return null;
+            for (var offset = DefaultGpuFrameDelay; offset <= Math.Min(framesAfter, DefaultGpuFrameDelay + 1); ++offset)
+            {
+                if (hasGpuTimeAt(offset))
+                    return offset;
+            }
+            return null;
+        }
+
+        /// <summary>The GPU Frame Time counter in ms. Null when it is missing or 0, which a missed GPU readback writes.</summary>
+        internal static double? GpuFrameMs(long? ns) => ns > 0 ? ns.Value * NsToMs : (double?)null;
+
         /// <summary>True when the capture was taken of the Editor: its frames know the EditorLoop marker.</summary>
         internal bool IsEditorCapture(out CaptureError error)
         {
@@ -449,6 +493,125 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
             }
 
             return series;
+        }
+
+        /// <summary>
+        /// Per frame, the GPU time the frame's GPU markers recorded, from the threads' roots (see
+        /// <see cref="GpuSpans.FrameMs"/>). Null when this Editor has no GPU hierarchy columns. Main
+        /// thread only (hierarchy views), in slices. Worker threads are read only when the Main and Render
+        /// Threads have no GPU time, and the walk stops after <see cref="GpuProbeFrames"/> frames without any.
+        /// </summary>
+        internal async Task<(Dictionary<int, double> Ms, CaptureError Error)> GpuMarkerMsAsync(int first, int last, AnalysisSlicer slicer)
+        {
+            if (!ProfilerGpuCommands.TryGetGpuColumns(out var totalColumn, out _))
+                return (null, null);
+
+            var result = new Dictionary<int, double>();
+            var probed = 0;
+            var anyGpu = false;
+            for (var frame = first; frame <= last; frame++)
+            {
+                if (m_GpuMarkerMs.TryGetValue(frame, out var cached))
+                {
+                    result[frame] = cached;
+                    anyGpu |= cached > 0;
+                    continue;
+                }
+
+                if (!anyGpu && probed >= GpuProbeFrames)
+                    break;
+
+                var roots = new List<(string Thread, double Ms)>();
+                var workers = new List<(int Index, string Name)>();
+                var tiled = false;
+                bool? tiledFlag = null;
+
+                bool ReadRoot(int t, string threadName, out CaptureError error)
+                {
+                    error = null;
+                    if (!ProfilerCaptureSessions.MakeResident(this, out error))
+                        return false;
+                    using (var view = ProfilerDriver.GetHierarchyFrameDataView(
+                               frame, t, HierarchyFrameDataView.ViewModes.Default, HierarchyFrameDataView.columnTotalTime, false))
+                    {
+                        if (view != null && view.valid)
+                        {
+                            tiledFlag = tiledFlag == true ? true : ProfilerGpuCommands.TiledGpuOrNull(view);
+                            var isTiled = ProfilerGpuCommands.IsTiledGpu(view);
+                            var rootId = view.GetRootItemID();
+                            roots.Add((threadName, GpuSpans.RootMs(rootId, isTiled, id => view.GetItemColumnDataAsFloat(id, totalColumn), view.GetItemChildren)));
+                            tiled |= isTiled;
+                        }
+                    }
+                    return true;
+                }
+
+                for (var t = 0; ; t++)
+                {
+                    await slicer.CheckpointAsync();
+                    if (!ProfilerCaptureSessions.MakeResident(this, out var error))
+                        return (null, error);
+
+                    string threadName;
+                    using (var raw = ProfilerDriver.GetRawFrameDataView(frame, t))
+                    {
+                        if (raw == null || !raw.valid)
+                            break;
+                        // A thread with only its root sample cannot hold GPU samples.
+                        if (raw.sampleCount <= 1)
+                            continue;
+                        threadName = raw.threadName;
+                    }
+
+                    if (GpuSpans.IsFrameThread(threadName))
+                    {
+                        if (!ReadRoot(t, threadName, out error))
+                            return (null, error);
+                    }
+                    else
+                    {
+                        workers.Add((t, threadName));
+                    }
+                }
+
+                if (!roots.Exists(r => r.Ms > 0))
+                {
+                    foreach (var worker in workers)
+                    {
+                        await slicer.CheckpointAsync();
+                        if (!ReadRoot(worker.Index, worker.Name, out var error))
+                            return (null, error);
+                    }
+                }
+
+                var ms = GpuSpans.FrameMs(roots, tiled);
+                m_GpuMarkerMs[frame] = ms;
+                m_GpuTiled[frame] = tiledFlag;
+                result[frame] = ms;
+                anyGpu |= ms > 0;
+                probed++;
+            }
+
+            return (result, null);
+        }
+
+        /// <summary>
+        /// Whether any frame in the range was flagged tile-based by the Editor (from frames <see cref="GpuMarkerMsAsync"/>
+        /// already read); null when the Editor could not say.
+        /// </summary>
+        internal bool? GpuTiled(int first, int last)
+        {
+            bool? tiled = null;
+            for (var frame = first; frame <= last; frame++)
+            {
+                if (!m_GpuTiled.TryGetValue(frame, out var flag) || flag == null)
+                    continue;
+                if (flag == true)
+                    return true;
+                tiled = false;
+            }
+
+            return tiled;
         }
 
         /// <summary>

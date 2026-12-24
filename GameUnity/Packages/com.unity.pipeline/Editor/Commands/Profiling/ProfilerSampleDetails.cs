@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using Newtonsoft.Json.Linq;
 using UnityEditor.Profiling;
 using UnityEditorInternal;
@@ -51,7 +50,10 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
             // Callstacks past the first MaxAllocations are not resolved, so judge only what was listed.
             response["allocations"] = allocations;
             response["allocationsTotal"] = bytes.Count;
-            response["allocationsBytes"] = (long)bytes.Sum();
+            var totalBytes = 0.0;
+            foreach (var b in bytes)
+                totalBytes += b;
+            response["allocationsBytes"] = (long)totalBytes;
             if (bytes.Count > 0 && !anyCallstack)
                 response["callstackNote"] = NoCallstacksNote;
         }
@@ -107,29 +109,56 @@ namespace Unity.Pipeline.Editor.Commands.Profiling
                 }
             }
 
-            var origin = instances.Count == 0 ? 0UL : instances.Min(i => i.start);
+            var origin = 0UL;
+            for (var i = 0; i < instances.Count; i++)
+            {
+                if (i == 0 || instances[i].start < origin)
+                    origin = instances[i].start;
+            }
+
+            StableSort(samples, (a, b) => b.overlap.CompareTo(a.overlap));
+            var count = Math.Min(samples.Count, Math.Max(0, limit));
+            var annotated = new List<JObject>(count);
+            for (var i = 0; i < count; i++)
+            {
+                var s = samples[i];
+                annotated.Add(MarkerDescriptions.Annotate(new
+                {
+                    name = s.name,
+                    depth = s.depth,
+                    startOffsetMs = Math.Round(((double)s.start - origin) * NsToMs, 3),
+                    durationMs = Math.Round(s.duration * NsToMs, 3),
+                    overlapMs = Math.Round(s.overlap * NsToMs, 3)
+                }, s.name));
+            }
+
             return new
             {
                 thread = relatedThreadName,
-                samples = samples
-                    .OrderByDescending(s => s.overlap)
-                    .Take(Math.Max(0, limit))
-                    .Select(s => MarkerDescriptions.Annotate(new
-                    {
-                        name = s.name,
-                        depth = s.depth,
-                        startOffsetMs = Math.Round(((double)s.start - origin) * NsToMs, 3),
-                        durationMs = Math.Round(s.duration * NsToMs, 3),
-                        overlapMs = Math.Round(s.overlap * NsToMs, 3)
-                    }, s.name))
-                    .ToList()
+                samples = annotated
             };
+        }
+
+        static void StableSort<T>(List<T> list, Comparison<T> comparison)
+        {
+            var indexed = new (T item, int index)[list.Count];
+            for (var i = 0; i < indexed.Length; i++)
+                indexed[i] = (list[i], i);
+            Array.Sort(indexed, (a, b) =>
+            {
+                var c = comparison(a.item, b.item);
+                return c != 0 ? c : a.index.CompareTo(b.index);
+            });
+            for (var i = 0; i < indexed.Length; i++)
+                list[i] = indexed[i].item;
         }
 
         static List<(ulong start, ulong duration)> MergeIntervals(List<(ulong start, ulong duration)> intervals)
         {
             var merged = new List<(ulong start, ulong duration)>();
-            foreach (var interval in intervals.OrderBy(i => i.start))
+            var sorted = new List<(ulong start, ulong duration)>(intervals);
+            sorted.Sort((a, b) => a.start.CompareTo(b.start));
+            foreach (var interval in sorted)
             {
                 if (merged.Count > 0)
                 {

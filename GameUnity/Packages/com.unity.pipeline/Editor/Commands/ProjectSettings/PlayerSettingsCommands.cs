@@ -5,15 +5,6 @@ using UnityEditor.Build;
 
 namespace Unity.Pipeline.Editor.Commands.ProjectSettings
 {
-    /// <summary>
-    /// Get/set a representative slice of <see cref="PlayerSettings"/> (CLI-202): identity
-    /// (company/product/version) and the two domain-reload-triggering toggles — scripting backend and
-    /// API compatibility level. Scripting-backend / API-level changes are read and written against the
-    /// active build target's <see cref="NamedBuildTarget"/>.
-    ///
-    /// Icons and splash are intentionally out of this MVP set: they take <c>Texture2D</c> assets, not
-    /// scalar JSON, so they need a dedicated asset-reference convention.
-    /// </summary>
     static class PlayerSettingsCommands
     {
         const string Domain = "player";
@@ -22,7 +13,7 @@ namespace Unity.Pipeline.Editor.Commands.ProjectSettings
         [CliGroupCommand(Group, "Read PlayerSettings (company/product/version, scripting backend, API level).", MainThreadRequired = true, Tags = new[] { "settings/player" }, Effect = CommandEffect.ReadOnly)]
         internal static ExitCode Get(CommandContext cmd) => ProjectSettingsCommand.Get(cmd, Domain, Read);
 
-        [CliGroupCommand(Group, "Change PlayerSettings. Requires confirm=true; use dry-run to preview. Not undoable via Ctrl+Z. Scripting backend / API level changes trigger a domain reload.", MainThreadRequired = true, Tags = new[] { "settings/player" }, Effect = CommandEffect.Destructive)]
+        [CliGroupCommand(Group, "Change PlayerSettings. Requires confirm=true; use dry-run to preview. Not undoable via Ctrl+Z. Not saved to disk until the project is saved. Scripting backend / API level changes trigger a domain reload.", MainThreadRequired = true, Tags = new[] { "settings/player" }, Effect = CommandEffect.Destructive, MayReloadDomain = true)]
         internal static ExitCode Set(CommandContext cmd,
             [CliArg("settings", "Fields to change; omitted fields are left unchanged.")] PlayerSettingsInput settings = null,
             [CliArg("confirm", "Apply the change. Without it the call is refused.")] bool confirm = false,
@@ -65,19 +56,18 @@ namespace Unity.Pipeline.Editor.Commands.ProjectSettings
             if (changes.Count == 0)
                 return ProjectSettingsCommand.NoChanges(cmd, Domain, Read);
 
-            var planText = "Set player settings: " + string.Join("; ", changes);
-
             void Apply()
             {
                 if (settings.CompanyName != null) PlayerSettings.companyName = settings.CompanyName;
                 if (settings.ProductName != null) PlayerSettings.productName = settings.ProductName;
                 if (settings.BundleVersion != null) PlayerSettings.bundleVersion = settings.BundleVersion;
                 if (settings.ScriptingBackend.HasValue) PlayerSettings.SetScriptingBackend(target, settings.ScriptingBackend.Value);
+#pragma warning disable CS0618 // Obsolete from 7000.1 with no replacement; the level still applies where it isn't fixed to .NET
                 if (settings.ApiCompatibilityLevel.HasValue) PlayerSettings.SetApiCompatibilityLevel(target, settings.ApiCompatibilityLevel.Value);
-                AssetDatabase.SaveAssets();
+#pragma warning restore CS0618
             }
 
-            return ProjectSettingsCommand.Apply(cmd, Domain, confirm, dryRun, settings, () => planText, Apply, Read, requiresDomainReload: reload);
+            return ProjectSettingsCommand.Apply(cmd, Domain, confirm, dryRun, settings, "Set player settings", changes, Apply, Read, requiresDomainReload: reload);
         }
 
         static Dictionary<string, object> Read()

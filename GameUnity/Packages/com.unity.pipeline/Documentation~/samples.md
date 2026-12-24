@@ -29,5 +29,5 @@ Unity copies the sample into your project's `Assets/Samples` folder, where you c
 ## Additional resources
 
 - [Reloading code](method-reload.md)
-- [Runtime connection & setup](runtime-setup.md)
+- [Introduction to the runtime Pipeline](runtime-setup.md)
 - [Install a package by name](https://docs.unity3d.com/Manual/upm-ui-quick.html)

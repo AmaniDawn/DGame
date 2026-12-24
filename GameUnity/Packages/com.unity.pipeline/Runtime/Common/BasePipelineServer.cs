@@ -2,7 +2,6 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
-using System.Linq;
 using System.Net;
 using System.Text;
 using System.Threading;
@@ -60,12 +59,7 @@ namespace Unity.Pipeline
         /// <summary>This server's own modal-dialog state (see EditorDialogStateMirror, Task 7).</summary>
         internal DialogStateTracker Dialogs { get; } = new DialogStateTracker();
 
-        /// <summary>
-        /// The detached jobs (CLI-335) this server ran for <c>/api/exec</c> with <c>"job": true</c>,
-        /// by id: each one's execution and what it wrote, kept after it ends so a client that
-        /// timed out or disconnected can still collect it with <c>/api/job</c>. In-memory by design:
-        /// a domain reload discards them, as it does every other C# static.
-        /// </summary>
+        /// <summary>Detached jobs by id, kept after they end for /api/job; a domain reload discards them.</summary>
         readonly ConcurrentDictionary<CommandExecutionId, Job> m_Jobs = new ConcurrentDictionary<CommandExecutionId, Job>();
 
         /// <summary>Ended jobs kept beyond this count are pruned oldest-first.</summary>
@@ -90,6 +84,7 @@ namespace Unity.Pipeline
         private bool m_WatchdogEnabled;
         private bool m_WatchdogArmed;
         private DateTime m_LastWatchdogCheck;
+        private string m_LastWatchdogError;
 
         /// <summary>
         /// This server's own main-thread dispatcher. Each server instance owns one (no global
@@ -104,7 +99,10 @@ namespace Unity.Pipeline
         protected BasePipelineServer()
         {
             DefaultCommandExecutor executor = null;
-            Queue = new DefaultCommandQueue(m_Dispatcher, info => executor.ReportEnded(info));
+            Queue = new DefaultCommandQueue(m_Dispatcher, info => executor.ReportEnded(info))
+            {
+                DescribeTimeoutCause = () => DescribeOpenDialogs(Dialogs.CurrentlyOpen)
+            };
             Executor = executor = CreateExecutor(CommandRegistry.GetRegistry(), Queue);
         }
 
@@ -300,7 +298,13 @@ namespace Unity.Pipeline
         /// <c>exec.commandTimeouts</c>: a request without a <c>timeout</c> gets the command's own
         /// default, and the server always answers (504 <c>TIMEOUT</c>) when a timeout runs out.
         /// </summary>
-        internal static readonly string[] Capabilities = { "exec.argv", "exec.commandLine", "exec.commandTimeouts" };
+        internal static readonly string[] Capabilities = { "exec.argv", "exec.commandLine", "exec.commandTimeouts", InstanceIdStringCapability };
+
+        /// <summary>
+        /// The capability of a server that writes an object's <c>instanceId</c> in a result as a decimal
+        /// string. An older server writes a JSON number, which readers that hold numbers as doubles round.
+        /// </summary>
+        internal const string InstanceIdStringCapability = "instanceId.string";
 
         /// <summary>
         /// The capability of a server whose <c>pipeline</c> endpoint speaks the Pipeline protocol
@@ -325,12 +329,27 @@ namespace Unity.Pipeline
         internal const string TestsCamelCaseCapability = "tests.camelCase";
 
         /// <summary>
-        /// <see cref="Capabilities"/> plus what only the Editor serves: the Pipeline protocol transport
-        /// and the test commands.
+        /// The capability of a server whose <c>script recompile</c>, asynchronous <c>test run</c>
+        /// and <c>build run</c> reply with an <c>operation</c> handle, and whose catalog marks the
+        /// commands that can reload the domain with <c>mayReloadDomain</c>.
         /// </summary>
-        internal static readonly string[] EditorCapabilities =
-            Capabilities.Append(PipelineTransportCapability)
-                .Append(PipelineTerminalCapability).Append(TestsCamelCaseCapability).ToArray();
+        internal const string OperationHandleCapability = "operation.handle";
+
+        /// <summary>
+        /// <see cref="Capabilities"/> plus what only the Editor serves: the Pipeline protocol transport,
+        /// the test commands and operation handles.
+        /// </summary>
+        internal static readonly string[] EditorCapabilities = Appended(Capabilities,
+            PipelineTransportCapability, PipelineTerminalCapability, TestsCamelCaseCapability,
+            OperationHandleCapability);
+
+        static string[] Appended(string[] first, params string[] rest)
+        {
+            var all = new string[first.Length + rest.Length];
+            first.CopyTo(all, 0);
+            rest.CopyTo(all, first.Length);
+            return all;
+        }
 
         /// <summary>Hook invoked once the listener is accepting requests. No-op by default.</summary>
         protected virtual void ServerStarted()
@@ -394,10 +413,7 @@ namespace Unity.Pipeline
                 // as soon as it starts on the threadpool.
                 m_IsRunning = true;
                 if (m_ServesHttp)
-                {
                     OpenListener();
-                    System.Console.WriteLine($"Start HTTP server: port:{m_Port}");
-                }
 
                 m_StartedAt = DateTime.UtcNow;
                 if (m_ServesHttp && AdvertisesEndpoint)
@@ -429,30 +445,11 @@ namespace Unity.Pipeline
             AddLoopbackPrefixes(m_HttpListener, m_Port);
             m_HttpListener.Start();
 
-            // Start request handling
             _ = Task.Run(HandleRequests);
         }
 
         /// <summary>
-        /// Bind the IPv4 loopback literal, and only that. The prefix host is what picks the socket
-        /// address: Unity's Mono ships HttpListener as managed code over a plain socket, where "+"
-        /// and "*" both resolve to IPAddress.Any — a bind on every interface, with no URL ACL
-        /// behind it — and a hostname is resolved through DNS, falling back to IPAddress.Any when
-        /// resolution fails. An IP literal is the only spelling that cannot widen.
-        ///
-        /// The cost is that clients address the server as 127.0.0.1 and nothing else: a request
-        /// spelling the host any other way is refused. Mono's listener did that itself, by matching
-        /// Host literally against the prefix; CoreCLR's listener on Windows does not, which is why
-        /// <see cref="IsHostAllowed"/> now makes the check explicitly rather than relying on it.
-        ///
-        /// IPv4 only: Mono mis-parses a bracketed "[::1]" host, so the IPv6 loopback cannot be
-        /// served whichever prefix is registered.
-        ///
-        /// The one exception is <see cref="AllowSandboxedBrowserClients"/>: a browser frame dials
-        /// "localhost", and a managed listener refuses that Host unless a matching prefix exists. The
-        /// prefix is registered only when "localhost" resolves to loopback addresses alone, so it
-        /// cannot widen the socket binding. It is never registered over http.sys (see
-        /// <see cref="ListenerMatchesHostAgainstPrefixes"/>).
+        /// Binds only the IPv4 loopback literal: under Mono, "+", "*" or a hostname can bind every interface.
         /// </summary>
         private void AddLoopbackPrefixes(HttpListener listener, int port)
         {
@@ -470,7 +467,7 @@ namespace Unity.Pipeline
             if (ResolvesToLoopbackOnly(LocalhostName, LocalhostResolveTimeout))
                 return true;
 
-            Debug.LogWarning($"Pipeline: '{LocalhostName}' did not resolve to the loopback only, so browser "
+            PipelineLog.Warning($"'{LocalhostName}' did not resolve to the loopback only, so browser "
                 + $"clients must address the server as {LoopbackHost}.");
             return false;
         }
@@ -499,7 +496,7 @@ namespace Unity.Pipeline
                     return false;
 
                 var addresses = lookup.Result;
-                return addresses.Length > 0 && addresses.All(IPAddress.IsLoopback);
+                return addresses.Length > 0 && Array.TrueForAll(addresses, IPAddress.IsLoopback);
             }
             catch (Exception)
             {
@@ -553,7 +550,6 @@ namespace Unity.Pipeline
             m_IsRunning = false;
 
             DisarmWatchdog();
-            System.Console.WriteLine("Pipeline Server stopped");
 
             try
             {
@@ -655,11 +651,16 @@ namespace Unity.Pipeline
                 // listening. Re-open the listener in place.
                 m_IsRunning = true;
                 OpenListener();
-                Debug.Log($"Pipeline watchdog re-opened HTTP listener on port {m_Port}");
+                m_LastWatchdogError = null;
+                PipelineLogFile.Write($"Watchdog re-opened the HTTP listener on port {m_Port}");
             }
             catch (Exception ex)
             {
-                Debug.LogWarning($"Pipeline watchdog failed to re-open listener on port {m_Port}: {ex.Message}");
+                // Retried every interval: log a failure once until it changes or the listener recovers.
+                if (ex.Message == m_LastWatchdogError)
+                    return;
+                m_LastWatchdogError = ex.Message;
+                PipelineLog.Warning($"The watchdog failed to re-open the HTTP listener on port {m_Port}: {ex.Message}");
             }
         }
 
@@ -673,13 +674,8 @@ namespace Unity.Pipeline
                 try
                 {
                     var context = await m_HttpListener.GetContextAsync();
-                    // Process detached so the accept loop keeps serving while a long command
-                    // holds its /api/exec connection open. Without this, ANY in-flight exec
-                    // blocked every other request — including /api/status probes and the
-                    // /api/progress polls that exist precisely for that situation (CLI-488;
-                    // the "editor is unresponsive until the command finishes" report in
-                    // CLI-335). Command execution itself stays strictly serialized via
-                    // the command queue, so exec ordering semantics are unchanged.
+                    // Detached so a long /api/exec cannot block /api/status or /api/progress; the queue
+                    // still serializes execution.
                     _ = ProcessRequestDetached(context);
                 }
                 catch (ObjectDisposedException)
@@ -694,7 +690,7 @@ namespace Unity.Pipeline
                 }
                 catch (Exception ex)
                 {
-                    Debug.LogError(ex);
+                    PipelineLog.Error($"The HTTP listener's accept loop failed: {ex}");
                 }
             }
             m_IsRunning = false;
@@ -732,12 +728,12 @@ namespace Unity.Pipeline
                 // discoverable if it starts happening far more than a stop-time race would explain,
                 // but won't fail whichever test happens to be running when this task resumes.
                 // Guarding on m_IsRunning keeps a genuine ObjectDisposedException/HttpListenerException
-                // from a command handler mid-execution (not a shutdown) loud, as Debug.LogError below.
-                Debug.Log($"Pipeline: request handling ended by server shutdown: {ex.GetType().Name}: {ex.Message}");
+                // from a command handler mid-execution (not a shutdown) loud, as the error below.
+                PipelineLogFile.Write($"Request handling ended by server shutdown: {ex.GetType().Name}: {ex.Message}");
             }
             catch (Exception ex)
             {
-                Debug.LogError(ex);
+                PipelineLog.Error($"Handling an HTTP request failed: {ex}");
             }
         }
 
@@ -866,8 +862,7 @@ namespace Unity.Pipeline
             catch (Exception e)
             {
                 // A silent 500 leaves the client with nothing to go on; name the request and the fault.
-                Debug.LogError($"Pipeline: unhandled error serving {request.HttpMethod} "
-                    + $"{request.Url?.AbsolutePath}: {e}");
+                PipelineLog.Error($"Unhandled error serving {request.HttpMethod} {request.Url?.AbsolutePath}: {e}");
 
                 // Ensure response is always closed
                 try
@@ -883,32 +878,8 @@ namespace Unity.Pipeline
         }
 
         /// <summary>
-        /// Validate the request's bearer token against this server's token.
-        /// </summary>
-        /// <summary>
-        /// Whether the request's Host header names this server's own endpoint — <c>127.0.0.1</c> on
-        /// the port it listens on — and nothing else.
-        ///
-        /// Until Unity 7 this was enforced for us, by accident: Unity's Mono ships HttpListener as
-        /// managed code that matches a request's Host <em>literally</em> against each registered
-        /// prefix, and the only prefix registered is the IPv4 loopback literal, so the listener
-        /// answered 400 to anything else before our code ever saw it. Under CoreCLR that no longer
-        /// holds everywhere: on Windows, "Host: localhost" reached this handler and was served (the
-        /// 7000.0 win10 job got a 200). The check is therefore ours to make, which is better
-        /// regardless: a wrong Host is refused on every runtime, and the rule is stated in one place
-        /// rather than inherited from an implementation detail.
-        ///
-        /// It is not the only layer. The managed listener CoreCLR uses on macOS and Linux still turns
-        /// away a Host that matches no prefix before this runs, with a 404 rather than this 400. So
-        /// the code a refused client sees varies by platform, but the refusal does not.
-        ///
-        /// Strict on purpose. Everything in this package addresses a server through
-        /// <see cref="BaseUrlFor"/>, so the one spelling that has to work is the one it produces;
-        /// admitting "localhost" as well would widen the surface for no caller's benefit. The one
-        /// caller that needs it is a sandboxed browser frame, so "localhost" is accepted only with
-        /// <see cref="AllowSandboxedBrowserClients"/> on and an Origin of "null". A rebinding
-        /// request still names the attacker's domain, so this admits nothing the Origin gate
-        /// would not.
+        /// Whether the Host header is exactly 127.0.0.1 on this port; CoreCLR on Windows does not enforce it.
+        /// "localhost" is accepted only with AllowSandboxedBrowserClients and an Origin of "null".
         /// </summary>
         private bool IsHostAllowed(HttpListenerRequest request)
         {
@@ -1012,18 +983,7 @@ namespace Unity.Pipeline
             return false;
         }
 
-        /// <summary>
-        /// Serialize <paramref name="payload"/> and send it as the JSON body. Null fields are
-        /// INCLUDED by default — on /api/job and /api/progress every field is payload (there is
-        /// no envelope/payload split like /api/exec's), and an absent key is indistinguishable
-        /// from a nonexistent or misspelled one. Callers pass <paramref name="omitNulls"/> from
-        /// the endpoint's <c>omit_nulls</c> query parameter (see <see cref="ParseOmitNulls"/>)
-        /// to opt out (AUTHAPI-21).
-        /// Shares <see cref="SendStatusResponse"/>'s write guard: a failure while writing
-        /// (e.g. the client disconnected mid-response) is swallowed here instead of propagating
-        /// into the caller's own catch block, which would otherwise attempt a second response on
-        /// the now-dead connection.
-        /// </summary>
+        /// <summary>Sends the payload as JSON, nulls included unless omitNulls; a failed write is swallowed.</summary>
         private async Task SendJsonResponse(HttpListenerResponse response, int statusCode, object payload, bool omitNulls = false)
         {
             try
@@ -1070,7 +1030,7 @@ namespace Unity.Pipeline
             }
             catch (Exception ex)
             {
-                Debug.LogError($"HandleStatusRequest failed: {ex.Message}");
+                PipelineLog.Warning($"/api/status failed: {ex}");
                 await SendErrorResponse(response, "Status Error", $"Failed to get status: {ex.Message}");
             }
         }
@@ -1085,7 +1045,6 @@ namespace Unity.Pipeline
             {
                 var editorStatus = await GetEditorStatus();
 
-                // Update with server-specific information
                 UpdateStatusWithServerInfo(editorStatus);
 
                 var json = JsonConvert.SerializeObject(editorStatus, Formatting.Indented);
@@ -1102,10 +1061,7 @@ namespace Unity.Pipeline
             catch (Exception ex)
             {
                 var errorMessage = !string.IsNullOrEmpty(ex.Message) ? ex.Message : "[EMPTY EXCEPTION MESSAGE]";
-                Debug.LogError($"HandleEditorStatusRequest failed:");
-                Debug.LogError($"  Exception Type: {ex.GetType().FullName}");
-                Debug.LogError($"  Message: '{errorMessage}'");
-                Debug.LogError($"  Full Exception: {ex}");
+                PipelineLog.Warning($"/api/editor/status failed: {ex}");
 
                 await SendErrorResponse(response, "Editor Status Error", $"Failed to get editor status: {errorMessage}");
             }
@@ -1144,9 +1100,8 @@ namespace Unity.Pipeline
             }
             catch (Exception ex)
             {
-                Debug.LogError($"Failed to handle /api/commands request: {ex.Message}");
+                PipelineLog.Warning($"/api/commands failed: {ex}");
 
-                // Return error response
                 response.StatusCode = 500;
                 response.ContentType = "application/json";
 
@@ -1238,7 +1193,7 @@ namespace Unity.Pipeline
             if ((tagIndex || groupIndex) && sortByPackage)
             {
                 var kind = tagIndex ? "tag" : "group";
-                throw new ArgumentException($"detail={kind}s cannot be combined with sort=package. A {kind} is not owned by a "
+                throw new ArgumentException($"detail={detail} cannot be combined with sort={sort}. A {kind} is not owned by a "
                     + "package; use sort=name, or sort=package with detail=compact or detail=full.");
             }
 
@@ -1266,23 +1221,24 @@ namespace Unity.Pipeline
             var group = option("group");
             var includeTests = string.Equals(option("include_tests"), "true", StringComparison.OrdinalIgnoreCase);
 
-            var filtered = CommandRegistry.DiscoverCommands()
-                .Where(c => (includeTests || !IsTestCommand(c))
-                    && MatchesQuery(c, query) && MatchesTagSubtree(c, tag) && MatchesGroupSubtree(c, group));
+            var filtered = new List<CommandInfo>();
+            foreach (var c in CommandRegistry.DiscoverCommands())
+            {
+                if ((includeTests || !IsTestCommand(c))
+                    && MatchesQuery(c, query) && MatchesTagSubtree(c, tag) && MatchesGroupSubtree(c, group))
+                    filtered.Add(c);
+            }
             // The tag index is a different projection of the same filtered set: one row per
             // distinct tag, so pagination and sorting apply to TAGS rather than to commands.
             if (tagIndex)
-                return BuildTagIndex(filtered.ToList(), descending, offset, limit, server);
+                return BuildTagIndex(filtered, descending, offset, limit, server);
             if (groupIndex)
-                return BuildGroupIndex(filtered.ToList(), group, descending, offset, limit, server);
+                return BuildGroupIndex(filtered, group, descending, offset, limit, server);
 
-            var matching = SortCommands(filtered, sortByPackage, descending).ToList();
+            var matching = SortCommands(filtered, sortByPackage, descending);
 
             // Paginate the flat, sorted list before any grouping so pages are deterministic.
-            IEnumerable<CommandInfo> window = matching.Skip(offset);
-            if (limit.HasValue)
-                window = window.Take(limit.Value);
-            var page = window.ToList();
+            var page = Page(matching, offset, limit);
 
             Func<CommandInfo, object> project = c =>
                 fullDetail ? BuildFullCommandResponse(c) : BuildCompactCommandResponse(c);
@@ -1295,7 +1251,7 @@ namespace Unity.Pipeline
             else if (groupByGroup)
                 responseData["groups"] = BuildGroupTree(page, project);
             else
-                responseData["commands"] = page.Select(project).ToList();
+                responseData["commands"] = page.ConvertAll(c => project(c));
             responseData["count"] = page.Count;
             responseData["total"] = matching.Count;
             responseData["offset"] = offset;
@@ -1368,25 +1324,19 @@ namespace Unity.Pipeline
                 }
             }
 
-            IEnumerable<string> ordered = distinct;
+            var allTags = new List<string>(distinct);
             if (descending)
-                ordered = ordered.Reverse();
-            var allTags = ordered.ToList();
+                allTags.Reverse();
 
-            IEnumerable<string> window = allTags.Skip(offset);
-            if (limit.HasValue)
-                window = window.Take(limit.Value);
-            var page = window.ToList();
+            var page = Page(allTags, offset, limit);
 
             var responseData = new Dictionary<string, object>
             {
-                ["tags"] = page
-                    .Select(tag => new
-                    {
-                        tag,
-                        count = commands.Count(c => MatchesTagSubtree(c, tag))
-                    })
-                    .ToList(),
+                ["tags"] = page.ConvertAll(tag => new
+                {
+                    tag,
+                    count = CountMatching(commands, tag, MatchesTagSubtree)
+                }),
                 ["count"] = page.Count,
                 ["total"] = allTags.Count,
                 ["offset"] = offset,
@@ -1418,25 +1368,19 @@ namespace Unity.Pipeline
                 }
             }
 
-            IEnumerable<string> ordered = distinct;
+            var allGroups = new List<string>(distinct);
             if (descending)
-                ordered = ordered.Reverse();
-            var allGroups = ordered.ToList();
+                allGroups.Reverse();
 
-            IEnumerable<string> window = allGroups.Skip(offset);
-            if (limit.HasValue)
-                window = window.Take(limit.Value);
-            var page = window.ToList();
+            var page = Page(allGroups, offset, limit);
 
             var responseData = new Dictionary<string, object>
             {
-                ["groups"] = page
-                    .Select(group => new
-                    {
-                        group,
-                        count = commands.Count(c => MatchesGroupSubtree(c, group))
-                    })
-                    .ToList(),
+                ["groups"] = page.ConvertAll(group => new
+                {
+                    group,
+                    count = CountMatching(commands, group, MatchesGroupSubtree)
+                }),
                 ["count"] = page.Count,
                 ["total"] = allGroups.Count,
                 ["offset"] = offset,
@@ -1447,12 +1391,72 @@ namespace Unity.Pipeline
             return responseData;
         }
 
+        /// <summary>The items of <paramref name="all"/> from <paramref name="offset"/> on, at most <paramref name="limit"/> of them.</summary>
+        private static List<T> Page<T>(List<T> all, int offset, int? limit)
+        {
+            var start = Math.Min(offset, all.Count);
+            var count = all.Count - start;
+            if (limit.HasValue && limit.Value < count)
+                count = limit.Value;
+            return all.GetRange(start, count);
+        }
+
+        private static int CountMatching(List<CommandInfo> commands, string key, Func<CommandInfo, string, bool> matches)
+        {
+            var count = 0;
+            foreach (var command in commands)
+            {
+                if (matches(command, key))
+                    count++;
+            }
+            return count;
+        }
+
+        /// <summary>Sorts <paramref name="items"/> in place, keeping the original order of items that compare equal.</summary>
+        private static void StableSort<T>(List<T> items, Comparison<T> comparison)
+        {
+            var indexed = new KeyValuePair<int, T>[items.Count];
+            for (var i = 0; i < indexed.Length; i++)
+                indexed[i] = new KeyValuePair<int, T>(i, items[i]);
+            Array.Sort(indexed, (a, b) =>
+            {
+                var result = comparison(a.Value, b.Value);
+                return result != 0 ? result : a.Key.CompareTo(b.Key);
+            });
+            for (var i = 0; i < indexed.Length; i++)
+                items[i] = indexed[i].Value;
+        }
+
+        private static List<CommandInfo> SortedByFullName(IEnumerable<CommandInfo> commands)
+        {
+            var sorted = new List<CommandInfo>(commands);
+            StableSort(sorted, (a, b) => string.CompareOrdinal(a.FullName, b.FullName));
+            return sorted;
+        }
+
+        private static List<string> SortedOrdinal(IEnumerable<string> values)
+        {
+            var sorted = new List<string>(values);
+            sorted.Sort(StringComparer.Ordinal);
+            return sorted;
+        }
+
+        private static bool AnyTagContains(CommandInfo command, string text)
+        {
+            foreach (var tag in command.Tags)
+            {
+                if (tag.IndexOf(text, StringComparison.OrdinalIgnoreCase) >= 0)
+                    return true;
+            }
+            return false;
+        }
+
         /// <summary>
         /// Build the lightweight index entry for a single command (detail=compact).
         /// </summary>
         private static object BuildCompactCommandResponse(CommandInfo command)
         {
-            return WithEffectHints(JObject.FromObject(new
+            return WithReloadHint(WithEffectHints(JObject.FromObject(new
             {
                 command = command.FullName,
                 name = command.Name,
@@ -1460,7 +1464,7 @@ namespace Unity.Pipeline
                 description = command.Description,
                 tags = command.Tags,
                 package = command.Package
-            }), command.Effect);
+            }), command.Effect), command);
         }
 
         /// <summary>
@@ -1498,6 +1502,17 @@ namespace Unity.Pipeline
         }
 
         /// <summary>
+        /// Adds <c>mayReloadDomain: true</c> to the catalog entry of a command that can start a
+        /// domain reload after it replies. Other entries carry no field.
+        /// </summary>
+        static JObject WithReloadHint(JObject entry, CommandInfo command)
+        {
+            if (command.MayReloadDomain)
+                entry["mayReloadDomain"] = true;
+            return entry;
+        }
+
+        /// <summary>
         /// Build the complete JSON response object for a single command (detail=full).
         /// </summary>
         private static object BuildFullCommandResponse(CommandInfo command)
@@ -1518,6 +1533,18 @@ namespace Unity.Pipeline
         /// </summary>
         private static JObject BuildCommandEntry(CommandInfo command)
         {
+            var parameters = new List<object>(command.Parameters.Count);
+            foreach (var p in command.Parameters)
+            {
+                parameters.Add(new
+                {
+                    name = p.Name,
+                    description = p.Description,
+                    type = p.ParameterType.Name,
+                    required = p.Required,
+                    defaultValue = p.DefaultValue
+                });
+            }
             var entry = JObject.FromObject(new
             {
                 command = command.FullName,
@@ -1527,16 +1554,9 @@ namespace Unity.Pipeline
                 tags = command.Tags,
                 package = command.Package,
                 mainThreadRequired = command.MainThreadRequired,
-                parameters = command.Parameters.Select(p => new
-                {
-                    name = p.Name,
-                    description = p.Description,
-                    type = p.ParameterType.Name,
-                    required = p.Required,
-                    defaultValue = p.DefaultValue
-                }).ToList()
+                parameters
             });
-            return WithEffectHints(entry, command.Effect);
+            return WithReloadHint(WithEffectHints(entry, command.Effect), command);
         }
 
         /// <summary>
@@ -1635,7 +1655,9 @@ namespace Unity.Pipeline
                         parts.Add($"--{problem.Name} is already set by an explicit flag, so there is no slot for '{problem.Token}'.");
                         break;
                     case ArgProblemKind.TypeMismatch:
-                        parts.Add($"--{problem.Name} expects {problem.ExpectedType}, but got '{problem.Token}'.{DescribeValidValues(command, problem.Name)}");
+                        parts.Add(problem.Detail != null
+                            ? $"--{problem.Name}: {problem.Detail}"
+                            : $"--{problem.Name} expects {problem.ExpectedType}, but got '{problem.Token}'.{DescribeValidValues(command, problem.Name)}");
                         break;
                     default:
                         parts.Add($"{problem.Kind}: {problem.Token ?? problem.Name}");
@@ -1651,7 +1673,10 @@ namespace Unity.Pipeline
         {
             if (command.Parameters.Count == 0)
                 return "(none)";
-            return string.Join(", ", command.Parameters.Select(p => prefix + p.Name));
+            var names = new string[command.Parameters.Count];
+            for (var i = 0; i < names.Length; i++)
+                names[i] = prefix + command.Parameters[i].Name;
+            return string.Join(", ", names);
         }
 
         /// <summary>
@@ -1676,20 +1701,22 @@ namespace Unity.Pipeline
         /// Order the filtered command list: by full name, or by originating package with full name as
         /// tiebreak. Both keys follow the requested direction.
         /// </summary>
-        private static IEnumerable<CommandInfo> SortCommands(IEnumerable<CommandInfo> commands, bool byPackage, bool descending)
+        private static List<CommandInfo> SortCommands(List<CommandInfo> commands, bool byPackage, bool descending)
         {
-            if (byPackage)
+            int Ascending(CommandInfo a, CommandInfo b)
             {
-                var byPkg = descending
-                    ? commands.OrderByDescending(c => c.Package ?? string.Empty, StringComparer.Ordinal)
-                    : commands.OrderBy(c => c.Package ?? string.Empty, StringComparer.Ordinal);
-                return descending
-                    ? byPkg.ThenByDescending(c => c.FullName, StringComparer.Ordinal)
-                    : byPkg.ThenBy(c => c.FullName, StringComparer.Ordinal);
+                var result = byPackage
+                    ? string.CompareOrdinal(a.Package ?? string.Empty, b.Package ?? string.Empty)
+                    : 0;
+                return result != 0 ? result : string.CompareOrdinal(a.FullName, b.FullName);
             }
-            return descending
-                ? commands.OrderByDescending(c => c.FullName, StringComparer.Ordinal)
-                : commands.OrderBy(c => c.FullName, StringComparer.Ordinal);
+
+            var sorted = new List<CommandInfo>(commands);
+            if (descending)
+                StableSort(sorted, (a, b) => Ascending(b, a));
+            else
+                StableSort(sorted, Ascending);
+            return sorted;
         }
 
         /// <summary>
@@ -1702,7 +1729,7 @@ namespace Unity.Pipeline
                 return true;
             return command.FullName.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0
                 || command.Description.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0
-                || command.Tags.Any(t => t.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0);
+                || AnyTagContains(command, query);
         }
 
         /// <summary>
@@ -1741,16 +1768,33 @@ namespace Unity.Pipeline
         /// </summary>
         private static List<object> BuildPackageGroups(List<CommandInfo> commands, Func<CommandInfo, object> project)
         {
-            return commands
-                .GroupBy(c => c.Package ?? string.Empty)
-                .OrderBy(g => g.Key, StringComparer.Ordinal)
-                .Select(g => (object)new
+            var byPackage = new Dictionary<string, List<CommandInfo>>();
+            var packages = new List<string>();
+            foreach (var command in commands)
+            {
+                var package = command.Package ?? string.Empty;
+                if (!byPackage.TryGetValue(package, out var members))
                 {
-                    package = g.Key,
-                    count = g.Count(),
-                    commands = g.Select(project).ToList()
-                })
-                .ToList();
+                    members = new List<CommandInfo>();
+                    byPackage[package] = members;
+                    packages.Add(package);
+                }
+                members.Add(command);
+            }
+            packages.Sort(StringComparer.Ordinal);
+
+            var groups = new List<object>(packages.Count);
+            foreach (var package in packages)
+            {
+                var members = byPackage[package];
+                groups.Add(new
+                {
+                    package,
+                    count = members.Count,
+                    commands = members.ConvertAll(c => project(c))
+                });
+            }
+            return groups;
         }
 
         /// <summary>
@@ -1788,9 +1832,10 @@ namespace Unity.Pipeline
                     node.Commands.Add(command);
                 }
             }
-            return root.Children
-                .Select(kv => ToTagGroup(kv.Key, kv.Value, project))
-                .ToList();
+            var groups = new List<object>(root.Children.Count);
+            foreach (var kv in root.Children)
+                groups.Add(ToTagGroup(kv.Key, kv.Value, project));
+            return groups;
         }
 
         /// <summary>
@@ -1811,21 +1856,24 @@ namespace Unity.Pipeline
                 }
                 node.Commands.Add(command);
             }
-            return root.Children
-                .Select(kv => ToGroupNode(kv.Key, kv.Value, project))
-                .ToList();
+            var groups = new List<object>(root.Children.Count);
+            foreach (var kv in root.Children)
+                groups.Add(ToGroupNode(kv.Key, kv.Value, project));
+            return groups;
         }
 
         private static object ToGroupNode(string path, TagTreeNode node, Func<CommandInfo, object> project)
         {
+            var commands = node.Commands.ConvertAll(c => project(c));
+            var children = new List<object>(node.Children.Count);
+            foreach (var kv in node.Children)
+                children.Add(ToGroupNode(path.Length == 0 ? kv.Key : path + "." + kv.Key, kv.Value, project));
             return new
             {
                 group = path,
                 count = SubtreeCommandCount(node),
-                commands = node.Commands.Select(project).ToList(),
-                children = node.Children
-                    .Select(kv => ToGroupNode(path.Length == 0 ? kv.Key : path + "." + kv.Key, kv.Value, project))
-                    .ToList()
+                commands,
+                children
             };
         }
 
@@ -1841,20 +1889,25 @@ namespace Unity.Pipeline
 
         private static object ToTagGroup(string path, TagTreeNode node, Func<CommandInfo, object> project)
         {
+            var commands = node.Commands.ConvertAll(c => project(c));
+            var children = new List<object>(node.Children.Count);
+            foreach (var kv in node.Children)
+                children.Add(ToTagGroup(path.Length == 0 ? kv.Key : path + "/" + kv.Key, kv.Value, project));
             return new
             {
                 tag = path,
                 count = SubtreeCommandCount(node),
-                commands = node.Commands.Select(project).ToList(),
-                children = node.Children
-                    .Select(kv => ToTagGroup(path.Length == 0 ? kv.Key : path + "/" + kv.Key, kv.Value, project))
-                    .ToList()
+                commands,
+                children
             };
         }
 
         private static int SubtreeCommandCount(TagTreeNode node)
         {
-            return node.Commands.Count + node.Children.Values.Sum(SubtreeCommandCount);
+            var count = node.Commands.Count;
+            foreach (var child in node.Children.Values)
+                count += SubtreeCommandCount(child);
+            return count;
         }
 
         /// <summary>
@@ -1903,7 +1956,7 @@ namespace Unity.Pipeline
             }
             catch (Exception ex)
             {
-                Debug.LogError($"HandleTestStatusRequest failed: {ex.Message}");
+                PipelineLog.Warning($"The test status request failed: {ex}");
                 await SendErrorResponse(response, "Test Status Error", $"Failed to get test status: {ex.Message}");
             }
         }
@@ -1940,10 +1993,13 @@ namespace Unity.Pipeline
         private void PruneJobs()
         {
             var now = DateTime.UtcNow;
-            var ended = m_Jobs.Values
-                .Where(job => job.Execution.State == CommandExecutionState.Ended)
-                .OrderBy(job => job.Execution.EndedAt)
-                .ToList();
+            var ended = new List<Job>();
+            foreach (var job in m_Jobs.Values)
+            {
+                if (job.Execution.State == CommandExecutionState.Ended)
+                    ended.Add(job);
+            }
+            StableSort(ended, (a, b) => Nullable.Compare(a.Execution.EndedAt, b.Execution.EndedAt));
 
             var excess = ended.Count - MaxRetainedEndedJobs;
             for (var i = 0; i < ended.Count; i++)
@@ -2111,7 +2167,7 @@ namespace Unity.Pipeline
             }
 
             var failed = code == ProtocolExitCode.TimedOut
-                ? CommandExecutionResponse.CmdTimeout(cmd, details)
+                ? TimeoutResponse(cmd, details)
                 : CommandExecutionResponse.CmdFailure(cmd, FailureCategory(code),
                     details ?? (code == ProtocolExitCode.Cancelled ? "The command was cancelled before it ended." : null));
             if (returned != null)
@@ -2131,10 +2187,7 @@ namespace Unity.Pipeline
             return string.IsNullOrEmpty(text) ? null : text;
         }
 
-        /// <summary>
-        /// Handle GET /api/job?id=… — a detached job's state, progress, and (once terminal)
-        /// its retained result (CLI-335 poll/reattach). Served on the listener thread.
-        /// </summary>
+        /// <summary>Handles GET /api/job?id=… on the listener thread.</summary>
         private async Task HandleJobStatusRequest(HttpListenerRequest request, HttpListenerResponse response)
         {
             try
@@ -2156,16 +2209,12 @@ namespace Unity.Pipeline
             }
             catch (Exception ex)
             {
-                Debug.LogError($"HandleJobStatusRequest failed: {ex.Message}");
+                PipelineLog.Warning($"The job status request failed: {ex}");
                 await SendErrorResponse(response, "Job Status Error", $"Failed to get job status: {ex.Message}");
             }
         }
 
-        /// <summary>
-        /// Handle POST /api/job/cancel — request cancellation of a detached job (CLI-335).
-        /// A queued job never starts; a running job gets the cooperative
-        /// PipelineCancellation flag (synchronous code cannot be aborted from outside).
-        /// </summary>
+        /// <summary>Handles POST /api/job/cancel; a running job only gets the cooperative cancellation flag.</summary>
         private async Task HandleJobCancelRequest(HttpListenerRequest request, HttpListenerResponse response)
         {
             try
@@ -2228,24 +2277,12 @@ namespace Unity.Pipeline
             }
             catch (Exception ex)
             {
-                Debug.LogError($"HandleJobCancelRequest failed: {ex.Message}");
+                PipelineLog.Warning($"The job cancel request failed: {ex}");
                 await SendErrorResponse(response, "Job Cancel Error", $"Failed to cancel job: {ex.Message}");
             }
         }
 
-        /// <summary>
-        /// Handle /api/progress endpoint — the currently executing command's task progress
-        /// (CLI-488): the server side of the CLI's terminal progress bars, the pipeline
-        /// equivalent of EditorUtility.DisplayProgressBar.
-        ///
-        /// Served entirely on the listener thread from CliProgress's lock-protected snapshot —
-        /// never marshaled to the main thread — so it stays responsive while a long synchronous
-        /// command has the main thread blocked (exactly when progress matters most).
-        ///
-        /// Contract (all progress fields optional; pct is 0–1; an idle server returns
-        /// <c>{"active":false,"progress":null}</c>):
-        /// <code>{"active":true,"progress":{"title":"…","info":"…","current":42,"total":100,"pct":0.42}}</code>
-        /// </summary>
+        /// <summary>Handles /api/progress on the listener thread, so it answers while the main thread is blocked.</summary>
         private async Task HandleProgressRequest(HttpListenerRequest request, HttpListenerResponse response)
         {
             try
@@ -2265,7 +2302,7 @@ namespace Unity.Pipeline
             }
             catch (Exception ex)
             {
-                Debug.LogError($"HandleProgressRequest failed: {ex.Message}");
+                PipelineLog.Warning($"The progress request failed: {ex}");
                 await SendErrorResponse(response, "Progress Error", $"Failed to get progress: {ex.Message}");
             }
         }
@@ -2293,12 +2330,12 @@ namespace Unity.Pipeline
                 await SendJsonResponse(response, 200, new
                 {
                     active = dialogs.Count > 0,
-                    dialogs = dialogs.Select(BuildDialogPayload).ToList()
+                    dialogs = DialogPayloads(dialogs)
                 });
             }
             catch (Exception ex)
             {
-                Debug.LogError($"HandleDialogRequest failed: {ex.Message}");
+                PipelineLog.Warning($"The dialog request failed: {ex}");
                 await SendErrorResponse(response, "Dialog Error", $"Failed to get dialog state: {ex.Message}");
             }
         }
@@ -2319,6 +2356,14 @@ namespace Unity.Pipeline
             dismissedAt = info.DismissedAtUtc
         };
 
+        static List<object> DialogPayloads(IReadOnlyList<DialogInfo> dialogs)
+        {
+            var payloads = new List<object>(dialogs.Count);
+            foreach (var dialog in dialogs)
+                payloads.Add(BuildDialogPayload(dialog));
+            return payloads;
+        }
+
         /// <summary>Human-readable one-line summary of a dialog for the busy-gate message. Message/Level are null for a ManagedCustomWindow source, so both are omitted when absent.</summary>
         internal static string FormatDialogSummary(DialogInfo info)
         {
@@ -2328,14 +2373,38 @@ namespace Unity.Pipeline
         }
 
         /// <summary>
+        /// The timeout reply for <paramref name="cmd"/>. A modal dialog that is still open is the likely
+        /// reason the command did not finish, so the reply names it and lists it under <c>dialogs</c>.
+        /// </summary>
+        private CommandExecutionResponse TimeoutResponse(string cmd, string details)
+        {
+            var timeout = CommandExecutionResponse.CmdTimeout(cmd, details);
+            var open = Dialogs.CurrentlyOpen;
+            if (open.Count == 0)
+                return timeout;
+
+            // The queue already names the dialog in a timeout it reported itself.
+            var cause = DescribeOpenDialogs(open);
+            if (details == null || !details.StartsWith(cause, StringComparison.Ordinal))
+                timeout.ErrorDetails = string.IsNullOrEmpty(details) ? cause : $"{cause} {details}";
+            timeout.Dialogs = DialogPayloads(open);
+            return timeout;
+        }
+
+        /// <summary>Why commands are held up while the given dialogs are open, or null when none are.</summary>
+        static string DescribeOpenDialogs(List<DialogInfo> open) =>
+            open.Count == 0
+                ? null
+                : "The Editor is waiting for user input: a modal dialog is open (" +
+                  string.Join("; ", open.ConvertAll(FormatDialogSummary)) + "). It can't be answered over the CLI.";
+
+        /// <summary>
         /// Handle /api/exec endpoint - execute CLI commands with parameters.
         /// </summary>
         private async Task HandleExecRequest(HttpListenerRequest request, HttpListenerResponse response)
         {
             var cmd = "";
-            // Stay false for pre-parse failures (413/empty/invalid JSON), which cannot honor the
-            // request's flags; set from the request as soon as it deserializes — before structure
-            // validation, so a verbose request gets a verbose validation failure. (AUTHAPI-21)
+            // Stay false for pre-parse failures, which cannot honor the request's flags.
             var verbose = false;
             var omitNulls = false;
             // Whether the request named its command on a command line (argv/commandLine). Such a
@@ -2400,7 +2469,6 @@ namespace Unity.Pipeline
                     return;
                 }
 
-                // Parse command request
                 try
                 {
                     commandRequest = JsonConvert.DeserializeObject<CommandExecutionRequest>(requestBody);
@@ -2412,9 +2480,7 @@ namespace Unity.Pipeline
                     return;
                 }
 
-                // A body of literal JSON "null" parses without error but deserializes to null —
-                // reject it here so everything below can rely on a non-null request (previously
-                // this slid through the null-conditional validation and NRE'd at the Command read).
+                // Literal JSON "null" deserializes to null without an error.
                 if (commandRequest == null)
                 {
                     await SendExecResponse(response, 400,
@@ -2428,7 +2494,6 @@ namespace Unity.Pipeline
                 omitNulls = commandRequest.OmitNulls;
                 rawForm = commandRequest.IsRawForm;
 
-                // Validate request structure
                 var requestValidationError = commandRequest.Validate();
                 if (!string.IsNullOrEmpty(requestValidationError))
                 {
@@ -2508,10 +2573,13 @@ namespace Unity.Pipeline
                 // for the catches below to answer. A command line goes to it as argv; a structured
                 // request's parameters as their JSON text, bound by name as they are. The
                 // executor's options lead the arguments, asking for what the command returns as
-                // the answer will carry it.
+                // the answer will carry it. They are joined to their value, so a leading true or
+                // false stays the command's.
                 CommandRequest NewRequest(TextWriter output, TextWriter error, params string[] options)
                 {
-                    var arguments = new List<string>(options);
+                    var arguments = new List<string>();
+                    foreach (var option in options)
+                        arguments.Add(option + "=true");
                     if (rawTokens != null)
                         arguments.AddRange(rawTokens.GetRange(1, rawTokens.Count - 1));
                     return new CommandRequest(cmd, arguments, null, output, error)
@@ -2523,10 +2591,6 @@ namespace Unity.Pipeline
                     };
                 }
 
-                // Detached job (CLI-335): reply with a job id immediately and run the command
-                // in the background — the client polls GET /api/job?id=… to reattach and
-                // collect the result after its own HTTP timeout would have expired. The job and
-                // what it writes are kept here for that poll.
                 if (commandRequest.Job)
                 {
                     var job = new Job();
@@ -2619,7 +2683,7 @@ namespace Unity.Pipeline
                 {
                     case ProtocolExitCode.TimedOut:
                         await SendExecResponse(response, 504,
-                            EchoIfRaw(CommandExecutionResponse.CmdTimeout(cmd, details)),
+                            EchoIfRaw(TimeoutResponse(cmd, details)),
                             requestBody, verbose, omitNulls, commandRequest);
                         break;
                     case ProtocolExitCode.InvalidUsage:
@@ -2643,7 +2707,7 @@ namespace Unity.Pipeline
             catch (CommandArgumentsException ex)
             {
                 await SendExecResponse(response, 400,
-                    EchoIfRaw(CommandExecutionResponse.CmdInvalidArgs(ex.Command, ex.Message, ex.Problems.ToList(),
+                    EchoIfRaw(CommandExecutionResponse.CmdInvalidArgs(ex.Command, ex.Message, new List<ArgProblem>(ex.Problems),
                         BuildCommandEntry(ex.CommandInfo))),
                     requestBody, verbose, omitNulls, commandRequest);
             }
@@ -2662,13 +2726,10 @@ namespace Unity.Pipeline
                     return;
                 }
 
-                // A 503 with a retryable envelope, distinguishable from a genuine command failure
-                // (AUTHAPI-35). The busy reply follows the request's reply-shape flags like every
-                // other branch (AUTHAPI-21 x AUTHAPI-35).
                 var busyResponse = EchoIfRaw(CommandExecutionResponse.CmdBusy(ex.Command, ex.Message,
                     ex.Reason == CommandUnavailableReason.BlockedByDialog ? "blocked_by_dialog" : "settling"));
                 if (ex.Dialogs.Count > 0)
-                    busyResponse.Dialogs = ex.Dialogs.Select(BuildDialogPayload).ToList();
+                    busyResponse.Dialogs = DialogPayloads(ex.Dialogs);
                 await SendExecResponse(response, 503, busyResponse, requestBody, verbose, omitNulls, commandRequest);
             }
             catch (TooManyCommandsException ex)
@@ -2692,11 +2753,11 @@ namespace Unity.Pipeline
                 // form the caller typed: for `<group> <name>` that is both tokens, not just the
                 // group.
                 await SendExecResponse(response, 400,
-                    EchoIfRaw(CommandExecutionResponse.CmdFailure(ex.CommandName ?? cmd, "Command Not Found", ex.Message)), requestBody, verbose, omitNulls, commandRequest);
+                    EchoIfRaw(CommandExecutionResponse.CmdNotFound(ex.CommandName ?? cmd, ex.Message, ex.Details)), requestBody, verbose, omitNulls, commandRequest);
             }
             catch (Exception ex)
             {
-                Debug.LogError($"Failed to handle /api/exec request: {ex.Message}");
+                PipelineLog.Warning($"/api/exec failed: {ex}");
                 await SendExecResponse(response, 400,
                     EchoIfRaw(CommandExecutionResponse.CmdFailure(cmd, "Internal Server Error", ex.Message)), requestBody, verbose, omitNulls, commandRequest);
             }
@@ -2775,9 +2836,6 @@ namespace Unity.Pipeline
         {
             response.StatusCode = statusCode;
             response.ContentType = "application/json";
-            // Lean, compact serialization by default; the request's `verbose` flag opts into the
-            // full envelope and `omitNulls` drops payload nulls. Single contract shared with the
-            // byte-size regression test. (AUTHAPI-21)
             var json = ExecResponseSerializer.Serialize(body, verbose, omitNulls);
             var buffer = Encoding.UTF8.GetBytes(json);
             response.ContentLength64 = buffer.Length;
@@ -2789,9 +2847,8 @@ namespace Unity.Pipeline
         }
 
         /// <summary>
-        /// Hook invoked once per finished /api/exec interaction: the Editor server writes the
-        /// transaction log here. No-op by default. The executor reports each command that ran,
-        /// a detached job's included, once it ends.
+        /// Hook invoked once per finished /api/exec interaction. No-op by default. The executor
+        /// reports each command that ran, a detached job's included, once it ends.
         ///
         /// Runs on the background HTTP thread, so an implementation must either stick to
         /// thread-safe work or marshal to the main thread itself. It must also never throw —
@@ -2801,35 +2858,16 @@ namespace Unity.Pipeline
         internal virtual void OnCommandDone(in CommandExecutionInfo info) { }
 
         /// <summary>
-        /// Convert a single JSON parameter token to the command's parameter type.
-        ///
-        /// Agents and the CLI frequently pass structured parameters (e.g. <c>float[]</c> position,
-        /// <c>JObject</c> properties) as a JSON-ENCODED STRING — e.g. position <c>"[0,0,0]"</c> or
-        /// properties <c>"{\"m_Mass\":0.17}"</c>. Newtonsoft's <c>JValue(string).ToObject(float[])</c>
-        /// (and likewise for <c>JObject</c>) returns null, so the parameter silently drops out:
-        /// set_transform applies nothing and set_component_properties fails Required-parameter
-        /// validation (CLI-219 / CLI-220). To fix this generally — without special-casing any command —
-        /// when the token is a string but the target type is NOT string AND the trimmed string starts
-        /// with '{' or '[', we re-parse it as a JSON document before converting.
-        ///
-        /// The '{'/'[' guard is deliberate and narrow: ordinary string params (and ObjectRef string
-        /// handles like "/Player", "Assets/Foo.prefab", "guid:..." — none of which start with '{'/'[')
-        /// fall straight through to <c>token.ToObject</c>, so the class-level
-        /// <see cref="Unity.Pipeline.Models.ObjectRefConverter"/> and plain-string parameters keep
-        /// working unchanged. A re-parse that fails falls through to the normal conversion path (the
-        /// caller's try/catch then handles any remaining failure).
+        /// Converts a JSON token to the parameter type, re-parsing a string that starts with '{' or '[' as JSON.
+        /// Internal so CommandLineBinder dry-runs the converter the executor uses.
         /// </summary>
-        /// <remarks>
-        /// Internal rather than private so <see cref="CommandLineBinder"/> can DRY-RUN the exact
-        /// converter the executor will use. Binding against a different conversion would let a
-        /// command line pass validation and then fail during execution.
-        /// </remarks>
         internal static object ConvertParameterToken(Newtonsoft.Json.Linq.JToken token, System.Type targetType)
         {
             if (token == null)
                 return null;
 
             if (token.Type == Newtonsoft.Json.Linq.JTokenType.String
+                && !CommandLineBinder.IsDecodedString(token)
                 && targetType != typeof(string)
                 && !targetType.IsPrimitive
                 && !targetType.IsEnum)
@@ -2876,7 +2914,6 @@ namespace Unity.Pipeline
                 var paramInfo = command.Parameters[i];
                 var paramName = paramInfo.Name;
 
-                // Try to get value from JSON parameters
                 object jsonValue = null;
                 if (parametersJson != null && parametersJson.ContainsKey(paramName))
                 {
@@ -3035,39 +3072,202 @@ namespace Unity.Pipeline
         }
 
         /// <summary>
-        /// What a command that matched nothing was looked up by: the name the caller typed (what an
-        /// error shows) and the commands a suggestion may come from. Carries no logging, so a caller
-        /// that must stay quiet (a batch dry run) can build the message itself.
+        /// A request that named no command: what the caller typed and the commands it may have meant,
+        /// each with its description and effect. It never picks one to run in its place: the nearest
+        /// name can be a command with an effect the caller didn't want. Carries no logging, so a
+        /// caller that must stay quiet (a batch dry run) can use it as it is.
         /// </summary>
         internal sealed class RawCommandMiss
         {
             /// <summary>What the caller typed, as <c>group name</c> (<c>editor nope</c>) or a single token, for messages and the reply's <c>command</c> echo.</summary>
             public string TypedName { get; }
 
-            /// <summary>The commands a suggestion or prefix match is drawn from.</summary>
+            /// <summary>The group the name was looked up in: its first word when that is a group; null otherwise.</summary>
+            public string Group { get; }
+
+            /// <summary>Whether several commands have <see cref="TypedName"/> as their name; <see cref="Candidates"/> are then those commands.</summary>
+            public bool IsAmbiguous { get; }
+
+            /// <summary>The commands the caller may have meant: the group's own, then those closest to the typed words.</summary>
             public IReadOnlyList<CommandInfo> Candidates { get; }
 
-            /// <summary>The commands that share <see cref="TypedName"/> as their name, in several groups; empty unless the name is ambiguous.</summary>
-            public IReadOnlyList<CommandInfo> SharingTheName { get; }
+            /// <summary>The groups listed beside the candidates: the group's subgroups, the groups named like a typed word, or every top-level group when nothing matched.</summary>
+            public IReadOnlyList<string> Groups { get; }
+
+            readonly string m_GroupsLabel;
 
             /// <param name="typedName">What the caller typed.</param>
-            /// <param name="candidates">The commands a suggestion is drawn from.</param>
-            /// <param name="named">The commands named <paramref name="typedName"/> (<see cref="CommandIndex.CommandsNamed"/>); two or more make the miss an ambiguous name.</param>
-            public RawCommandMiss(string typedName, IEnumerable<CommandInfo> candidates, IReadOnlyList<CommandInfo> named = null)
+            /// <param name="index">The commands to draw candidates from.</param>
+            public RawCommandMiss(string typedName, CommandIndex index)
             {
-                TypedName = typedName;
-                Candidates = candidates.ToList();
-                SharingTheName = named != null && named.Count > 1 ? named : Array.Empty<CommandInfo>();
+                TypedName = typedName ?? string.Empty;
+                var space = TypedName.IndexOf(' ');
+                var group = space > 0 && index.IsGroup(TypedName.Substring(0, space)) ? TypedName.Substring(0, space) : null;
+                Group = group;
+
+                var named = group == null ? index.CommandsNamed(typedName) : Array.Empty<CommandInfo>();
+                if (named.Count > 1)
+                {
+                    IsAmbiguous = true;
+                    Candidates = SortedByFullName(named);
+                    Groups = Array.Empty<string>();
+                    return;
+                }
+
+                var words = SearchWords(TypedName);
+                // The group's words alone would bring in every command named like the group.
+                var nameWords = group == null ? words : SearchWords(TypedName.Substring(space + 1));
+                var inGroup = group == null
+                    ? new List<CommandInfo>()
+                    : SortedByFullName(index.CommandsIn(group));
+                // A word in a command's name or tags counts double: one in its description alone
+                // is too common ("command", "Editor") to make it a candidate.
+                var related = new List<(CommandInfo command, int score)>();
+                foreach (var c in index.Commands)
+                {
+                    if (inGroup.Contains(c))
+                        continue;
+                    var score = 0;
+                    foreach (var w in words)
+                        score += WordScore(c, w);
+                    if (score >= 2 && nameWords.Exists(w => WordScore(c, w) > 0))
+                        related.Add((c, score));
+                }
+                StableSort(related, (a, b) =>
+                {
+                    var byScore = b.score.CompareTo(a.score);
+                    return byScore != 0 ? byScore : string.CompareOrdinal(a.command.FullName, b.command.FullName);
+                });
+                var candidates = new List<CommandInfo>(inGroup);
+                for (var i = 0; i < related.Count && i < MaxRelatedCommandsListed; i++)
+                    candidates.Add(related[i].command);
+                Candidates = candidates;
+
+                if (group != null)
+                {
+                    Groups = SortedOrdinal(index.SubgroupsOf(group));
+                    m_GroupsLabel = $"Subgroups of {group}:";
+                    return;
+                }
+
+                var similarGroups = new List<string>();
+                foreach (var g in index.Groups)
+                {
+                    if (words.Exists(w => Contains(g, w)))
+                        similarGroups.Add(g);
+                }
+                similarGroups.Sort(StringComparer.Ordinal);
+                Groups = similarGroups;
+                m_GroupsLabel = "Groups with a similar name:";
+                if (Groups.Count == 0 && Candidates.Count == 0)
+                {
+                    Groups = SortedOrdinal(index.SubgroupsOf(null));
+                    m_GroupsLabel = "Groups:";
+                }
             }
 
+            string Head => $"No command named '{TypedName}' is available.";
+
             /// <summary>
-            /// The Command Not Found message for this miss: the commands sharing the name when it is
-            /// ambiguous, else <see cref="CommandNotFoundMessage(string, IEnumerable{string})"/>.
+            /// The Command Not Found message: the candidates, one line each with its effect and
+            /// description, then the groups and how to search.
             /// </summary>
-            public string Message => SharingTheName.Count > 0
-                ? $"No command named '{TypedName}' is available. '{TypedName}' names several commands; run one of: " +
-                  string.Join(", ", SharingTheName.Select(c => c.FullName).OrderBy(n => n, StringComparer.Ordinal)) + "."
-                : CommandNotFoundMessage(TypedName, Candidates.Select(c => c.FullName));
+            public string Message
+            {
+                get
+                {
+                    if (IsAmbiguous)
+                        return $"{Head} '{TypedName}' names several commands; run one of:\n" + CandidateLines(Candidates);
+
+                    var text = new StringBuilder(Head);
+                    var inGroup = new List<CommandInfo>();
+                    var related = new List<CommandInfo>();
+                    foreach (var c in Candidates)
+                    {
+                        if (related.Count == 0 && Group != null && c.Group == Group)
+                            inGroup.Add(c);
+                        else
+                            related.Add(c);
+                    }
+                    if (inGroup.Count > 0)
+                        text.Append("\n\nCommands in ").Append(Group).Append(":\n").Append(CandidateLines(inGroup));
+                    if (related.Count > 0)
+                        text.Append("\n\nRelated commands:\n").Append(CandidateLines(related));
+                    if (Groups.Count > 0)
+                        text.Append("\n\n").Append(m_GroupsLabel).Append(' ').Append(string.Join(", ", Groups)).Append('.');
+                    return text.Append("\n\n").Append(SearchHint).ToString();
+                }
+            }
+
+            /// <summary>The miss as fields: <c>error</c>, <c>group</c>, <c>candidates</c> (<c>name</c>, <c>description</c>, <c>effect</c>) and <c>groups</c>.</summary>
+            public JObject ToJson()
+            {
+                var json = new JObject { ["error"] = Head };
+                if (Group != null)
+                    json["group"] = Group;
+                var candidates = new JArray();
+                foreach (var c in Candidates)
+                {
+                    candidates.Add(new JObject
+                    {
+                        ["name"] = c.FullName,
+                        ["description"] = c.Description,
+                        ["effect"] = EffectName(c.Effect),
+                    });
+                }
+                json["candidates"] = candidates;
+                if (Groups.Count > 0)
+                    json["groups"] = new JArray(Groups);
+                return json;
+            }
+
+            static string CandidateLines(IReadOnlyList<CommandInfo> commands)
+            {
+                int nameWidth = 0, labelWidth = 0;
+                foreach (var c in commands)
+                {
+                    nameWidth = Math.Max(nameWidth, c.FullName.Length);
+                    labelWidth = Math.Max(labelWidth, EffectLabel(c.Effect).Length);
+                }
+                var lines = new string[commands.Count];
+                for (var i = 0; i < lines.Length; i++)
+                {
+                    var c = commands[i];
+                    lines[i] = ("  " + c.FullName.PadRight(nameWidth) + "  " + EffectLabel(c.Effect).PadRight(labelWidth) + "  " + c.Description).TrimEnd();
+                }
+                return string.Join("\n", lines);
+            }
+
+            // Text says only whether a command changes anything: "idempotent" alone reads as safe.
+            static string EffectLabel(CommandEffect effect) =>
+                effect == CommandEffect.ReadOnly ? "[read-only]"
+                : effect == CommandEffect.Unspecified ? "[effect not declared]"
+                : "[changes state]";
+
+            static string EffectName(CommandEffect effect)
+            {
+                var name = effect.ToString();
+                return char.ToLowerInvariant(name[0]) + name.Substring(1);
+            }
+
+            static List<string> SearchWords(string text)
+            {
+                var words = new List<string>();
+                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var w in text.Split(k_WordSeparators, StringSplitOptions.RemoveEmptyEntries))
+                {
+                    if (w.Length >= MinSearchWordLength && seen.Add(w))
+                        words.Add(w);
+                }
+                return words;
+            }
+
+            static int WordScore(CommandInfo command, string word) =>
+                Contains(command.FullName, word) || AnyTagContains(command, word) ? 2
+                : Contains(command.Description, word) ? 1
+                : 0;
+
+            static bool Contains(string text, string word) => text.IndexOf(word, StringComparison.OrdinalIgnoreCase) >= 0;
         }
 
         /// <summary>
@@ -3154,14 +3354,12 @@ namespace Unity.Pipeline
                 return RawCommandResolution.ForCommand(command, 1);
 
             if (!isGroup)
-                return RawCommandResolution.ForMiss(new RawCommandMiss(first, index.Commands, index.CommandsNamed(first)));
+                return RawCommandResolution.ForMiss(new RawCommandMiss(first, index));
 
             if (fullName == null)
                 return RawCommandResolution.ForGroup(first);
 
-            // Suggest from the group's own subtree, so `animation animator` points at the
-            // animation.animator commands.
-            return RawCommandResolution.ForMiss(new RawCommandMiss(fullName, index.CommandsUnder(first)));
+            return RawCommandResolution.ForMiss(new RawCommandMiss(fullName, index));
         }
 
         /// <summary>The error code of a job submission that names a group instead of a command.</summary>
@@ -3173,75 +3371,28 @@ namespace Unity.Pipeline
             return new GroupListing
             {
                 Group = group,
-                Subgroups = index.SubgroupsOf(group).OrderBy(g => g, StringComparer.Ordinal).ToList(),
-                Commands = index.CommandsIn(group)
-                    .OrderBy(c => c.FullName, StringComparer.Ordinal)
-                    .Select(c => new GroupListingCommand { Command = c.FullName, Name = c.Name, Description = c.Description })
-                    .ToList(),
+                Subgroups = SortedOrdinal(index.SubgroupsOf(group)),
+                Commands = SortedByFullName(index.CommandsIn(group))
+                    .ConvertAll(c => new GroupListingCommand { Command = c.FullName, Name = c.Name, Description = c.Description }),
             };
         }
 
-        /// <summary>Log and build the standard Command Not Found error for a miss.</summary>
+        /// <summary>Build the standard Command Not Found error for a miss.</summary>
         internal static CommandNotFoundException CommandNotFound(RawCommandMiss miss)
         {
-            var errorMessage = miss.Message;
-            Debug.LogError($"ExecuteCommandByName: {errorMessage}");
-            return new CommandNotFoundException(miss.TypedName, errorMessage);
+            return new CommandNotFoundException(miss.TypedName, miss.Message, miss.ToJson());
         }
 
-        /// <summary>Most commands a Command Not Found message names before it summarises the rest.</summary>
-        internal const int MaxPrefixMatchesListed = 5;
+        /// <summary>Most commands from outside the typed group a Command Not Found message lists.</summary>
+        internal const int MaxRelatedCommandsListed = 5;
 
-        /// <summary>Where a Command Not Found message with no suggestion sends the caller.</summary>
-        internal const string ListCommandsHint = "Run 'unity command' to list the commands this instance exposes.";
+        /// <summary>Shorter typed words match too much to find a command by.</summary>
+        const int MinSearchWordLength = 3;
 
-        /// <summary>
-        /// The Command Not Found message: the name that missed plus either the command that was
-        /// probably meant (a typo) or, failing that, the commands that start with what was typed
-        /// (a partial name such as <c>editor</c> + <c>sta</c>), capped at <see cref="MaxPrefixMatchesListed"/>.
-        /// When there is neither, it points at <c>unity command</c> (<see cref="ListCommandsHint"/>).
-        /// It deliberately never lists the whole registry — that is hundreds of names, and it
-        /// flooded both the CLI and the Editor console on a single typo (UUM-154017). The full
-        /// catalog is served by /api/commands.
-        ///
-        /// <para>A typo is matched against full names (<c>group name</c>); a prefix is matched in the
-        /// one-word spelling, so a partial name finds its commands whichever separator was typed.
-        /// What the message shows is always the typed name and the full name of every suggested
-        /// command.</para>
-        /// </summary>
-        /// <param name="typedName">What was typed, shown in the message.</param>
-        /// <param name="available">The full name of every candidate.</param>
-        internal static string CommandNotFoundMessage(string typedName, IEnumerable<string> available)
-        {
-            typedName = typedName ?? string.Empty;
-            var candidates = available.ToList();
-            var message = $"No command named '{typedName}' is available.";
-            // With nothing to suggest, point at the listing instead (the hint #130 introduced).
-            var withListingHint = message + " " + ListCommandsHint;
+        static readonly char[] k_WordSeparators = { ' ', '.', '_', '-' };
 
-            var suggestion = CommandLineBinder.SuggestClosestName(typedName, candidates);
-            if (suggestion != null)
-                return $"{message} Did you mean '{suggestion}'?";
-
-            // An empty name is a prefix of everything; listing for it would be the old flood.
-            if (typedName.Length == 0)
-                return withListingHint;
-
-            // Compared in one-word spelling on both sides, so a space and a dot are the same
-            // separator and `animation animator` finds the animation.animator commands.
-            var typedPrefix = typedName.Replace(' ', '.');
-            var prefixMatches = candidates
-                .Where(c => CommandInfo.GetIdFromName(c).StartsWith(typedPrefix, StringComparison.OrdinalIgnoreCase))
-                .OrderBy(c => c, StringComparer.Ordinal)
-                .ToList();
-            if (prefixMatches.Count == 0)
-                return withListingHint;
-
-            var listed = string.Join(", ", prefixMatches.Take(MaxPrefixMatchesListed));
-            var remaining = prefixMatches.Count - MaxPrefixMatchesListed;
-            var more = remaining > 0 ? $", … ({remaining} more)" : string.Empty;
-            return $"{message} Commands starting with '{typedName}': {listed}{more}.";
-        }
+        /// <summary>Where a Command Not Found message sends the caller to look further.</summary>
+        internal const string SearchHint = "Search with 'unity command --query <term>'.";
 
 
         /// <summary>

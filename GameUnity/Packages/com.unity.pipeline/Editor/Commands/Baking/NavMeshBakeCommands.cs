@@ -11,29 +11,12 @@ using UnityEngine;
 using Unity.Scripting.LifecycleManagement;
 #endif
 
-// CLI-215 deliberately targets the built-in legacy UnityEditor.AI.NavMeshBuilder (see class doc). It is
-// [Obsolete] in Unity 6000.x (the modern path is the com.unity.ai.navigation package), but is the
-// intentional v1 baker here, so suppress CS0618 file-wide rather than migrate.
+// UnityEditor.AI.NavMeshBuilder is [Obsolete] in Unity 6 but is the intended v1 baker,
+// so CS0618 is suppressed file-wide.
 #pragma warning disable CS0618
 
 namespace Unity.Pipeline.Editor.Commands.Baking
 {
-    /// <summary>
-    /// CLI-215 Group B — NavMesh bake commands, targeting the <b>built-in legacy</b> baker
-    /// <see cref="UnityEditor.AI.NavMeshBuilder"/> (always available; bakes a single scene NavMesh from
-    /// the Navigation-static geometry of the open scene). Trigger an async build, poll its status,
-    /// cancel it, clear the baked NavMesh, and read/configure the default agent's bake settings.
-    ///
-    /// The newer AI Navigation package (<c>com.unity.ai.navigation</c>, <c>NavMeshSurface</c>
-    /// components) is OUT for v1 — we do NOT add an asmdef reference to it. <c>bake_navmesh_surfaces</c>
-    /// is a guarded stub that probes for the package by reflection and fails, saying whether the package
-    /// is absent (full support is a follow-up).
-    ///
-    /// Async pattern mirrors <see cref="BuildCommand"/> / <see cref="LightingBakeCommands"/>: trigger
-    /// returns immediately, completion is detected by <see cref="NavMeshBuilder.isRunning"/> flipping
-    /// false (polled in <see cref="EditorApplication.update"/>), and in-flight state is held in static
-    /// fields reconciled against a Temp/ status file across domain reloads.
-    /// </summary>
     [InitializeOnLoad]
 #if UNITY_6000_5_OR_NEWER
     [NoAutoStaticsCleanup]
@@ -396,7 +379,7 @@ namespace Unity.Pipeline.Editor.Commands.Baking
             }
             catch (Exception ex)
             {
-                Debug.LogError($"[NavMeshBake] Failed to write status file: {ex.Message}");
+                PipelineLog.Warning($"[NavMeshBake] Failed to write status file: {ex.Message}");
             }
         }
     }

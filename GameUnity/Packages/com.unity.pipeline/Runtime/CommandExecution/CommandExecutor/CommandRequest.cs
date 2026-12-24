@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.IO;
-using System.Linq;
 
 namespace Unity.Pipeline.Commands
 {
@@ -70,12 +70,12 @@ namespace Unity.Pipeline.Commands
         const string LogFormatChoices = "human, json";
 
         /// <summary>The executor's options, which no command may name a parameter after.</summary>
-        internal static readonly IReadOnlyList<string> Options = new[] { VerboseOption, OmitNullsOption, FormatOption, JsonOption, FieldsOption, LogLevelOption, LogFormatOption };
+        internal static readonly ReadOnlyCollection<string> Options = Array.AsReadOnly(new[] { VerboseOption, OmitNullsOption, FormatOption, JsonOption, FieldsOption, LogLevelOption, LogFormatOption });
 
         /// <summary>
         /// Reads the executor's own options in <paramref name="arguments"/>, before any <c>--</c>,
-        /// and returns the rest. A token starting with <c>--</c> is never an option's value, so one
-        /// taken out was never a command's argument.
+        /// and returns the rest. A token starting with <c>--</c> is never an option's value; a switch
+        /// (<c>--json</c>, <c>--verbose</c>, <c>--omit-nulls</c>) also takes a following <c>true</c> or <c>false</c>.
         /// </summary>
         public static List<string> ReadOptions(IReadOnlyList<string> arguments, out bool verbose, out bool omitNulls)
         {
@@ -123,12 +123,15 @@ namespace Unity.Pipeline.Commands
                 var argument = arguments[i];
                 if (endOfOptions)
                     rest.Add(argument);
-                else if (argument == VerboseOption)
-                    verbose = true;
-                else if (argument == OmitNullsOption)
-                    omitNulls = true;
-                else if (argument == JsonOption)
-                    picked = Pick(picked, OutputFormat.Json);
+                else if (TryReadSwitch(arguments, ref i, VerboseOption, out var verboseValue))
+                    verbose = verboseValue;
+                else if (TryReadSwitch(arguments, ref i, OmitNullsOption, out var omitNullsValue))
+                    omitNulls = omitNullsValue;
+                else if (TryReadSwitch(arguments, ref i, JsonOption, out var json))
+                {
+                    if (json)
+                        picked = Pick(picked, OutputFormat.Json);
+                }
                 else if (TryReadValue(arguments, ref i, FormatOption, out var value))
                 {
                     if (!TryParseFormat(value, out var parsed))
@@ -137,7 +140,17 @@ namespace Unity.Pipeline.Commands
                 }
                 else if (TryReadValue(arguments, ref i, FieldsOption, out var list))
                 {
-                    var names = list?.Split(',').Select(name => name.Trim()).Where(name => name.Length > 0).ToList();
+                    List<string> names = null;
+                    if (list != null)
+                    {
+                        names = new List<string>();
+                        foreach (var name in list.Split(','))
+                        {
+                            var trimmed = name.Trim();
+                            if (trimmed.Length > 0)
+                                names.Add(trimmed);
+                        }
+                    }
                     if (names == null || names.Count == 0)
                         throw new ArgumentException($"{FieldsOption} takes the fields to write, comma-separated, such as {FieldsOption} name,path.");
                     fields = names;
@@ -163,6 +176,14 @@ namespace Unity.Pipeline.Commands
             return rest;
         }
 
+        /// <summary>Whether <paramref name="arguments"/> pick JSON.</summary>
+        /// <exception cref="ArgumentException">An option is malformed; the executor refuses such a request before it looks the command up.</exception>
+        internal static bool AsksForJson(IReadOnlyList<string> arguments)
+        {
+            ReadOptions(arguments, out _, out _, out var format, out _);
+            return format == OutputFormat.Json;
+        }
+
         /// <summary>
         /// Whether <paramref name="arguments"/>[<paramref name="i"/>] is <paramref name="option"/>, as
         /// <c>--option value</c> or <c>--option=value</c>; past the value when it is. The value is null
@@ -179,6 +200,37 @@ namespace Unity.Pipeline.Commands
             else if (i + 1 < arguments.Count && !arguments[i + 1].StartsWith("--", StringComparison.Ordinal))
                 value = arguments[++i];
             return true;
+        }
+
+        /// <summary>
+        /// Whether <paramref name="arguments"/>[<paramref name="i"/>] is the switch <paramref name="option"/>, bare or
+        /// with a <c>true</c> or <c>false</c> as a bool parameter takes; any other next token stays the command's.
+        /// </summary>
+        /// <exception cref="ArgumentException"><c>--option=</c> with a value other than <c>true</c> or <c>false</c>.</exception>
+        static bool TryReadSwitch(IReadOnlyList<string> arguments, ref int i, string option, out bool value)
+        {
+            var argument = arguments[i];
+            value = true;
+            if (argument.StartsWith(option + "=", StringComparison.Ordinal))
+            {
+                if (!TryParseBoolean(argument.Substring(option.Length + 1), out value))
+                    throw new ArgumentException($"{option} takes true or false, or no value, such as {option} or {option} false.");
+                return true;
+            }
+            if (argument != option)
+                return false;
+            if (i + 1 < arguments.Count && TryParseBoolean(arguments[i + 1], out var follower))
+            {
+                value = follower;
+                i++;
+            }
+            return true;
+        }
+
+        static bool TryParseBoolean(string text, out bool value)
+        {
+            value = string.Equals(text, "true", StringComparison.OrdinalIgnoreCase);
+            return value || string.Equals(text, "false", StringComparison.OrdinalIgnoreCase);
         }
 
         /// <summary>The level a <see cref="LogLevelOption"/> value names. Case-sensitive, as formats are.</summary>
@@ -286,10 +338,38 @@ namespace Unity.Pipeline.Commands
         public CommandInput In { get; }
 
         /// <summary>Takes what the command's run produces.</summary>
-        public TextWriter Out { get; }
+        public TextWriter Out { get; private set; }
 
         /// <summary>Takes why the command failed.</summary>
-        public TextWriter Error { get; }
+        public TextWriter Error { get; private set; }
+
+        BoundedTeeWriter m_OutCopy;
+        BoundedTeeWriter m_ErrorCopy;
+
+        /// <summary>
+        /// Keeps a copy of the first <paramref name="maxChars"/> characters written to
+        /// <see cref="Out"/> and <see cref="Error"/>, which still reach the client unchanged. Call
+        /// before the command runs.
+        /// </summary>
+        internal void CaptureOutput(int maxChars)
+        {
+            m_OutCopy = new BoundedTeeWriter(Out, maxChars);
+            m_ErrorCopy = new BoundedTeeWriter(Error, maxChars);
+            Out = TextWriter.Synchronized(m_OutCopy);
+            Error = TextWriter.Synchronized(m_ErrorCopy);
+        }
+
+        /// <summary>What was written to <see cref="Out"/>, up to the cap; null when not captured.</summary>
+        internal string CapturedOut => m_OutCopy?.Captured;
+
+        /// <summary>Whether <see cref="Out"/> got more than the capture kept.</summary>
+        internal bool OutTruncated => m_OutCopy?.Truncated == true;
+
+        /// <summary>What was written to <see cref="Error"/>, up to the cap; null when not captured.</summary>
+        internal string CapturedError => m_ErrorCopy?.Captured;
+
+        /// <summary>Whether <see cref="Error"/> got more than the capture kept.</summary>
+        internal bool ErrorTruncated => m_ErrorCopy?.Truncated == true;
 
         /// <summary>
         /// Takes bytes for <see cref="Out"/> as they are, in order with its text, when the client's

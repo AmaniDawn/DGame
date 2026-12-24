@@ -4,7 +4,6 @@ using UnityEditor.Build;
 #endif
 using System;
 using System.Collections.Generic;
-using System.Linq;
 
 namespace Unity.Pipeline.Config
 {
@@ -31,7 +30,12 @@ namespace Unity.Pipeline.Config
         /// <param name="symbol">The symbol to look for.</param>
         internal static bool Contains(string defines, string symbol)
         {
-            return Split(defines).Contains(symbol, StringComparer.Ordinal);
+            foreach (var d in Split(defines))
+            {
+                if (string.Equals(d, symbol, StringComparison.Ordinal))
+                    return true;
+            }
+            return false;
         }
 
         /// <summary>Returns the define list with the symbol present, unchanged if it already is.</summary>
@@ -53,15 +57,24 @@ namespace Unity.Pipeline.Config
             if (!Contains(defines, symbol))
                 return defines;
 
-            return string.Join(";", Split(defines).Where(d => !string.Equals(d, symbol, StringComparison.Ordinal)));
+            var kept = Split(defines);
+            kept.RemoveAll(d => string.Equals(d, symbol, StringComparison.Ordinal));
+            return string.Join(";", kept);
         }
 
-        private static IEnumerable<string> Split(string defines)
+        private static List<string> Split(string defines)
         {
+            var symbols = new List<string>();
             if (string.IsNullOrEmpty(defines))
-                return Enumerable.Empty<string>();
+                return symbols;
 
-            return defines.Split(';').Select(d => d.Trim()).Where(d => d.Length > 0);
+            foreach (var entry in defines.Split(';'))
+            {
+                var d = entry.Trim();
+                if (d.Length > 0)
+                    symbols.Add(d);
+            }
+            return symbols;
         }
 
 #if UNITY_EDITOR

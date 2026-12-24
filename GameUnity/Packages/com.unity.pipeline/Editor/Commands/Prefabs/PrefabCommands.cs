@@ -12,28 +12,8 @@ using Object = UnityEngine.Object;
 namespace Unity.Pipeline.Editor.Commands.Prefabs
 {
     /// <summary>
-    /// Prefab authoring commands (CLI-194). These cover the prefab lifecycle an agent needs to
-    /// build content procedurally: saving a configured GameObject as a prefab asset, instantiating
-    /// it into a scene, deriving a variant, applying/reverting instance overrides, unpacking, and
-    /// editing prefab contents through the prefab stage.
-    ///
-    /// Authoring conventions (CLI-190):
-    /// - Asset paths flow through <see cref="ProjectPaths.Resolve"/> so writes are sandboxed to the
-    ///   authoring root and "../" traversal is rejected.
-    /// - Existing objects are referenced by <see cref="ObjectRef"/> and resolved with
-    ///   <see cref="ObjectResolver.TryResolve"/>; results are returned as <see cref="AuthoringResult"/>.
-    /// - Scene/object mutations (instantiation, override apply/revert, unpack) are wrapped in an
-    ///   <see cref="AuthoringUndoScope"/> so they revert as one Editor undo step.
-    ///
-    /// IMPORTANT about undo coverage: prefab ASSET writes (<see cref="PrefabUtility.SaveAsPrefabAsset"/>,
-    /// variant creation, and prefab-stage save) are AssetDatabase operations and are NOT part of
-    /// Unity's Undo system, so the undo scope only reverts the scene-side effects. This mirrors the
-    /// note in <see cref="AuthoringUndoScope"/> and <see cref="FolderCommands"/>.
-    ///
-    /// Nested-prefab safety: structural edits to a prefab asset go through the prefab stage
-    /// (<see cref="PrefabUtility.LoadPrefabContents"/> / <see cref="PrefabUtility.SaveAsPrefabAsset"/> /
-    /// <see cref="PrefabUtility.UnloadPrefabContents"/>) rather than mutating the asset root directly,
-    /// which preserves nested-prefab links instead of flattening them.
+    /// Prefab asset writes are not undoable, so the undo scope reverts only scene-side effects. Asset
+    /// edits go through the prefab stage, which preserves nested-prefab links.
     /// </summary>
     static class PrefabCommands
     {
@@ -67,7 +47,6 @@ namespace Unity.Pipeline.Editor.Commands.Prefabs
                 }
             }
 
-            AssetDatabase.SaveAssets();
             cmd.Result.Write(DescribePrefabAsset(assetPath));
             return ExitCode.Success;
         }
@@ -76,7 +55,7 @@ namespace Unity.Pipeline.Editor.Commands.Prefabs
         /// Instantiate a prefab asset into the active (or specified) loaded scene and return the
         /// scene instance's identity.
         /// </summary>
-        [CliGroupCommand(Group, "Instantiate a prefab asset into a loaded scene and return the created instance.", Tags = new[] { "prefabs" }, Effect = CommandEffect.Additive)]
+        [CliGroupCommand(Group, "Instantiate a prefab asset into a loaded scene and return the created instance.", Tags = new[] { "prefabs" }, Effect = CommandEffect.Additive, Revertible = true)]
         internal static ExitCode Instantiate(CommandContext cmd,
             [CliArg("prefab", "Reference to the prefab asset to instantiate (path/guid/globalId).", Required = true)] ObjectRef prefab,
             [CliArg("scene-path", "Optional path of a loaded scene to instantiate into; defaults to the active scene.")] string scenePath = null,
@@ -109,7 +88,7 @@ namespace Unity.Pipeline.Editor.Commands.Prefabs
                     instance.name = name;
 
                 Undo.RegisterCreatedObjectUndo(instance, "Instantiate Prefab");
-                EditorSceneManager.MarkSceneDirty(scene);
+                AuthoringScene.MarkDirty(scene);
 
                 result = ObjectResolver.Describe(instance) ?? new AuthoringResult { Type = nameof(GameObject) };
             }
@@ -165,7 +144,6 @@ namespace Unity.Pipeline.Editor.Commands.Prefabs
                 EditorSceneManager.ClosePreviewScene(previewScene);
             }
 
-            AssetDatabase.SaveAssets();
             cmd.Result.Write(DescribePrefabAsset(assetPath));
             return ExitCode.Success;
         }
@@ -192,10 +170,8 @@ namespace Unity.Pipeline.Editor.Commands.Prefabs
             {
                 Undo.RegisterFullObjectHierarchyUndo(root, "Apply Prefab Overrides");
                 PrefabUtility.ApplyPrefabInstance(root, InteractionMode.AutomatedAction);
-                EditorSceneManager.MarkSceneDirty(root.scene);
+                AuthoringScene.MarkDirty(root.scene);
             }
-
-            AssetDatabase.SaveAssets();
 
             var asset = AssetDatabase.LoadAssetAtPath<GameObject>(assetPath);
             var result = ObjectResolver.Describe(asset) ?? new AuthoringResult { Type = nameof(GameObject) };
@@ -208,7 +184,7 @@ namespace Unity.Pipeline.Editor.Commands.Prefabs
         /// <summary>
         /// Revert a prefab instance's overrides, restoring it to match its source prefab asset.
         /// </summary>
-        [CliGroupCommand(Group, "Revert a prefab instance's overrides so it matches its source prefab asset.", Tags = new[] { "prefabs" }, Effect = CommandEffect.Destructive)]
+        [CliGroupCommand(Group, "Revert a prefab instance's overrides so it matches its source prefab asset.", Tags = new[] { "prefabs" }, Effect = CommandEffect.Destructive, Revertible = true)]
         internal static ExitCode RevertOverrides(CommandContext cmd,
             [CliArg("instance", "Reference to a prefab instance GameObject in a scene (instanceId/hierarchyPath/globalId).", Required = true)] ObjectRef instance)
         {
@@ -220,7 +196,7 @@ namespace Unity.Pipeline.Editor.Commands.Prefabs
             {
                 Undo.RegisterFullObjectHierarchyUndo(root, "Revert Prefab Overrides");
                 PrefabUtility.RevertPrefabInstance(root, InteractionMode.AutomatedAction);
-                EditorSceneManager.MarkSceneDirty(root.scene);
+                AuthoringScene.MarkDirty(root.scene);
             }
 
             cmd.Result.Write(ObjectResolver.Describe(root) ?? new AuthoringResult { Type = nameof(GameObject) });
@@ -247,26 +223,13 @@ namespace Unity.Pipeline.Editor.Commands.Prefabs
             using (new AuthoringUndoScope("Unpack Prefab"))
             {
                 PrefabUtility.UnpackPrefabInstance(root, mode, InteractionMode.AutomatedAction);
-                EditorSceneManager.MarkSceneDirty(root.scene);
+                AuthoringScene.MarkDirty(root.scene);
             }
 
             cmd.Result.Write(ObjectResolver.Describe(root) ?? new AuthoringResult { Type = nameof(GameObject) });
             return ExitCode.Success;
         }
 
-        /// <summary>
-        /// Edit a prefab asset's contents safely through the prefab stage. Loads the prefab into an
-        /// isolated, editable copy, optionally renames a child or reparents/adds nothing structural by
-        /// default, then saves and unloads. This is the nested-prefab-safe path: it never mutates the
-        /// asset root in-place, so nested prefab links are preserved.
-        ///
-        /// The MVP supports a small, declarative set of edits expressed as arguments so an agent can
-        /// drive common changes without an embedded script:
-        /// - <paramref name="setActiveChild"/> + <paramref name="active"/>: toggle a child's activeSelf.
-        /// - <paramref name="renameChild"/> + <paramref name="newName"/>: rename a child.
-        /// A no-op call (no edit args) simply round-trips the asset through the stage, which is a useful
-        /// integrity check that the open/edit/close cycle does not corrupt the asset.
-        /// </summary>
         [CliGroupCommand(Group, "Open a prefab asset in an isolated prefab stage, apply a declarative edit, and save it back (nested-prefab safe).", Tags = new[] { "prefabs" }, Effect = CommandEffect.Additive)]
         internal static ExitCode SaveContents(CommandContext cmd,
             [CliArg("prefab", "Reference to the prefab asset to edit (path/guid/globalId).", Required = true)] ObjectRef prefab,
@@ -330,7 +293,6 @@ namespace Unity.Pipeline.Editor.Commands.Prefabs
                 PrefabUtility.UnloadPrefabContents(contentsRoot);
             }
 
-            AssetDatabase.SaveAssets();
             cmd.Result.Write(DescribePrefabAsset(assetPath));
             return ExitCode.Success;
         }
@@ -424,7 +386,7 @@ namespace Unity.Pipeline.Editor.Commands.Prefabs
         {
             var resolved = ProjectPaths.Resolve(path, out var error);
             if (resolved == null)
-                throw new ArgumentException(error);
+                throw new InvalidUsageException(error);
 
             if (!resolved.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase))
                 resolved += ".prefab";
@@ -464,7 +426,7 @@ namespace Unity.Pipeline.Editor.Commands.Prefabs
             var parent = Path.GetDirectoryName(folderPath)?.Replace('\\', '/');
             var name = Path.GetFileName(folderPath);
             if (string.IsNullOrEmpty(parent) || string.IsNullOrEmpty(name))
-                throw new ArgumentException($"Invalid folder path '{folderPath}'.");
+                throw new InvalidUsageException($"Invalid folder path '{folderPath}'.");
 
             if (!AssetDatabase.IsValidFolder(parent))
                 CreateFolderRecursive(parent);

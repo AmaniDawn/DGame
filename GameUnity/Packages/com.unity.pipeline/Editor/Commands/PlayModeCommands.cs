@@ -13,15 +13,32 @@ namespace Unity.Pipeline.Editor.Commands
     {
         const string Group = "editor.playmode";
 
+        /// <summary>Name of the active Play Mode Scenario asset, or null when none is (the default scenario runs the main Editor only).</summary>
+#if UNITY_6000_5_OR_NEWER && MPPM_AVAILABLE
+        internal static Func<string> s_ActiveScenarioProbe = () =>
+        {
+            var scenario = PlayModeScenarioReflection.GetActiveScenarioAsset();
+            return scenario != null ? scenario.name : null;
+        };
+#else
+        internal static Func<string> s_ActiveScenarioProbe = () => null;
+#endif
+
+        /// <summary>Whether scripts are compiling. A probe so tests can play a compile.</summary>
+        internal static Func<bool> s_IsCompilingProbe = () => EditorApplication.isCompiling;
+
+        // Indirected so a test can check the refresh comes before the Play mode request without
+        // entering Play mode.
+        internal static Action s_RefreshAction = AssetDatabase.Refresh;
+        internal static Action s_EnterPlayModeAction = () => EditorApplication.isPlaying = true;
+
         // TODO Pipeline: should all commands have name with namespace: editor.play build.generate instead of using _
 
         /// <summary>
-        /// Enter Play mode. A client driving Play mode usually leaves the Editor unfocused, and Unity
-        /// pauses the player of an unfocused Editor whose Run In Background is off, so this turns Run
-        /// In Background on for the Play session (AUTHAPI-114) through the recorded override that
-        /// <see cref="PipelineServerStartup"/> restores when Play mode exits.
+        /// Imports changes made on disk first, since an unfocused Editor doesn't. Also turns Run In Background on
+        /// for the Play session, since Unity pauses an unfocused Editor's player.
         /// </summary>
-        [CliGroupCommand(Group, "Enter Unity Editor play mode. Turns Run In Background on until play mode exits, so the game keeps running while the Editor is unfocused; builds keep the project's value", Tags = new[] { "editor/playmode" }, Effect = CommandEffect.Idempotent)]
+        [CliGroupCommand(Group, "Enter Unity Editor play mode, after importing changes made to project files on disk; when scripts changed, play mode starts once they compile. Turns Run In Background on until play mode exits, so the game keeps running while the Editor is unfocused; builds keep the project's value", Tags = new[] { "editor/playmode" }, Effect = CommandEffect.Idempotent, MayReloadDomain = true)]
         internal static ExitCode Start(CommandContext cmd,
             [CliArg("run-in-background", "Turn Run In Background on for this Play session (true, default) so the game keeps running while the Editor is unfocused, or keep the project's own value (false), to reproduce how the game behaves when it loses focus")] bool runInBackground = true)
         {
@@ -31,13 +48,28 @@ namespace Unity.Pipeline.Editor.Commands
                 return ExitCode.Success;
             }
 
+            // Entering Play mode directly while a scenario is active still launches its players, outside
+            // the scenario's control, and MPPM only warns once they are up.
+            var scenario = s_ActiveScenarioProbe();
+            if (scenario != null)
+            {
+                cmd.Log.Error($"Cannot enter play mode: the Play Mode Scenario '{scenario}' is active, and entering play mode directly would launch its players outside the scenario. " +
+                    "Run editor.playmode start_scenario instead. Nothing was changed.");
+                return ExitCode.Failed;
+            }
+
+            s_RefreshAction();
+            var compiling = s_IsCompilingProbe();
+
             var note = BeginRunInBackgroundForClientPlaySession(runInBackground);
             // Unity can still refuse the request for another reason; restore Run In Background if so.
             // Subscribed first: ExitingEditMode fires inside the isPlaying setter and cancels it.
             if (PipelineServerStartup.IsClientRunInBackgroundRequested)
                 EditorApplication.delayCall += PipelineServerStartup.EndClientPlaySessionIfPlayModeRefused;
-            EditorApplication.isPlaying = true;
-            cmd.Log.Info("Entering play mode.");
+            s_EnterPlayModeAction();
+            cmd.Log.Info(compiling
+                ? "Scripts changed on disk are compiling; play mode starts once compilation finishes."
+                : "Entering play mode.");
             LogRunInBackgroundNote(cmd, note);
             return ExitCode.Success;
         }
@@ -61,13 +93,14 @@ namespace Unity.Pipeline.Editor.Commands
         /// Background on for the Play session when <paramref name="runInBackground"/> asks for it and it
         /// is off. Returns what a reply should tell the client, or null when Run In Background is on
         /// and this call didn't change it. In a Play session the client didn't start, it changes
-        /// nothing. Throws while scripts have compile errors, since Unity would refuse Play mode.
+        /// nothing. Throws while scripts have compile errors and none are compiling, since Unity would
+        /// refuse Play mode.
         /// </summary>
         internal static string BeginRunInBackgroundForClientPlaySession(bool runInBackground)
         {
             // Unity refuses Play mode while scripts have compile errors, and no exit event would then
-            // restore Run In Background.
-            if (RecompileCommand.s_CompilationFailedProbe())
+            // restore Run In Background. During a compile the result is the previous compile's.
+            if (RecompileCommand.s_CompilationFailedProbe() && !s_IsCompilingProbe())
                 throw new InvalidOperationException(
                     "Cannot enter play mode while scripts have compile errors. Fix them, then run " + CommandNames.ScriptRecompile + ".");
 
@@ -81,18 +114,6 @@ namespace Unity.Pipeline.Editor.Commands
             return Application.runInBackground ? null : RunInBackgroundOffNote;
         }
 
-        /// <summary>
-        /// Override the project's Run In Background Player Setting so the Play-mode player loop
-        /// keeps running while the Editor is unfocused (CLI-1432). <c>editor.playmode start</c> already does
-        /// this for the Play session it starts (AUTHAPI-114); this records an explicit override that lasts
-        /// until reverted or until the Editor quits, and takes over from the one <c>start</c> made: <c>enabled: true</c>
-        /// remembers the project's own value (unless an override is already active) and turns Run
-        /// In Background on; <c>enabled: false</c> stops
-        /// the override and restores the project's own value, unless the "Ensure editor runs in
-        /// background in PlayMode" project setting is still forcing it on right now. A build always
-        /// uses the project's own value regardless of either — see
-        /// <see cref="BuildProcessors.PipelineRuntimeBuildProcessor"/>.
-        /// </summary>
         [CliGroupCommand(Group,
             "Override the project's Run In Background Player Setting, recording enough state to restore it later and to keep it out of builds",
             Tags = new[] { "editor/playmode" },

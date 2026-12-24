@@ -9,27 +9,8 @@ using Unity.Scripting.LifecycleManagement;
 namespace Unity.Pipeline.Console
 {
     /// <summary>
-    /// Captures Unity console output into a process-wide <see cref="ConsoleLogBuffer"/> so the
-    /// <c>console</c> command can serve it to CLI clients. This type lives in the runtime
-    /// assembly, so it ships in player builds as well as the Editor.
-    ///
-    /// Lifecycle:
-    ///  - In a Player, the <c>[RuntimeInitializeOnLoadMethod]</c> hook starts capture as the app boots.
-    ///  - In the Editor, the editor-only <c>EditorConsoleCaptureBootstrap</c> starts capture on every
-    ///    domain reload and layers on persistence so entries survive reloads (e.g. after a recompile),
-    ///    and re-arms on every play-mode transition (Unity clears
-    ///    <see cref="Application.logMessageReceivedThreaded"/>'s subscribers on play-mode exit even
-    ///    though exiting play mode does not reload the domain — undocumented behavior, UUM-148802;
-    ///    re-verify before retiring this). Both paths funnel through
-    ///    <see cref="EnsureCapturing"/>, which is safe to call repeatedly: it always removes any
-    ///    existing subscription before adding, so repeat calls (e.g. the runtime hook firing again
-    ///    when Play mode is entered in the Editor) can never double-subscribe.
-    ///  - <see cref="Application.logMessageReceivedThreaded"/> is used (not the non-threaded variant)
-    ///    so logs emitted from background threads are captured too. The buffer is thread-safe.
-    ///
-    /// Capture starts when this type first initializes. Console entries produced before that — or
-    /// before the package's first import — are not retroactively captured; this reads from the public
-    /// log callback, not Unity's internal console store.
+    /// Captures Unity console output for the <c>console</c> command. Unity clears this callback's subscribers
+    /// on play-mode exit (undocumented), so the Editor re-arms capture through <see cref="EnsureCapturing"/>.
     /// </summary>
 #if UNITY_6000_5_OR_NEWER
     [NoAutoStaticsCleanup]

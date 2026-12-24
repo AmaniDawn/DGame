@@ -1,6 +1,6 @@
 #if UNITY_6000_7_OR_NEWER
+using System;
 using System.IO;
-using System.Linq;
 using Unity.Pipeline.Commands;
 using Unity.Pipeline.Runtime.Commands;
 using UnityEditor;
@@ -104,9 +104,9 @@ namespace Unity.Pipeline.Editor.Commands
                 w.GetType().Name == window ||
                 (w.titleContent != null && w.titleContent.text == window);
 
-            return windows.FirstOrDefault(w => Matches(w)
+            return Array.Find(windows, w => Matches(w)
                        && w.rootVisualElement != null && w.rootVisualElement.panel != null)
-                   ?? windows.FirstOrDefault(Matches);
+                   ?? Array.Find(windows, Matches);
         }
     }
 }

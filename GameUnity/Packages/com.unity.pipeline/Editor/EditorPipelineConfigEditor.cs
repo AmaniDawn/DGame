@@ -28,19 +28,18 @@ namespace Unity.Pipeline.Editor
         private const double StatusRepaintInterval = 0.25;
         private double m_NextStatusRepaint;
 
-        /// <summary>
-        /// True when the inspected object is a saved asset rather than the in-memory instance the
-        /// settings page hosts — i.e. a leftover pre-AUTHAPI-66 EditorPipelineManager.asset, which
-        /// still deserializes into this class because the rename kept the script's GUID, and would
-        /// otherwise get the full settings UI while configuring nothing.
-        /// </summary>
-        private bool IsLeftoverAsset => EditorUtility.IsPersistent(target);
+        internal const string HttpEnabledLabel = "Enable";
+        internal const string LogCommandsLabel = "Log commands";
+        internal const string RunInBackgroundLabel = "Ensure editor runs in background in PlayMode";
+        internal const string RepushOnConnectLabel = "Re-push On Connect";
+        internal const string PreviewBuildProfileLabel = "Preview Build Profile";
+
+        // EditorGUI's indent per indentLevel, which it doesn't expose.
+        private const float IndentPerLevel = 15f;
 
         private void OnEnable()
         {
-            // The legacy-asset notice is static; only the live settings UI has status to keep current.
-            if (!IsLeftoverAsset)
-                EditorApplication.update += ThrottledStatusRepaint;
+            EditorApplication.update += ThrottledStatusRepaint;
         }
 
         private void OnDisable()
@@ -66,17 +65,14 @@ namespace Unity.Pipeline.Editor
         {
             var config = (EditorPipelineConfig)target;
 
-            if (IsLeftoverAsset)
-            {
-                DrawLegacyAssetNotice(config);
-                return;
-            }
+            var previousLabelWidth = EditorGUIUtility.labelWidth;
+            EditorGUIUtility.labelWidth = LabelWidth(serializedObject, EditorStyles.label);
 
             EditorGUI.BeginChangeCheck();
             DrawConfigFields();
             if (EditorGUI.EndChangeCheck())
             {
-                // Watchdog, request logging and the eval-telemetry statics all apply without a
+                // The watchdog and command logging apply without a
                 // restart. One shared helper owns that mapping, so this path and the settings page's
                 // external-change reload cannot drift apart.
                 PipelineServerStartup.ApplyLiveSettings(config);
@@ -112,69 +108,42 @@ namespace Unity.Pipeline.Editor
             DrawScenePreviewSection();
 #endif
             // Live status is kept current by ThrottledStatusRepaint — never Repaint() from here.
+
+            EditorGUIUtility.labelWidth = previousLabelWidth;
         }
 
         /// <summary>
-        /// Everything a leftover pre-AUTHAPI-66 settings asset gets. Deliberately draws none of the
-        /// fields, status rows or Start/Stop controls: nothing reads this asset's values, so showing
-        /// them editable is the problem being fixed. Deletion stays behind the button rather than
-        /// happening on load — it is a file the user committed, so removing it unasked would read as
-        /// an unexplained VCS deletion and would fail on a read-only Perforce checkout.
+        /// The width of the label column on this page: wide enough for its longest field label.
+        /// The Project Settings window's default column is fixed and doesn't grow with the window,
+        /// so a longer label would be clipped.
         /// </summary>
-        private void DrawLegacyAssetNotice(EditorPipelineConfig config)
+        /// <param name="serializedConfig">The config this page draws.</param>
+        /// <param name="labelStyle">The style the labels are drawn with. A parameter because
+        /// EditorStyles is null outside a GUI pass after a domain reload.</param>
+        /// <returns>The label width, in points.</returns>
+        internal static float LabelWidth(SerializedObject serializedConfig, GUIStyle labelStyle)
         {
-            EditorGUILayout.HelpBox(
-                "This asset no longer configures anything.\n\n" +
-                "The Pipeline editor server now reads its settings from Project Settings > " +
-                "Pipeline > Editor, stored under UserSettings/ so they no longer ship inside " +
-                "your build. Nothing reads this asset, and editing it would have no effect — it is " +
-                "safe to delete.",
-                MessageType.Warning);
+            var widest = 0f;
+            void Fit(string label, float indent) =>
+                widest = Mathf.Max(widest, indent + labelStyle.CalcSize(new GUIContent(label)).x);
 
-            EditorGUILayout.Space();
-
-            if (GUILayout.Button("Open Project Settings"))
-                SettingsService.OpenProjectSettings(EditorPipelineSettingsProvider.SettingsPath);
-
-            // The asset deserializes into this very class, so "migrating" is just Save().
-            if (GUILayout.Button("Move These Settings To Project Settings"))
+            var property = serializedConfig.GetIterator();
+            bool enterChildren = true;
+            while (property.NextVisible(enterChildren))
             {
-                var existing = EditorPipelineConfig.Load();
-                bool overwriting = existing != null;
-                if (existing != null)
-                    DestroyImmediate(existing);
-
-                if (!overwriting || EditorUtility.DisplayDialog(
-                        "Overwrite Pipeline editor settings?",
-                        "Project Settings > Pipeline > Editor already has settings. Replace them " +
-                        "with the values from this asset?",
-                        "Replace", "Cancel"))
-                {
-                    config.Save();
-                    Debug.Log($"Pipeline: copied this asset's editor settings into UserSettings/. " +
-                        $"'{AssetDatabase.GetAssetPath(config)}' can now be deleted.");
-                    SettingsService.OpenProjectSettings(EditorPipelineSettingsProvider.SettingsPath);
-                }
+                enterChildren = false;
+                Fit(property.displayName,
+                    System.Array.IndexOf(HttpServiceFields, property.propertyPath) >= 0 ? IndentPerLevel : 0f);
             }
 
-            EditorGUILayout.Space();
+            Fit(HttpEnabledLabel, IndentPerLevel);
+            Fit(LogCommandsLabel, 0f);
+            Fit(RunInBackgroundLabel, 0f);
+            Fit(RepushOnConnectLabel, 0f);
+            Fit(PreviewBuildProfileLabel, 0f);
 
-            if (GUILayout.Button("Delete This Asset"))
-            {
-                var path = AssetDatabase.GetAssetPath(config);
-                if (EditorUtility.DisplayDialog(
-                        "Delete leftover Pipeline settings asset?",
-                        $"Delete '{path}'?\n\nIts values are not used by anything. If you want to " +
-                        "keep them, use \"Move These Settings To Project Settings\" first.",
-                        "Delete", "Cancel"))
-                {
-                    AssetDatabase.DeleteAsset(path);
-                    // Deleting the inspected object destroys `target` underneath a half-drawn IMGUI
-                    // layout, which surfaces as a mismatched-LayoutGroup error. ExitGUI abandons
-                    // this pass cleanly; the window redraws with the asset gone.
-                    GUIUtility.ExitGUI();
-                }
-            }
+            // Keeps the field off the last character.
+            return widest + 8f;
         }
 
         /// <summary>
@@ -194,19 +163,23 @@ namespace Unity.Pipeline.Editor
             {
                 enterChildren = false;
                 if (property.propertyPath == "m_Script" || property.propertyPath == "m_RunInBackgroundInPlayMode"
+                    || property.propertyPath == "m_LogRequestsResponses"
                     || System.Array.IndexOf(HttpServiceFields, property.propertyPath) >= 0)
                     continue;
                 EditorGUILayout.PropertyField(property, true);
             }
 
+            var logCommands = serializedObject.FindProperty("m_LogRequestsResponses");
+            EditorGUILayout.PropertyField(logCommands, new GUIContent(LogCommandsLabel, logCommands.tooltip));
+
             // Drawn explicitly, with its own GUIContent, rather than left to the loop above: the
             // field's name would nicify to "Run In Background In Play Mode", but the reviewed
             // setting name is "Ensure editor runs in background in PlayMode" — [InspectorName] only
-            // retitles enum values, not fields (same reason m_CodeReloadRepushOnConnect below is
+            // retitles enum values, not fields (same reason m_MethodReloadRepushOnConnect is
             // hidden and drawn with its own GUIContent instead of the generic loop above).
             EditorGUILayout.PropertyField(
                 serializedObject.FindProperty("m_RunInBackgroundInPlayMode"),
-                new GUIContent("Ensure editor runs in background in PlayMode",
+                new GUIContent(RunInBackgroundLabel,
                     "Forces the project's Run In Background Player Setting on while the Editor is " +
                     "in Play mode, and restores it once back in Edit mode. A build always uses the " +
                     "project's own value — this setting never changes what ships."));
@@ -231,7 +204,7 @@ namespace Unity.Pipeline.Editor
             using (new EditorGUI.IndentLevelScope())
             {
                 var enabled = serializedObject.FindProperty("m_HttpEnabled");
-                EditorGUILayout.PropertyField(enabled, new GUIContent("Enable", enabled.tooltip));
+                EditorGUILayout.PropertyField(enabled, new GUIContent(HttpEnabledLabel, enabled.tooltip));
                 using (new EditorGUI.DisabledScope(!enabled.boolValue))
                 {
                     // Skip m_HttpEnabled, drawn above with its own label.
@@ -247,14 +220,13 @@ namespace Unity.Pipeline.Editor
         /// The fields drawn in the "HTTP Service" foldout, in display order, and left out of the
         /// generic field loop. m_HttpEnabled must stay first.
         /// </summary>
-        private static readonly string[] HttpServiceFields =
+        internal static readonly string[] HttpServiceFields =
         {
             "m_HttpEnabled",
             "m_Port",
             "m_AllowBrowserClients",
             "m_WatchdogEnabled",
             "m_WatchdogIntervalSeconds",
-            "m_LogRequestsResponses",
         };
 
         /// <summary>
@@ -287,7 +259,7 @@ namespace Unity.Pipeline.Editor
             // takes effect for the next connection even while a watch is active.
             EditorGUILayout.PropertyField(
                 serializedObject.FindProperty("m_MethodReloadRepushOnConnect"),
-                new GUIContent("Re-push On Connect",
+                new GUIContent(RepushOnConnectLabel,
                     "Re-push the watched method-reload state to any player that connects while the watch " +
                     "is active. A restarted player boots the original build without previously pushed " +
                     "overrides; this catches it up immediately instead of waiting for the next save."));
@@ -359,9 +331,9 @@ namespace Unity.Pipeline.Editor
 
             EditorGUI.BeginChangeCheck();
             var picked = (BuildProfile)EditorGUILayout.ObjectField(
-                new GUIContent("Preview Build Profile",
-                    "The build profile the preview player is built from. Its scenes decide the lighting and fog " +
-                    "modes previews are stripped for. Empty: the active build profile."),
+                new GUIContent(PreviewBuildProfileLabel,
+                    "The build profile the preview player is built from. Previews are built for its platform, and its " +
+                    "scenes decide the lighting and fog modes they are stripped for. Empty: the active build profile."),
                 profile, typeof(BuildProfile), false);
             if (EditorGUI.EndChangeCheck())
                 ScenePreviewSettings.SetBuildProfilePath(picked != null ? AssetDatabase.GetAssetPath(picked) : string.Empty);

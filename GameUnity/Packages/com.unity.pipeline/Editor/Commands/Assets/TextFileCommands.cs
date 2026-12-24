@@ -8,18 +8,6 @@ using UnityEditor;
 
 namespace Unity.Pipeline.Editor.Commands.Assets
 {
-    /// <summary>
-    /// Text-file authoring commands (CLI-191): read and write UTF-8 text files inside the authoring
-    /// sandbox. Useful for editing data assets that are plain text (JSON/CSV/.txt/.cs/.shader, etc.).
-    ///
-    /// Every path is funnelled through <see cref="ProjectPaths.Resolve"/>, so reads/writes are confined
-    /// to the authoring root and "../"/out-of-project paths are rejected. Writing imports the file back
-    /// into the AssetDatabase so Unity picks up the change.
-    ///
-    /// NOTE: writing is potentially destructive (it can overwrite an existing file), so overwriting an
-    /// existing file requires an explicit <c>confirm</c> argument; <c>dry-run</c> is supported.
-    /// Filesystem writes are not part of Unity's Undo system.
-    /// </summary>
     static class TextFileCommands
     {
         const string Group = "asset";
@@ -121,7 +109,7 @@ namespace Unity.Pipeline.Editor.Commands.Assets
             var parent = Path.GetDirectoryName(assetsPath)?.Replace('\\', '/');
             var name = Path.GetFileName(assetsPath);
             if (string.IsNullOrEmpty(parent) || string.IsNullOrEmpty(name))
-                throw new ArgumentException($"Invalid folder path '{assetsPath}'.");
+                throw new InvalidUsageException($"Invalid folder path '{assetsPath}'.");
 
             if (!AssetDatabase.IsValidFolder(parent))
                 CreateFolderRecursive(parent);

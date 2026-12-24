@@ -1,5 +1,4 @@
 using System;
-using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using UnityEngine;
@@ -11,7 +10,8 @@ namespace Unity.Pipeline
     /// Used to protect the instance descriptor (port file), which carries the auth token.
     ///
     /// The managed ACL APIs (System.Security.AccessControl) are not part of Unity's runtime
-    /// profile, so Windows is handled via icacls and Unix via libc chmod.
+    /// profile, and IL2CPP players cannot start processes, so Windows is handled by calling
+    /// advapi32 directly and Unix via libc chmod.
     /// </summary>
     static class FilePermissions
     {
@@ -41,59 +41,108 @@ namespace Unity.Pipeline
             }
         }
 
+        const int SE_FILE_OBJECT = 1;
+        const uint DACL_SECURITY_INFORMATION = 0x4;
+        const uint PROTECTED_DACL_SECURITY_INFORMATION = 0x80000000;
+        const uint TOKEN_QUERY = 0x8;
+        const int TokenUser = 1;
+
         private static void RestrictWindows(string path)
         {
-            // Grant by SID rather than account name: AzureAD/Entra-joined accounts (e.g.
-            // "AzureAD\\user") have no name-to-SID mapping for icacls, but the SID always resolves.
-            var sid = GetCurrentUserSid();
-            if (string.IsNullOrEmpty(sid))
-                throw new IOException($"Could not resolve the current user's SID to restrict '{path}'.");
+            // A protected DACL ("P") holding one full-access ACE for the process's user: inherited
+            // ACEs are dropped. Granted by SID, which also resolves for AzureAD/Entra accounts.
+            var sddl = $"D:P(A;;FA;;;{GetCurrentUserSid()})";
+            if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, 1, out var descriptor, IntPtr.Zero))
+                throw Win32Failure("build the access list for", path);
 
-            // /inheritance:r drops inherited ACEs; /grant:r replaces the DACL with a single
-            // full-control grant to the current user.
-            if (!Run("icacls", $"\"{path}\" /inheritance:r /grant:r \"*{sid}:(F)\"", out var output))
-                throw new IOException($"icacls could not restrict '{path}': {output?.Trim()}");
+            try
+            {
+                if (!GetSecurityDescriptorDacl(descriptor, out _, out var dacl, out _))
+                    throw Win32Failure("read the access list for", path);
+
+                var error = SetNamedSecurityInfoW(path, SE_FILE_OBJECT,
+                    DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+                    IntPtr.Zero, IntPtr.Zero, dacl, IntPtr.Zero);
+                if (error != 0)
+                    throw new IOException($"Could not apply the access list to '{path}' (Win32 error {error}).");
+            }
+            finally
+            {
+                LocalFree(descriptor);
+            }
         }
 
         private static string GetCurrentUserSid()
         {
-            if (!Run("whoami", "/user /fo csv /nh", out var output) || string.IsNullOrEmpty(output))
-                return null;
+            if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, out var token))
+                throw Win32Failure("open the process token to restrict", null);
 
-            // Output looks like: "domain\user","S-1-5-21-..."
-            var idx = output.IndexOf("S-1-", StringComparison.Ordinal);
-            if (idx < 0)
-                return null;
-
-            var end = idx;
-            while (end < output.Length && (char.IsLetterOrDigit(output[end]) || output[end] == '-'))
-                end++;
-
-            return output.Substring(idx, end - idx);
-        }
-
-        private static bool Run(string fileName, string arguments, out string stdout)
-        {
-            stdout = null;
-            var psi = new ProcessStartInfo(fileName, arguments)
+            try
             {
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-            };
+                GetTokenInformation(token, TokenUser, IntPtr.Zero, 0, out var length);
+                var buffer = Marshal.AllocHGlobal(length);
+                try
+                {
+                    if (!GetTokenInformation(token, TokenUser, buffer, length, out _))
+                        throw Win32Failure("read the current user to restrict", null);
 
-            using (var process = Process.Start(psi))
+                    // TOKEN_USER starts with a SID_AND_ATTRIBUTES whose first field is the SID.
+                    if (!ConvertSidToStringSidW(Marshal.ReadIntPtr(buffer), out var sidString))
+                        throw Win32Failure("format the current user's SID to restrict", null);
+
+                    try
+                    {
+                        return Marshal.PtrToStringUni(sidString);
+                    }
+                    finally
+                    {
+                        LocalFree(sidString);
+                    }
+                }
+                finally
+                {
+                    Marshal.FreeHGlobal(buffer);
+                }
+            }
+            finally
             {
-                if (process == null)
-                    return false;
-
-                // Read before WaitForExit to avoid a full-pipe deadlock.
-                stdout = process.StandardOutput.ReadToEnd();
-                process.WaitForExit();
-                return process.ExitCode == 0;
+                CloseHandle(token);
             }
         }
+
+        private static IOException Win32Failure(string action, string path) =>
+            new IOException($"Could not {action} {(path == null ? "a file" : $"'{path}'")} (Win32 error {Marshal.GetLastWin32Error()}).");
+
+        [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern bool ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            string stringSecurityDescriptor, uint revision, out IntPtr securityDescriptor, IntPtr securityDescriptorSize);
+
+        [DllImport("advapi32.dll", SetLastError = true)]
+        private static extern bool GetSecurityDescriptorDacl(
+            IntPtr securityDescriptor, out bool daclPresent, out IntPtr dacl, out bool daclDefaulted);
+
+        [DllImport("advapi32.dll", CharSet = CharSet.Unicode)]
+        private static extern uint SetNamedSecurityInfoW(
+            string objectName, int objectType, uint securityInfo, IntPtr owner, IntPtr group, IntPtr dacl, IntPtr sacl);
+
+        [DllImport("advapi32.dll", SetLastError = true)]
+        private static extern bool OpenProcessToken(IntPtr processHandle, uint desiredAccess, out IntPtr tokenHandle);
+
+        [DllImport("advapi32.dll", SetLastError = true)]
+        private static extern bool GetTokenInformation(
+            IntPtr tokenHandle, int tokenInformationClass, IntPtr tokenInformation, int tokenInformationLength, out int returnLength);
+
+        [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern bool ConvertSidToStringSidW(IntPtr sid, out IntPtr stringSid);
+
+        [DllImport("kernel32.dll")]
+        private static extern IntPtr GetCurrentProcess();
+
+        [DllImport("kernel32.dll")]
+        private static extern bool CloseHandle(IntPtr handle);
+
+        [DllImport("kernel32.dll")]
+        private static extern IntPtr LocalFree(IntPtr memory);
 
         [DllImport("libc", SetLastError = true)]
         private static extern int chmod(string pathname, uint mode);
