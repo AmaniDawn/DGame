@@ -1,17 +1,13 @@
-﻿#if !UNITY_6000_3_OR_NEWER
-
-using UnityEditor;
+﻿using UnityEditor;
 using UnityEngine;
-using YooAsset;
-using Object = UnityEngine.Object;
 
 namespace DGame
 {
-    public partial class UnityToolbarExtendRight
+    internal static class EditorPlayMode
     {
-        private const string BUTTON_STYLE_NAME = "Tab middle";
+        private const string MODE_KEY = "EditorPlayMode";
 
-        private static readonly string[] m_resourcesModeNames =
+        private static readonly string[] s_resourcesModeNames =
         {
             "EditorMode (编辑器下的模拟模式)",
             "OfflinePlayMode (单机模式)",
@@ -19,117 +15,64 @@ namespace DGame
             "WebPlayMode (WebGL运行模式)"
         };
 
-        private static int m_resourcesModeIndex = 0;
-        public static int ResourcesModeIndex => m_resourcesModeIndex;
-
-        private static void OnToolbarGUI_EditorPlayMode()
+        internal static int ResourceModeIndex
         {
-            EditorGUI.BeginDisabledGroup(EditorApplication.isPlayingOrWillChangePlaymode);
+            get
             {
-                GUILayout.Space(8);
-                // 计算文本最长宽度
-                float maxWidth = 0;
-                foreach (var mode in m_resourcesModeNames)
-                {
-                    Vector2 size = ToolbarStyles.PopupStyle.CalcSize(new GUIContent(mode));
-
-                    if (size.x > maxWidth)
-                    {
-                        maxWidth = size.x;
-                    }
-                }
-
-                float popupWidth = Mathf.Clamp(maxWidth + 20, 100, 220);
-                GUILayout.BeginHorizontal();
-
-                int selectedIndex = EditorGUILayout.Popup(m_resourcesModeIndex, m_resourcesModeNames,
-                    ToolbarStyles.PopupStyle, GUILayout.Width(popupWidth));
-                if (selectedIndex != m_resourcesModeIndex)
-                {
-                    Debug.Log($"更改编辑器资源运行模式：{m_resourcesModeNames[m_resourcesModeIndex]}");
-                    m_resourcesModeIndex = selectedIndex;
-                    EditorPrefs.SetInt("EditorPlayMode", m_resourcesModeIndex);
-                    OnResourcesModeIndexChanged(m_resourcesModeIndex);
-                }
-                GUILayout.EndHorizontal();
+                int index = EditorPrefs.GetInt(MODE_KEY);
+                return index >= 0 && index < s_resourcesModeNames.Length ? index : 1;
             }
-            EditorGUI.EndDisabledGroup();
         }
 
-        private static void OnResourcesModeIndexChanged(int resourcesModeIndex)
+        internal static string Label => s_resourcesModeNames[ResourceModeIndex];
+
+        internal static void ShowMenu(Rect dropDownRect)
         {
-            // 将索引转换为 EPlayMode 枚举
-            EPlayMode newPlayMode = IndexToPlayMode(resourcesModeIndex);
-            // 查找场景中所有的 ResourceModuleDriver
-            ResourceModuleDriver driver;
-#if UNITY_6000_0_OR_NEWER
-            driver = Object.FindAnyObjectByType<ResourceModuleDriver>();
-#else
-            driver = Object.FindObjectOfType<ResourceModuleDriver>();
+            var menu = new GenericMenu();
+            int selected = ResourceModeIndex;
+            for (int index = 0; index < s_resourcesModeNames.Length; index++)
+            {
+                menu.AddItem(new GUIContent(s_resourcesModeNames[index]), selected == index, OnResourcesModeIndexChanged, index);
+            }
+
+            menu.DropDown(dropDownRect);
+        }
+
+        private static void OnResourcesModeIndexChanged(object selection)
+        {
+            int index = (int)selection;
+            if (EditorApplication.isPlayingOrWillChangePlaymode || index == EditorPrefs.GetInt(MODE_KEY, -1))
+            {
+                return;
+            }
+
+            EditorPrefs.SetInt(MODE_KEY, index);
+#if UNITY_6000_3_OR_NEWER
+            MainToolbarExtender.RefreshPlayMode();
 #endif
-            GameObject go = null;
-            if (driver.gameObject.scene.IsValid())
+
+            var driver = Utility.UnityUtil.FindObjectOfType<ResourceModuleDriver>();
+            if (driver == null || !driver.gameObject.scene.IsValid())
             {
-                driver.PlayMode = newPlayMode;
-                EditorUtility.SetDirty(driver);
-                go = driver.gameObject;
-                SaveParentPrefab(go);
+                return;
             }
 
-            // 如果有对象被修改，刷新Inspector
-            if (go != null)
+            // 与 ResourceModuleDriverInspector 共用序列化编号，只应用运行模式，不保存其他预制体覆盖。
+            using var serializedDriver = new SerializedObject(driver);
+            var mode = serializedDriver.FindProperty("playMode");
+            mode.enumValueIndex = index;
+            serializedDriver.ApplyModifiedProperties();
+            if (mode.prefabOverride)
             {
-                Selection.activeObject = go;
-            }
-        }
-
-        private static void SaveParentPrefab(GameObject targetObject)
-        {
-            // 获取该GameObject对应的预制体根源
-            GameObject prefabRoot = PrefabUtility.GetOutermostPrefabInstanceRoot(targetObject);
-
-            if (prefabRoot != null)
-            {
-                // 获取预制体资产路径
-                string prefabAssetPath = PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(prefabRoot);
-
-                if (!string.IsNullOrEmpty(prefabAssetPath))
+                var root = PrefabUtility.GetOutermostPrefabInstanceRoot(driver.gameObject);
+                var path = PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(root);
+                if (!string.IsNullOrEmpty(path))
                 {
-                    // 保存预制体修改
-                    PrefabUtility.SaveAsPrefabAssetAndConnect(prefabRoot, prefabAssetPath, InteractionMode.UserAction);
-                    Debug.Log($"已保存预制体: {prefabAssetPath} 的资源运行模式: {m_resourcesModeNames[m_resourcesModeIndex]}");
-                    AssetDatabase.SaveAssets();
-                    AssetDatabase.Refresh();
+                    PrefabUtility.ApplyPropertyOverride(mode, path, InteractionMode.UserAction);
                 }
             }
-        }
 
-        private static EPlayMode IndexToPlayMode(int index)
-        {
-            return index switch
-            {
-                0 => EPlayMode.EditorSimulateMode,
-                1 => EPlayMode.OfflinePlayMode,
-                2 => EPlayMode.HostPlayMode,
-                3 => EPlayMode.WebPlayMode,
-                _ => EPlayMode.EditorSimulateMode
-            };
-        }
-
-        private static class ToolbarStyles
-        {
-            public static readonly GUIStyle PopupStyle;
-
-            static ToolbarStyles()
-            {
-                PopupStyle = new GUIStyle(EditorStyles.popup)
-                {
-                    alignment = TextAnchor.MiddleLeft,
-                    padding = new RectOffset(6, 6, 0, 0)
-                };
-            }
+            Selection.activeObject = driver.gameObject;
         }
     }
 }
-
-#endif
