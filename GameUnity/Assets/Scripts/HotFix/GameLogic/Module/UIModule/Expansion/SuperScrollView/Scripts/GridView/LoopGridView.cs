@@ -63,8 +63,8 @@ namespace SuperScrollView
             public Vector2 mCheckedPosition;
         }
 
-        Dictionary<int, GridItemPool> mItemPoolDict = new Dictionary<int, GridItemPool>();
-        Dictionary<string, int> mItemPoolNameToIdDict = new Dictionary<string, int>();
+        Dictionary<ulong, GridItemPool> mItemPoolDict = new Dictionary<ulong, GridItemPool>();
+        Dictionary<string, ulong> mItemPoolNameToIdDict = new Dictionary<string, ulong>();
         List<GridItemPool> mItemPoolList = new List<GridItemPool>();
         [SerializeField]
         List<GridViewItemPrefabConfData> mItemPrefabDataList = new List<GridViewItemPrefabConfData>();
@@ -408,7 +408,7 @@ namespace SuperScrollView
         public LoopGridViewItem NewListViewItem(string itemPrefabName)
         {
             GridItemPool pool = null;
-            if (mItemPoolNameToIdDict.TryGetValue(itemPrefabName, out int prefabId) == false ||
+            if (mItemPoolNameToIdDict.TryGetValue(itemPrefabName, out ulong prefabId) == false ||
                 mItemPoolDict.TryGetValue(prefabId, out pool) == false)
             {
                 pool = TryCreateItemPool(itemPrefabName);
@@ -437,7 +437,7 @@ namespace SuperScrollView
                 return null;
             }
             GridItemPool pool = null;
-            int prefabId = prefabGo.GetInstanceID();
+            ulong prefabId = prefabGo.GetItemPrefabId();
             if (mItemPoolDict.TryGetValue(prefabId, out pool) == false)
             {
                 pool = TryCreateItemPool(prefabGo);
@@ -481,7 +481,7 @@ namespace SuperScrollView
                 }
                 go.SetActive(false);
                 go.name = itemPrefabName;
-                int prefabId = go.GetInstanceID();
+                ulong prefabId = go.GetItemPrefabId();
                 GridItemPool pool = new GridItemPool();
                 pool.Init(go, 0, mContainerTrans);
                 mItemPoolDict[prefabId] = pool;
@@ -509,7 +509,7 @@ namespace SuperScrollView
                     itemPrefab.AddComponent<LoopGridViewItem>();
                 }
                 itemPrefab.SetActive(false);
-                int prefabId = itemPrefab.GetInstanceID();
+                ulong prefabId = itemPrefab.GetItemPrefabId();
                 GridItemPool pool = new GridItemPool();
                 pool.Init(itemPrefab, 0, mContainerTrans);
                 mItemPoolDict[prefabId] = pool;
@@ -1263,7 +1263,7 @@ namespace SuperScrollView
             {
                 return;
             }
-            if (mItemPoolNameToIdDict.TryGetValue(item.ItemPrefabName, out int prefabId) &&
+            if (mItemPoolNameToIdDict.TryGetValue(item.ItemPrefabName, out ulong prefabId) &&
                 mItemPoolDict.TryGetValue(prefabId, out pool))
             {
                 pool.RecycleItem(item);
@@ -1365,7 +1365,7 @@ namespace SuperScrollView
                     continue;
                 }
                 string prefabName = data.mItemPrefab.name;
-                int prefabId = data.mItemPrefab.GetInstanceID();
+                ulong prefabId = data.mItemPrefab.GetItemPrefabId();
                 if (mItemPoolDict.ContainsKey(prefabId) || mItemPoolNameToIdDict.ContainsKey(prefabName))
                 {
                     Debug.LogError("A item prefab with name " + prefabName + " has existed!");

@@ -80,8 +80,8 @@ namespace SuperScrollView
             }
         }
 
-        Dictionary<int, ItemPool> mItemPoolDict = new Dictionary<int, ItemPool>();
-        Dictionary<string, int> mItemPoolNameToIdDict = new Dictionary<string, int>();
+        Dictionary<ulong, ItemPool> mItemPoolDict = new Dictionary<ulong, ItemPool>();
+        Dictionary<string, ulong> mItemPoolNameToIdDict = new Dictionary<string, ulong>();
         List<ItemPool> mItemPoolList = new List<ItemPool>();
         [SerializeField]
         List<ItemPrefabConfData> mItemPrefabDataList = new List<ItemPrefabConfData>();
@@ -262,7 +262,7 @@ namespace SuperScrollView
                 return;
             }
             ItemPool pool = null;
-            if (mItemPoolNameToIdDict.TryGetValue(prefabName, out int oldPrefabId) == false ||
+            if (mItemPoolNameToIdDict.TryGetValue(prefabName, out ulong oldPrefabId) == false ||
                 mItemPoolDict.TryGetValue(oldPrefabId, out pool) == false)
             {
                 return;
@@ -278,7 +278,7 @@ namespace SuperScrollView
             ClearAllTmpRecycledItem();
             pool.DestroyAllItem();
             pool.Init(data.mItemPrefab, data.mPadding, data.mStartPosOffset,data.mInitCreateCount, mContainerTrans);
-            int newPrefabId = data.mItemPrefab.GetInstanceID();
+            ulong newPrefabId = data.mItemPrefab.GetItemPrefabId();
             if (newPrefabId != oldPrefabId)
             {
                 mItemPoolDict.Remove(oldPrefabId);
@@ -846,7 +846,7 @@ namespace SuperScrollView
         public LoopListViewItem2 NewListViewItem(string itemPrefabName)
         {
             ItemPool pool = null;
-            if (mItemPoolNameToIdDict.TryGetValue(itemPrefabName, out int prefabId) == false ||
+            if (mItemPoolNameToIdDict.TryGetValue(itemPrefabName, out ulong prefabId) == false ||
                 mItemPoolDict.TryGetValue(prefabId, out pool) == false)
             {
                 pool = TryCreateItemPool(itemPrefabName);
@@ -875,7 +875,7 @@ namespace SuperScrollView
                 return null;
             }
             ItemPool pool = null;
-            int prefabId = prefabGo.GetInstanceID();
+            ulong prefabId = prefabGo.GetItemPrefabId();
             if (mItemPoolDict.TryGetValue(prefabId, out pool) == false)
             {
                 pool = TryCreateItemPool(prefabGo);
@@ -921,7 +921,7 @@ namespace SuperScrollView
                 }
                 go.SetActive(false);
                 go.name = itemPrefabName;
-                int prefabId = go.GetInstanceID();
+                ulong prefabId = go.GetItemPrefabId();
                 ItemPool pool = new ItemPool();
                 pool.Init(go, 0, 0, 0, mContainerTrans);
                 mItemPoolDict[prefabId] = pool;
@@ -950,7 +950,7 @@ namespace SuperScrollView
                     itemPrefab.AddComponent<LoopListViewItem2>();
                 }
                 itemPrefab.SetActive(false);
-                int prefabId = itemPrefab.GetInstanceID();
+                ulong prefabId = itemPrefab.GetItemPrefabId();
                 ItemPool pool = new ItemPool();
                 pool.Init(itemPrefab, 0, 0, 0, mContainerTrans);
                 mItemPoolDict[prefabId] = pool;
@@ -1462,7 +1462,7 @@ namespace SuperScrollView
                 return true;
             }
             if (!string.IsNullOrEmpty(item.ItemPrefabName) &&
-                mItemPoolNameToIdDict.TryGetValue(item.ItemPrefabName, out int prefabId))
+                mItemPoolNameToIdDict.TryGetValue(item.ItemPrefabName, out ulong prefabId))
             {
                 return mItemPoolDict.TryGetValue(prefabId, out pool);
             }
@@ -1670,7 +1670,7 @@ namespace SuperScrollView
                     continue;
                 }
                 string prefabName = data.mItemPrefab.name;
-                int prefabId = data.mItemPrefab.GetInstanceID();
+                ulong prefabId = data.mItemPrefab.GetItemPrefabId();
                 if (mItemPoolDict.ContainsKey(prefabId) || mItemPoolNameToIdDict.ContainsKey(prefabName))
                 {
                     Debug.LogError("A item prefab with name " + prefabName + " has existed!");
