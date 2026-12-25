@@ -9,12 +9,13 @@ namespace GameLogic
     public static class UIButtonDrawEditor
     {
         [MenuItem("GameObject/UI/UIButton", priority = 30)]
-        public static void CreateUIButton()
+        public static void CreateUIButton(MenuCommand command = null)
         {
+            var parent = command?.context as GameObject ?? Selection.activeGameObject;
             // 创建 UIButton 物体
             GameObject buttonObject = ObjectFactory.CreateGameObject("UIButton", typeof(RectTransform), typeof(UIImage), typeof(UIButton));
             UIButton uiBtn = buttonObject.GetComponent<UIButton>();
-            UnityEditorUtil.ResetInCanvasFor(uiBtn.rectTransform);
+            UnityEditorUtil.ResetInCanvasFor(uiBtn.rectTransform, parent);
             uiBtn.transition = Selectable.Transition.None;
             // Navigation btnNavigation = uiBtn.navigation;
             // btnNavigation.mode = Navigation.Mode.None;

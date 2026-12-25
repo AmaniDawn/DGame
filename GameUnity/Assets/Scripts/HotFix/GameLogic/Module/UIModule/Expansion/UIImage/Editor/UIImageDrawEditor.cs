@@ -8,11 +8,12 @@ namespace GameLogic
     public class UIImageDrawEditor
     {
         [MenuItem("GameObject/UI/UIImage", priority = 32)]
-        public static void CreateUIImage()
+        public static void CreateUIImage(MenuCommand command = null)
         {
+            var parent = command?.context as GameObject ?? Selection.activeGameObject;
             GameObject imageObject = ObjectFactory.CreateGameObject("UIImage", typeof(RectTransform), typeof(UIImage));
             UIImage uiImage = imageObject.GetComponent<UIImage>();
-            UnityEditorUtil.ResetInCanvasFor(uiImage.rectTransform);
+            UnityEditorUtil.ResetInCanvasFor(uiImage.rectTransform, parent);
             uiImage.rectTransform.localPosition = Vector3.zero;
             uiImage.raycastTarget = false;
 
