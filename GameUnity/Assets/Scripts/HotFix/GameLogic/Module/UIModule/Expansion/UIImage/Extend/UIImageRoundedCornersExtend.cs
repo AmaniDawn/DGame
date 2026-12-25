@@ -60,6 +60,11 @@ namespace GameLogic
                 return;
             }
             Vector4 v = GetDrawingDimensions(false);
+            if (!(v.z > v.x) || !(v.w > v.y))
+            {
+                vh.Clear();
+                return;
+            }
             Vector4 uv = m_image.overrideSprite != null ? DataUtility.GetOuterUV(m_image.overrideSprite) : Vector4.zero;
 
             var color32 = m_image.color;
@@ -166,6 +171,10 @@ namespace GameLogic
 
             int spriteW = Mathf.RoundToInt(size.x);
             int spriteH = Mathf.RoundToInt(size.y);
+            if (spriteW <= 0 || spriteH <= 0 || r.width <= 0f || r.height <= 0f)
+            {
+                return Vector4.zero;
+            }
 
             if (shouldPreserveAspect && size.sqrMagnitude > 0.0f)
             {
