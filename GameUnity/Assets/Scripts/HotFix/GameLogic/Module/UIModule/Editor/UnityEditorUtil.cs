@@ -9,80 +9,37 @@ namespace GameLogic
 {
     public class UnityEditorUtil
     {
-        /// <summary>
-        /// 设置新建的 UI 组件作为 Canvas的子物体
-        /// </summary>
-        /// <param name="rectTransform"></param>
-        public static void ResetInCanvasFor(RectTransform rectTransform)
+        // 菜单的目标父级在创建前确定，避免 ObjectFactory 或其他编辑器回调改变 Selection。
+        public static void ResetInCanvasFor(RectTransform rectTransform, GameObject parent)
         {
-            // 检查是否在预制体编辑模式
-            var prefabStage = PrefabStageUtility.GetCurrentPrefabStage();
-
-            if (prefabStage != null)
+            var stage = PrefabStageUtility.GetCurrentPrefabStage();
+            if (stage != null)
             {
-                // 预制体模式
-                PlaceUIElementInPrefabStage(rectTransform, prefabStage);
+                if (!parent || !stage.IsPartOfPrefabContents(parent))
+                {
+                    parent = stage.prefabContentsRoot;
+                }
             }
             else
             {
-                // 正常场景模式
-                PlaceUIElementInScene(rectTransform);
+                if (!parent || !parent.scene.IsValid() ||
+                    (parent.transform is not RectTransform && !parent.GetComponentInParent<Canvas>(true)))
+                {
+                    parent = GetOrCreateCanvas().gameObject;
+                }
+
+                if (!DGame.Utility.UnityUtil.FindObjectOfType<UnityEngine.EventSystems.EventSystem>())
+                {
+                    ObjectFactory.CreateGameObject("EventSystem", typeof(UnityEngine.EventSystems.EventSystem),
+                        typeof(UnityEngine.EventSystems.StandaloneInputModule));
+                }
             }
 
+            Undo.SetTransformParent(rectTransform, parent.transform, false, "创建 UI 控件");
             rectTransform.localScale = Vector3.one;
-            rectTransform.localPosition = new Vector3(rectTransform.localPosition.x, rectTransform.localPosition.y, 0);
+            rectTransform.localRotation = Quaternion.identity;
+            rectTransform.localPosition = Vector3.zero;
             Selection.activeGameObject = rectTransform.gameObject;
-        }
-
-        /// <summary>
-        /// 在预制体编辑模式下放置 UI 元素
-        /// </summary>
-        private static void PlaceUIElementInPrefabStage(RectTransform rectTransform, PrefabStage prefabStage)
-        {
-            rectTransform.SetParent(Selection.activeTransform);
-
-            if (!ParentHasCanvas(rectTransform))
-            {
-                // 在预制体中查找 Canvas
-                GameObject prefabRoot = prefabStage.prefabContentsRoot;
-                Canvas canvas = prefabRoot.GetComponentInChildren<Canvas>();
-
-                if (canvas != null)
-                {
-                    rectTransform.SetParent(canvas.transform);
-                }
-                else
-                {
-                    // 在预制体根物体下创建 Canvas
-                    Canvas canvasObject = new GameObject("Canvas", typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster)).GetComponent<Canvas>();
-                    canvasObject.transform.SetParent(prefabRoot.transform, false);
-                    canvasObject.renderMode = RenderMode.ScreenSpaceOverlay;
-                    rectTransform.SetParent(canvasObject.transform);
-                }
-            }
-        }
-
-        /// <summary>
-        /// 在场景模式下放置 UI 元素
-        /// </summary>
-        private static void PlaceUIElementInScene(RectTransform rectTransform)
-        {
-            rectTransform.SetParent(Selection.activeTransform);
-
-            if (!ParentHasCanvas(rectTransform))
-            {
-                // 如果不存在具有 canvas 组件的父物体 就查找或创建一个场景中存在的
-                Transform canvas = GetOrCreateCanvas();
-                rectTransform.SetParent(canvas);
-            }
-
-            if (!DGame.Utility.UnityUtil.FindObjectOfType<UnityEngine.EventSystems.EventSystem>())
-            {
-                // 创建 EventSystem 组件
-                GameObject eventSystem = new GameObject("EventSystem",
-                    typeof(UnityEngine.EventSystems.EventSystem),
-                    typeof(UnityEngine.EventSystems.StandaloneInputModule));
-            }
         }
 
         /// <summary>
@@ -110,25 +67,6 @@ namespace GameLogic
                 }
                 return canvasObject.transform;
             }
-        }
-
-        /// <summary>
-        /// 查询父物体是否存在 Canvas 组件
-        /// </summary>
-        /// <param name="transf">子物体</param>
-        /// <returns></returns>
-        public static bool ParentHasCanvas(Transform transf)
-        {
-            while (transf.parent)
-            {
-                transf = transf.parent;
-
-                if (transf.TryGetComponent<Canvas>(out var canvas))
-                {
-                    return true;
-                }
-            }
-            return false;
         }
 
         public static Rect GetGUIRect(float width, float height)
