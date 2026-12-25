@@ -11,11 +11,12 @@ namespace GameLogic
     public static class UITextDrawEditor
     {
         [MenuItem("GameObject/UI/UIText", priority = 31)]
-        public static void CreateUIText()
+        public static void CreateUIText(MenuCommand command = null)
         {
+            var parent = command?.context as GameObject ?? Selection.activeGameObject;
             GameObject textObject = ObjectFactory.CreateGameObject("UIText", typeof(RectTransform), typeof(UIText));
             UIText uiText = textObject.GetComponent<UIText>();
-            UnityEditorUtil.ResetInCanvasFor(uiText.rectTransform);
+            UnityEditorUtil.ResetInCanvasFor(uiText.rectTransform, parent);
             uiText.text = "UIText";
             uiText.color = Color.black;
             uiText.fontSize = 24;

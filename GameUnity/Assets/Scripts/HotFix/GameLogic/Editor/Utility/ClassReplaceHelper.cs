@@ -5,7 +5,7 @@ using UnityEngine;
 
 public static class ClassReplaceHelper
 {
-#if UNITY_6000_1_OR_NEWER
+#if UNITY_6000_2_OR_NEWER
     public static EntityId GetClassID(System.Type type)
 #else
     public static int GetClassID(System.Type type)
@@ -23,7 +23,7 @@ public static class ClassReplaceHelper
         return classID;
     }
 
-#if UNITY_6000_1_OR_NEWER
+#if UNITY_6000_2_OR_NEWER
     public static EntityId GetClassID<T>() where T : MonoBehaviour => GetClassID(typeof(T));
 #else
     public static int GetClassID<T>() where T : MonoBehaviour => GetClassID(typeof(T));
