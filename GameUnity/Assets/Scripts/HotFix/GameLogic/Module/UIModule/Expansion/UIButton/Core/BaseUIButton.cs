@@ -58,6 +58,7 @@ namespace GameLogic
 
         protected override void OnEnable()
         {
+            base.OnEnable();
             m_uiButtonClickProtect?.OnEnable();
             m_uiButtonClickScale?.OnEnable(transform);
         }
@@ -179,11 +180,13 @@ namespace GameLogic
         protected override void OnDisable()
         {
             m_uiButtonClickScale?.OnDestroy(transform);
+            base.OnDisable();
         }
 
         protected override void OnDestroy()
         {
             m_uiButtonClickScale?.OnDestroy(transform);
+            base.OnDestroy();
         }
 
         /// <summary>
