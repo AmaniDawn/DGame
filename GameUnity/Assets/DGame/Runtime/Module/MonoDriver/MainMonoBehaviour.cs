@@ -8,6 +8,7 @@ namespace DGame
     {
         private class MainMonoBehaviour : MonoBehaviour
         {
+            private MonoDriver m_owner;
             private event Action OnUpdateEvent;
             private event Action OnFixedUpdateEvent;
             private event Action OnLateUpdateEvent;
@@ -15,6 +16,16 @@ namespace DGame
             private event Action OnDrawGizmosEvent;
             private event Action OnDrawGizmosSelectedEvent;
             private event Action<bool> OnApplicationPauseEvent;
+
+            internal void BindOwner(MonoDriver owner)
+            {
+                m_owner = owner;
+            }
+
+            private void OnApplicationQuit()
+            {
+                s_isQuitting = true;
+            }
 
             private void Update()
             {
@@ -33,6 +44,7 @@ namespace DGame
 
             private void OnDestroy()
             {
+                m_owner?.NotifyDriverDestroyed();
                 OnDestroyEvent?.Invoke();
             }
 
