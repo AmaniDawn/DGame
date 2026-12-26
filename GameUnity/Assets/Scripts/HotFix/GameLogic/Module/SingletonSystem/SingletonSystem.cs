@@ -244,7 +244,7 @@ namespace GameLogic
 
         private static void CheckInit()
         {
-            if (m_initialized)
+            if (m_initialized || !Application.isPlaying)
             {
                 return;
             }
@@ -278,18 +278,20 @@ namespace GameLogic
 
             if (m_monoDriver == null)
             {
-                m_monoDriver = ModuleSystem.GetModule<IMonoDriver>();
+                return;
             }
-            m_monoDriver?.RemoveUpdateListener(OnUpdate);
-            m_monoDriver?.RemoveFixedUpdateListener(OnFixedUpdate);
-            m_monoDriver?.RemoveLateUpdateListener(OnLateUpdate);
+
+            m_monoDriver.RemoveUpdateListener(OnUpdate);
+            m_monoDriver.RemoveFixedUpdateListener(OnFixedUpdate);
+            m_monoDriver.RemoveLateUpdateListener(OnLateUpdate);
 
 #if UNITY_EDITOR
 
-            m_monoDriver?.RemoveOnDrawGizmosListener(OnDrawGizmos);
-            m_monoDriver?.RemoveOnDrawGizmosSelectedListener(OnDrawGizmosSelected);
+            m_monoDriver.RemoveOnDrawGizmosListener(OnDrawGizmos);
+            m_monoDriver.RemoveOnDrawGizmosSelectedListener(OnDrawGizmosSelected);
 
 #endif
+            m_monoDriver = null;
         }
 
         private static void OnUpdate()
