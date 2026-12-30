@@ -211,6 +211,18 @@ class WorkflowCoreTests(unittest.TestCase):
             checks.solution_inputs(Context(project))
         self.assertEqual(raised.exception.status, "blocked")
 
+    def test_sources_in_ignored_folders_are_not_required(self):
+        project = self.project()
+        (project / "Assets/Ignored~").mkdir(parents=True)
+        (project / "Assets/Ignored~/Nested").mkdir()
+        (project / "Assets/Ignored~/Nested/Local.cs").write_text("class Local {}", encoding="utf-8")
+        (project / "Assets/Kept~Script.cs").write_text("class Kept {}", encoding="utf-8")
+        (project / "Game.csproj").write_text(
+            '<Project><ItemGroup><Compile Include="Assets\\Kept~Script.cs"/></ItemGroup></Project>', encoding="utf-8")
+        (project / "GameUnity.sln").write_text(
+            'Project("{FAKE}") = "Game", "Game.csproj", "{GAME}"\nEndProject\n', encoding="utf-8")
+        self.assertEqual(checks.solution_inputs(Context(project)), {"projects": 1, "sources": 1})
+
     def test_zero_tests_are_blocked(self):
         with self.assertRaises(WorkflowError) as raised:
             test_listing({"tests": []}, "editor", "DGame", "assembly")

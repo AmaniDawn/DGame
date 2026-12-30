@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from fnmatch import filter as filter_files
+from pathlib import Path
+import os
 import re
 import shutil
 import sys
@@ -152,8 +155,14 @@ def solution_inputs(context):
         for item in ET.parse(path).getroot().iter():
             if item.tag.rsplit("}", 1)[-1] == "Compile" and item.get("Include"):
                 sources.add((path.parent / item.get("Include").replace("\\", "/")).resolve())
-    missing = [str(path.relative_to(context.project)) for path in (context.project / "Assets").rglob("*.cs")
-               if path.resolve() not in sources]
+    missing = []
+    for directory, folders, files in os.walk(context.project / "Assets"):
+        # Unity skips entire folders whose names end in ~.
+        folders[:] = [name for name in folders if not name.endswith("~")]
+        for name in filter_files(files, "*.cs"):
+            path = Path(directory) / name
+            if path.resolve() not in sources:
+                missing.append(str(path.relative_to(context.project)))
     if missing:
         blocked("Sources absent from the generated solution; regenerate project files: " + ", ".join(missing[:30]))
     return {"projects": len(projects), "sources": len(sources)}
