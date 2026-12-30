@@ -11,7 +11,7 @@ description: DGame Luban 配置开发与排错。用于 GameConfig 数据、表�
 | --- | --- |
 | 查询编译后的表、Bean、Enum、Schema，执行 Luban 校验 | 官方 Agent CLI；已加载时也可用 Luban MCP |
 | 修改 Excel、字段、数据行，检查引用 | `scripts/luban_helper.py`；写入前读取 [操作指南](references/operating-guide.md) |
-| 校验现有导表流程、隔离导表、生产导表 | 仓库 Workflow，见下方导表流程 |
+| 生产导表、校验导表流程、隔离导表 | 直接调用导表脚本或按需使用仓库 Workflow，见下方导表流程 |
 | 工具安装、恢复、版本、MCP 配置 | [工具恢复指南](references/tool-recovery.md)；来源与部署见 [官方工具接入](references/official-ai.md) |
 
 所有命令从仓库根执行。查询示例：
@@ -53,21 +53,23 @@ Agent CLI 默认目标为 `client`，可显式使用 `--target server/all`。MCP
 
 ## 导表流程
 
+任务内可直接执行生产导表；Windows 非交互调用必须设置 `AUTO_CONTINUE`：
+
+```powershell
+cmd /c "set AI_MODE=1 && set AUTO_CONTINUE=1 && GameConfig\GenerateTool_Binary\gen_bin_client_lazyload.bat"
+```
+
+需要隔离校验、隔离回归或统一报告时，可按需使用仓库 Workflow：
+
 ```powershell
 python .agents/scripts/workflow.py luban validate
 python .agents/scripts/workflow.py luban test
 python .agents/scripts/workflow.py luban preview --mode lazyload
 ```
 
-`validate` 和 `test` 使用隔离目录；`preview` 记录隔离产物与当前输入，生产写入按仓库授权执行 `approve` / `apply`。需要 Unity 测试时在 preview 中显式指定 `--editmode-filter` / `--playmode-filter`。命令超时先核对真实状态，不自动重放。
+`validate` 和 `test` 使用隔离目录；选择 Workflow 执行生产写入时遵循 `preview / approve / apply`，需要 Unity 测试时在 preview 中显式指定 `--editmode-filter` / `--playmode-filter`。命令超时先核对真实状态，不自动重放。
 
-已明确授权直接导表时，Windows 非交互调用必须设置 `AUTO_CONTINUE`：
-
-```powershell
-cmd /c "set AI_MODE=1 && set AUTO_CONTINUE=1 && GameConfig\GenerateTool_Binary\gen_bin_client_lazyload.bat"
-```
-
-MCP 配置默认只启用查询和校验；生产生成沿用 Workflow。工具安装与升级本身不授权生产导表、提交或发布。
+MCP 配置默认只启用查询和校验；工具安装与升级本身不自动触发生产导表、提交或发布。
 
 ## 按主题读取
 
