@@ -21,7 +21,7 @@ python .agents/scripts/workflow.py check
 
 读取[仓库规则](../AGENTS.md)和[Unity 工程规则](../GameUnity/AGENTS.md)，检查已有修改，按任务读取源码与相关技能，再实施、验证和交付证据。API、程序集和实际工具结果优先于参考文档。
 
-Unity 日常查询、对象/资源操作、编译和测试使用已加载的原生 MCP 工具或直接 CLI，按 [unity-cli 技能](skills/unity-cli/SKILL.md) 核对当前工程。Workflow 用于组合验证、CI 和统一报告，Luban 生产导表继续使用其审批流程。
+Unity 日常查询、对象/资源操作、编译和测试使用已加载的原生 MCP 工具或直接 CLI，按 [unity-cli 技能](skills/unity-cli/SKILL.md) 核对当前工程。Luban 配置修改与生产导表可按任务直接执行，Workflow 按需用于组合验证、CI、隔离回归和统一报告。
 
 小改按影响选择检查；跨模块、高风险或多阶段任务使用[任务模板](templates/task.md)记录目标、验收、决策、授权和证据。技能路由与授权边界以仓库规则为准。
 
@@ -77,9 +77,9 @@ Editor 操作绑定当前工程的绝对路径，MCP、CLI 与 Workflow 操作�
 
 原生 Unity 写入先读取目标，明确工程、命令、输入和影响路径；支持 `dry_run` 时直接预览，无该参数时展示具体变更范围。普通任务内操作使用已有授权，删除、覆盖、设置、依赖、平台和真实构建遵守仓库授权要求。选择 Workflow 写入入口时才使用其 preview、approve、apply；READ_ONLY/MUTATIONS 白名单只限制 Workflow 本身，不作为原生工具的能力边界。
 
-Luban 生产导表继续使用 preview、approve、apply，审批记录只能来自真实用户确认。范围或输入变化后重新核对授权；所有入口超时后先查询实际状态，不自动重放。
+Luban 配置修改与生产导表可按任务直接执行，无需强制经过审批流程；选择 Workflow 导表入口时按其 `preview / approve / apply` 契约执行。所有入口超时后先查询实际状态，不自动重放。
 
-Luban 的 validate/test 使用隔离目录，生产导表见 [luban-dev](skills/luban-dev/SKILL.md)。preview 先记录隔离产物清单，apply 导表后核对生产产物，再验证构建和 Editor 编译；需要测试时在 preview 中显式指定两个模式的程序集过滤器。lazyload 与 standard 不自动互相回退。
+Luban 的 validate/test 使用隔离目录，生产导表见 [luban-dev](skills/luban-dev/SKILL.md)。导表后核对生产产物及代码与 Binary 成对生成，再按影响验证构建和 Editor 编译；使用 Workflow `preview` 且需要测试时，显式指定两个模式的程序集过滤器。lazyload 与 standard 不自动互相回退。
 
 删除、覆盖、包依赖、ProjectSettings、平台切换、真实构建与发布的授权要求见仓库规则；完成验证不等于获得发布授权。
 
