@@ -2,220 +2,186 @@
 using System.Collections.Generic;
 using System.Threading;
 using Cysharp.Threading.Tasks;
+using Object = UnityEngine.Object;
 
 namespace DGame
 {
     internal partial class ResourceExtComponent
     {
-        private class LoadingState : MemoryObject
+        private sealed class SharedLoad
         {
-            public CancellationTokenSource Cts { get; set; }
-            public string Location { get; set; }
-
-            public void Cancel()
-            {
-                if (Cts != null && !Cts.IsCancellationRequested)
-                {
-                    Cts.Cancel();
-                }
-            }
-
-            public override void OnRelease()
-            {
-                var cts = Cts;
-                Cts = null;
-                if (cts != null)
-                {
-                    cts.Dispose();
-                }
-                Location = string.Empty;
-            }
+            public readonly HashSet<Object> Targets = new();
+            public UniTaskCompletionSource Completion;
         }
 
         private static IResourceModule m_resourceModule;
 
         public static IResourceModule ResourceModule => m_resourceModule;
 
-        private static readonly Dictionary<UnityEngine.Object, LoadingState> m_loadingStates = new Dictionary<UnityEngine.Object, LoadingState>();
-
-        private bool m_isDestroyed;
+        // 目标决定哪个请求有效，地址决定复用哪次加载。调用方的取消令牌只影响自身。
+        private readonly Dictionary<Object, (ISetAssetObject Request, CancellationToken Token)> m_pending = new();
+        private readonly Dictionary<string, SharedLoad> m_loading = new();
 
         private void InitializedResources()
         {
             m_resourceModule = ModuleSystem.GetModule<IResourceModule>();
         }
 
-        /// <summary>
-        /// 通过资源系统设置资源
-        /// </summary>
-        /// <param name="setAssetObject">需要设置的对象</param>
-        /// <param name="cancellationToken">CancellationToken</param>
-        public async UniTaskVoid SetAssetByResources<T>(ISetAssetObject setAssetObject,
-            CancellationToken cancellationToken) where T : UnityEngine.Object
+        public UniTaskVoid SetAssetByResources<T>(ISetAssetObject setAssetObject, CancellationToken cancellationToken)
+            where T : Object
         {
             var target = setAssetObject.TargetObject;
-            var location = setAssetObject.Location;
-            if (target == null || m_isDestroyed)
+            if (target == null)
             {
                 MemoryPool.Release(setAssetObject);
-                return;
+                return default;
             }
-            var loadingState = CreateLoadingState(target, location, cancellationToken);
-            var linkedTokenSource = loadingState.Cts;
 
-            var hasLoadingMarker = false;
-            var setAssetObjectTransferred = false;
-            T loadedResource = null;
-            var resourceRegistered = false;
+            // 即使本次命中当前图片，也要撤下此前尚未完成的换图请求。
+            if (m_pending.Remove(target, out var old))
+            {
+                if (m_loading.TryGetValue(old.Request.Location, out var previousLoad))
+                {
+                    previousLoad.Targets.Remove(target);
+                }
+                MemoryPool.Release(old.Request);
+            }
 
+            if (cancellationToken.IsCancellationRequested)
+            {
+                MemoryPool.Release(setAssetObject);
+                return default;
+            }
+
+            var location = setAssetObject.Location;
+            m_bindings.TryGetValue(target, out var binding);
+            if (binding != null && binding.assetObject.Location == location)
+            {
+                SetAsset(setAssetObject, binding.assetTarget, binding);
+                return default;
+            }
+
+            var cached = m_assetItemPool.Spawn(location);
+            if (cached != null)
+            {
+                SetAsset(setAssetObject, (T)cached.Target, binding);
+                return default;
+            }
+
+            m_pending.Add(target, (setAssetObject, cancellationToken));
+            if (m_loading.TryGetValue(location, out var load))
+            {
+                load.Targets.Add(target);
+                return default;
+            }
+
+            load = new SharedLoad();
+            load.Targets.Add(target);
+            m_loading.Add(location, load);
+            return LoadShared<T>(location, load);
+        }
+
+        // 图集子图仍等待同地址散图完成，无需逐帧查询。
+        private UniTask TryWaitingLoading(string location)
+        {
+            return m_loading.TryGetValue(location, out var load)
+                ? (load.Completion ??= new UniTaskCompletionSource()).Task
+                : UniTask.CompletedTask;
+        }
+
+        private async UniTaskVoid LoadShared<T>(string location, SharedLoad load) where T : Object
+        {
+            var resources = m_resourceModule;
+            var lifetime = destroyCancellationToken;
+            T asset = null;
             try
             {
-                // 等待其他可能正在进行的加载
-                await TryWaitingLoading(location).AttachExternalCancellation(linkedTokenSource.Token);
-
-                // 再次检查是否被新请求替换
-                if (!IsCurrentRequest(target, loadingState))
+                asset = await resources.LoadAssetAsync<T>(location, lifetime);
+                if (asset == null && !lifetime.IsCancellationRequested)
                 {
-                    return;
-                }
-
-                // 检查缓存
-                if (m_assetItemPool.CanSpawn(location))
-                {
-                    var assetObject = (T)m_assetItemPool.Spawn(location).Target;
-                    DetachCurrentRequest(target, loadingState);
-                    setAssetObjectTransferred = true;
-                    SetAsset(setAssetObject, assetObject);
-                }
-                else
-                {
-                    // 防止重复加载同一资源。
-                    if (!m_loadingAssetList.Add(location))
-                    {
-                        // 已经在加载中，等待回调处理。
-                        DLogger.Warning($"资源仍在加载中，跳过重复请求: {location}");
-                        return;
-                    }
-
-                    hasLoadingMarker = true;
-                    
-                    loadedResource = await m_resourceModule.LoadAssetAsync<T>(location, linkedTokenSource.Token);
-                    if (loadedResource == null)
-                    {
-                        if (linkedTokenSource.IsCancellationRequested)
-                        {
-                            return;
-                        }
-                        DLogger.Error($"加载资源失败，资源为空: {location}");
-                        return;
-                    }
-
-                    if (!IsCurrentRequest(target, loadingState))
-                    {
-                        return;
-                    }
-
-                    m_assetItemPool.Register(AssetItemObject.Create(location, loadedResource), true);
-                    resourceRegistered = true;
-                    DetachCurrentRequest(target, loadingState);
-                    setAssetObjectTransferred = true;
-                    SetAsset(setAssetObject, loadedResource);
+                    DLogger.Error($"加载资源失败，资源为空: {location}");
                 }
             }
-            catch (OperationCanceledException) when (linkedTokenSource.IsCancellationRequested)
+            catch (OperationCanceledException) when (lifetime.IsCancellationRequested)
             {
-                // 请求被替换或目标销毁属于正常取消流程
             }
             catch (Exception e)
             {
-                DLogger.Error($"Failed to load asset '{location}': {e}");
+                DLogger.Error($"加载资源失败 '{location}': {e}");
+            }
+
+            // 先摘除加载组。回调可重入，替换尚未分发的其他目标，不能改动当前枚举。
+            m_loading.Remove(location);
+            bool registered = false;
+            try
+            {
+                foreach (var target in load.Targets)
+                {
+                    if (!m_pending.TryGetValue(target, out var pending) || pending.Request.Location != location)
+                    {
+                        continue;
+                    }
+
+                    m_pending.Remove(target);
+                    if (target == null || asset == null || lifetime.IsCancellationRequested ||
+                        pending.Token.IsCancellationRequested)
+                    {
+                        MemoryPool.Release(pending.Request);
+                        continue;
+                    }
+
+                    if (!registered)
+                    {
+                        // 分发期间保留一个临时引用，避免首个回调换图导致池在超容量时提前释放。
+                        m_assetItemPool.Register(AssetItemObject.Create(location, asset), true);
+                        registered = true;
+                    }
+
+                    m_assetItemPool.Spawn(location);
+                    m_bindings.TryGetValue(target, out var binding);
+                    SetAsset(pending.Request, asset, binding);
+                }
             }
             finally
             {
-                DetachCurrentRequest(target, loadingState);
-
-                if (hasLoadingMarker)
+                if (registered)
                 {
-                    m_loadingAssetList.Remove(location);
+                    m_assetItemPool.Recycle(asset);
                 }
-
-                if (loadedResource != null && !resourceRegistered)
+                else if (asset != null)
                 {
-                    m_resourceModule.UnloadAsset(loadedResource);
+                    resources.UnloadAsset(asset);
                 }
-
-                if (!setAssetObjectTransferred)
-                {
-                    MemoryPool.Release(setAssetObject);
-                }
-                MemoryObject.Release(loadingState);
+                load.Completion?.TrySetResult();
             }
         }
 
-        private LoadingState CreateLoadingState(UnityEngine.Object target, string location, CancellationToken cancellationToken)
-        {
-            var loadingState = MemoryObject.Spawn<LoadingState>();
-            loadingState.Cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            loadingState.Location = location;
-            ReplaceLoadingState(target, loadingState);
-            return loadingState;
-        }
-
-        private void DetachCurrentRequest(UnityEngine.Object target, LoadingState expectedState)
-        {
-            if(m_loadingStates.TryGetValue(target, out var curState)
-               && ReferenceEquals(curState, expectedState))
-            {
-                m_loadingStates.Remove(target);   
-            }
-        }
-
-        private void ReplaceLoadingState(UnityEngine.Object target, LoadingState newState)
-        {
-            if (m_loadingStates.Remove(target, out var oldState))
-            {
-                oldState.Cancel();
-            }
-            m_loadingStates[target] = newState;
-        }
-        
-        private bool IsCurrentRequest(UnityEngine.Object target, LoadingState expectedState)
-        {
-            if (target == null || m_isDestroyed || expectedState.Cts.IsCancellationRequested)
-            {
-                return false;
-            }
-            return m_loadingStates.TryGetValue(target, out var curState) 
-                   && ReferenceEquals(curState, expectedState);
-        }
-
-        /// <summary>
-        /// 组件销毁时清理所有资源。
-        /// </summary>
         private void OnDestroy()
         {
-            m_isDestroyed = true;
             if (Instance == this)
             {
                 Instance = null;
             }
-            var loadingStates = new LoadingState[m_loadingStates.Count];
-            m_loadingStates.Values.CopyTo(loadingStates, 0);
-            m_loadingStates.Clear();
-            foreach (var state in loadingStates)
+
+            foreach (var pending in m_pending.Values)
             {
-                state.Cancel();
+                MemoryPool.Release(pending.Request);
             }
-            if (m_loadedAssetObjectsLinkedList != null)
+            m_pending.Clear();
+            m_loading.Clear();
+
+            foreach (var binding in m_bindings.Values)
             {
-                foreach (var loadedAssetObject in m_loadedAssetObjectsLinkedList)
+                // 退出时 RootModule 可能已先销毁全部对象池。
+                if (m_assetItemPool.Count > 0)
                 {
-                    ReleaseAsset(loadedAssetObject, true);
+                    m_assetItemPool.Recycle(binding.assetTarget);
                 }
-                m_loadedAssetObjectsLinkedList.Clear();
+                MemoryPool.Release(binding.assetObject);
             }
+            m_bindings.Clear();
+            m_loadedAssetObjectsLinkedList?.Clear();
             m_currentProcessNode = null;
-            ReleaseSubSpriteAssets();
         }
     }
 }

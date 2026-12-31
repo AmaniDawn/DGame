@@ -58,6 +58,11 @@ namespace DGame
             m_setType = SetType.None;
             m_setNativeSize = false;
             m_sprite = null;
+            ClearRequest();
+        }
+
+        internal void ClearRequest()
+        {
             m_imageCallback = null;
             m_spriteRendererCallback = null;
             m_cancellationToken = default;
@@ -93,12 +98,12 @@ namespace DGame
         {
             if (m_setType == SetType.Image)
             {
-                return m_image == null || m_image.sprite == null || (m_sprite != null && m_image.sprite != m_sprite);
+                return m_image == null || m_sprite == null || m_image.sprite != m_sprite;
             }
 
-            if(m_setType == SetType.SpriteRender)
+            if (m_setType == SetType.SpriteRender)
             {
-                return m_spriteRenderer == null || m_spriteRenderer.sprite == null || (m_sprite != null && m_spriteRenderer.sprite != m_sprite);
+                return m_spriteRenderer == null || m_sprite == null || m_spriteRenderer.sprite != m_sprite;
             }
             return true;
         }

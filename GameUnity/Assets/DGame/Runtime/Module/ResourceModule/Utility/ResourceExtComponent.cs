@@ -15,12 +15,9 @@ namespace DGame
     internal sealed partial class ResourceExtComponent : MonoBehaviour
     {
         public static ResourceExtComponent Instance { get; private set; }
-        private readonly TimeoutController m_timeoutController = new TimeoutController();
 
-        /// <summary>
-        /// 正在加载的资源列表
-        /// </summary>
-        private readonly HashSet<string> m_loadingAssetList = new HashSet<string>();
+        // 每个目标只持有一份资源。换图原地更新记录，分帧扫描的游标保持有效。
+        private readonly Dictionary<UnityEngine.Object, LoadedAssetObject> m_bindings = new();
 
         /// <summary>
         /// 检查是否可以释放资源时间间隔
@@ -74,9 +71,8 @@ namespace DGame
 
         private async void Start()
         {
-            Instance = this;
             await UniTask.Yield(PlayerLoopTiming.LastPostLateUpdate);
-            if (m_isDestroyed)
+            if (this == null)
             {
                 return;
             }
@@ -85,6 +81,7 @@ namespace DGame
                 autoReleaseInternal, 16, 60, 0);
             m_loadedAssetObjectsLinkedList = new LinkedList<LoadedAssetObject>();
             InitializedResources();
+            Instance = this;
         }
 
         private void Update()
@@ -123,9 +120,11 @@ namespace DGame
             while (current != null && processedCount < m_maxProcessPerFrame)
             {
                 var next = current.Next;
-                if(current.Value.assetObject.IsCanRelease())
+                if (current.Value.assetObject.IsCanRelease())
                 {
-                    ReleaseAsset(current.Value);
+                    m_bindings.Remove(current.Value.assetObject.TargetObject);
+                    m_assetItemPool.Recycle(current.Value.assetTarget);
+                    MemoryPool.Release(current.Value.assetObject);
                     m_loadedAssetObjectsLinkedList.Remove(current);
                 }
                 current = next;
@@ -137,50 +136,55 @@ namespace DGame
             {
                 m_checkCanReleaseTime = 0.0f;
             }
-            // Debugger.Info("======== ResourceExtComponent.释放无引用资源 ========");
         }
 
-        private void SetAsset(ISetAssetObject setAssetObject, UnityEngine.Object assetObject, bool isSubSprite = false)
+        internal bool IsSpriteBound(UnityEngine.Object target, string location)
         {
-            m_loadedAssetObjectsLinkedList.AddLast(new LoadedAssetObject(setAssetObject, assetObject, isSubSprite));
-            setAssetObject.SetAsset(assetObject);
+            // 外部可能直接改写 sprite，或有另一张图正在加载，此时仍须走正常设置流程。
+            return m_bindings.TryGetValue(target, out var binding) && binding.assetObject.Location == location &&
+                !m_pending.ContainsKey(target) && !binding.assetObject.IsCanRelease();
         }
 
-        private void ReleaseAsset(LoadedAssetObject loadedAssetObject, bool isShutdown = false)
+        private void SetAsset(ISetAssetObject request, UnityEngine.Object asset, LoadedAssetObject binding)
         {
-            if (loadedAssetObject.IsSubSprite)
+            // 回调可能立刻再次 SetSprite，先发布新绑定，再执行用户代码。
+            var target = request.TargetObject;
+            var previous = binding?.assetObject;
+            var previousAsset = binding?.assetTarget;
+            if (binding == null)
             {
-                ReleaseSubSprite(loadedAssetObject.assetObject.Location);
+                binding = new LoadedAssetObject(request, asset);
+                m_bindings.Add(target, binding);
+                m_loadedAssetObjectsLinkedList.AddLast(binding);
             }
-            else if (!isShutdown || (m_assetItemPool != null && m_assetItemPool.Count > 0))
+            else
             {
-                // 模块关闭时对象池可能先于组件清空。
-                m_assetItemPool.Recycle(loadedAssetObject.assetTarget);
+                binding.Replace(request, asset);
             }
-            MemoryPool.Release(loadedAssetObject.assetObject);
-        }
 
-        private async UniTask TryWaitingLoading(string assetObjectKey)
-        {
-            if (m_loadingAssetList.Contains(assetObjectKey))
+            try
             {
-                try
+                request.SetAsset(asset);
+            }
+            catch (Exception e)
+            {
+                DLogger.Error($"设置资源失败 '{request.Location}': {e}");
+            }
+            finally
+            {
+                // 已完成的绑定不再持有业务闭包和取消令牌。重入时请求可能已回池。
+                if (request is SetSpriteObject sprite && m_bindings.TryGetValue(target, out var current) &&
+                    ReferenceEquals(current.assetObject, request))
                 {
-                    await UniTask.WaitUntil(
-                            () => !m_loadingAssetList.Contains(assetObjectKey))
-#if UNITY_EDITOR
-                        .AttachExternalCancellation(m_timeoutController.Timeout(TimeSpan.FromSeconds(60)));
-                    m_timeoutController.Reset();
-#else
-                    ;
-#endif
+                    sprite.ClearRequest();
                 }
-                catch (OperationCanceledException ex)
+                if (previous != null)
                 {
-                    if (m_timeoutController.IsTimeout())
+                    if (!ReferenceEquals(previousAsset, asset))
                     {
-                        DLogger.Error($"等待加载资源超时：{assetObjectKey}. 原因：{ex.Message}");
+                        m_assetItemPool.Recycle(previousAsset);
                     }
+                    MemoryPool.Release(previous);
                 }
             }
         }
