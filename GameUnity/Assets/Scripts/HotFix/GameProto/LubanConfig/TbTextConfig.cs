@@ -38,6 +38,7 @@ public partial class TbTextConfig
 
     private static TbTextConfig m_instance;
     public static TbTextConfig Instance => m_instance == null ? m_instance = ConfigSystem.Instance.Tables.TbTextConfig : m_instance;
+    public static void ResetCache() => m_instance = null;
     public static bool ContainsKey(int key) => Instance._dataMap.ContainsKey(key);
     public static bool TryGetValue(int key, out TextConfig v) => Instance._dataMap.TryGetValue(key, out v);
     public static TextConfig GetOrDefault(int key) => Instance._dataMap.TryGetValue(key, out var v) ? v : null;

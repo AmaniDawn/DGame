@@ -17,7 +17,7 @@ namespace DGame
         public static ResourceExtComponent Instance { get; private set; }
 
         // 每个目标只持有一份资源。换图原地更新记录，分帧扫描的游标保持有效。
-        private readonly Dictionary<UnityEngine.Object, LoadedAssetObject> m_bindings = new();
+        private readonly Dictionary<UnityEngine.Object, LinkedListNode<LoadedAssetObject>> m_bindings = new();
 
         /// <summary>
         /// 检查是否可以释放资源时间间隔
@@ -58,7 +58,8 @@ namespace DGame
         /// <summary>
         /// 散图集合对象池
         /// </summary>
-        private IObjectPool<AssetItemObject> m_assetItemPool;
+        private ITargetObjectPool<AssetItemObject> m_assetItemPool;
+        private readonly Dictionary<string, AssetItemObject> m_spritesByAddress = new();
 
 
 #if UNITY_EDITOR
@@ -76,16 +77,23 @@ namespace DGame
             {
                 return;
             }
-            IObjectPoolModule poolModule = ModuleSystem.GetModule<IObjectPoolModule>();
-            m_assetItemPool = poolModule.CreateMultiSpawnObjectPool<AssetItemObject>("SetAssetPool",
-                autoReleaseInternal, 16, 60, 0);
+            InitializeSpritePool(ModuleSystem.GetModule<IObjectPoolModule>());
             m_loadedAssetObjectsLinkedList = new LinkedList<LoadedAssetObject>();
             InitializedResources();
             Instance = this;
         }
 
+        private void InitializeSpritePool(IObjectPoolModule poolModule)
+        {
+            var pool = poolModule.GetObjectPool<AssetItemObject>("SetAssetPool") ??
+                       poolModule.CreateMultiSpawnObjectPool<AssetItemObject>("SetAssetPool", autoReleaseInternal, 16, 60, 0);
+            pool.AutoReleaseInterval = autoReleaseInternal;
+            m_assetItemPool = (ITargetObjectPool<AssetItemObject>)pool;
+        }
+
         private void Update()
         {
+            CheckPendingTargets(m_maxProcessPerFrame);
             m_checkCanReleaseTime += Time.unscaledDeltaTime;
 
             if (m_checkCanReleaseTime < (double)checkCanReleaseInternal)
@@ -100,6 +108,23 @@ namespace DGame
 #endif
         public void ReleaseUnused()
         {
+            ScanBindings(m_maxProcessPerFrame);
+        }
+
+        internal void ReleaseAllUnused()
+        {
+            CheckPendingTargets(int.MaxValue);
+            m_currentProcessNode = null;
+            ScanBindings(int.MaxValue);
+            m_assetItemPool?.ReleaseAllUnused();
+        }
+
+        private void ScanBindings(int budget)
+        {
+            if (m_currentProcessNode == null && m_manualAtlases.Count > 0)
+            {
+                ReleaseDestroyedAtlasReferences();
+            }
             if (m_loadedAssetObjectsLinkedList == null || m_loadedAssetObjectsLinkedList.Count == 0)
             {
                 m_currentProcessNode = null;
@@ -116,16 +141,13 @@ namespace DGame
             int processedCount = 0;
             LinkedListNode<LoadedAssetObject> current = m_currentProcessNode;
 
-            // 分帧处理：每帧最多处理 maxProcessPerFrame 个资源
-            while (current != null && processedCount < m_maxProcessPerFrame)
+            // 定时扫描有预算，显式清理需要检查全部绑定。
+            while (current != null && processedCount < budget)
             {
                 var next = current.Next;
                 if (current.Value.assetObject.IsCanRelease())
                 {
-                    m_bindings.Remove(current.Value.assetObject.TargetObject);
-                    m_assetItemPool.Recycle(current.Value.assetTarget);
-                    MemoryPool.Release(current.Value.assetObject);
-                    m_loadedAssetObjectsLinkedList.Remove(current);
+                    ReleaseBinding(current);
                 }
                 current = next;
                 processedCount++;
@@ -138,14 +160,55 @@ namespace DGame
             }
         }
 
-        internal bool IsSpriteBound(UnityEngine.Object target, string location)
+        private LoadedAssetObject GetBinding(UnityEngine.Object target)
         {
-            // 外部可能直接改写 sprite，或有另一张图正在加载，此时仍须走正常设置流程。
-            return m_bindings.TryGetValue(target, out var binding) && binding.assetObject.Location == location &&
-                !m_pending.ContainsKey(target) && !binding.assetObject.IsCanRelease();
+            return m_bindings.TryGetValue(target, out var node) ? node.Value : null;
         }
 
-        private void SetAsset(ISetAssetObject request, UnityEngine.Object asset, LoadedAssetObject binding)
+        internal bool IsSpriteBound(UnityEngine.Object target, string location, string spriteName = null)
+        {
+            // 外部可能直接改写 sprite，或有另一张图正在加载，此时仍须走正常设置流程。
+            return m_bindings.TryGetValue(target, out var node) && node.Value.assetObject is SetSpriteObject binding &&
+                   !binding.IsStale && binding.Location == location && binding.SubSpriteName == spriteName &&
+                   (m_pending.Count == 0 || !m_pending.ContainsKey(target)) && binding.IsDisplayingSprite;
+        }
+
+        private void ReleaseBinding(LinkedListNode<LoadedAssetObject> node)
+        {
+            if (m_currentProcessNode == node)
+            {
+                m_currentProcessNode = node.Next;
+            }
+            var binding = node.Value;
+            m_bindings.Remove(binding.assetObject.TargetObject);
+            m_loadedAssetObjectsLinkedList.Remove(node);
+            ReleaseAsset(binding.assetObject, binding.assetTarget);
+            MemoryPool.Release(binding.assetObject);
+        }
+
+        private void ReleaseAsset(ISetAssetObject request, UnityEngine.Object asset)
+        {
+            if (request is SetSpriteObject sprite && sprite.Atlas != null)
+            {
+                ReleaseAtlas(sprite.Atlas);
+            }
+            else if (m_assetItemPool.Count > 0) // 退出时 RootModule 可能已先销毁对象池。
+            {
+                m_assetItemPool.Recycle(asset);
+            }
+        }
+
+        private static void TrackSpriteTarget(Component component)
+        {
+            if (!component.TryGetComponent<SubSpriteReference>(out var reference))
+            {
+                reference = component.gameObject.AddComponent<SubSpriteReference>();
+            }
+            reference.Track(component);
+        }
+
+        private void SetAsset(ISetAssetObject request, UnityEngine.Object asset, LoadedAssetObject binding,
+            bool reuseReference = false)
         {
             // 回调可能立刻再次 SetSprite，先发布新绑定，再执行用户代码。
             var target = request.TargetObject;
@@ -154,8 +217,7 @@ namespace DGame
             if (binding == null)
             {
                 binding = new LoadedAssetObject(request, asset);
-                m_bindings.Add(target, binding);
-                m_loadedAssetObjectsLinkedList.AddLast(binding);
+                m_bindings.Add(target, m_loadedAssetObjectsLinkedList.AddLast(binding));
             }
             else
             {
@@ -173,16 +235,15 @@ namespace DGame
             finally
             {
                 // 已完成的绑定不再持有业务闭包和取消令牌。重入时请求可能已回池。
-                if (request is SetSpriteObject sprite && m_bindings.TryGetValue(target, out var current) &&
-                    ReferenceEquals(current.assetObject, request))
+                if (request is SetSpriteObject sprite && ReferenceEquals(GetBinding(target)?.assetObject, request))
                 {
                     sprite.ClearRequest();
                 }
                 if (previous != null)
                 {
-                    if (!ReferenceEquals(previousAsset, asset))
+                    if (!reuseReference)
                     {
-                        m_assetItemPool.Recycle(previousAsset);
+                        ReleaseAsset(previous, previousAsset);
                     }
                     MemoryPool.Release(previous);
                 }

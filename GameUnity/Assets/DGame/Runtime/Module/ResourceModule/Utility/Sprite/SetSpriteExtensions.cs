@@ -62,17 +62,20 @@ namespace DGame
         /// <param name="location">资源定位地址。</param>
         /// <param name="spriteName">子图片名称。</param>
         /// <param name="setNativeSize">是否使用原始分辨率。</param>
-        /// <param name="cancellationToken">取消设置资源的Token。</param>
+        /// <param name="cancellationToken">可省略。目标销毁或请求被替换时自动跳过，显式取消只影响本次请求。</param>
         public static void SetSubSprite(this Image image, string location, string spriteName,
             bool setNativeSize = false, CancellationToken cancellationToken = default)
         {
-            if (string.IsNullOrEmpty(location) || string.IsNullOrEmpty(spriteName))
+            if (image == null || string.IsNullOrWhiteSpace(location) || string.IsNullOrWhiteSpace(spriteName))
             {
                 return;
             }
-            ResourceExtComponent.Instance.SetSubSprite(
-                SetSpriteObject.Create(image, location, setNativeSize, ct: cancellationToken), spriteName, cancellationToken)
-                .Forget();
+            var resources = ResourceExtComponent.Instance;
+            if (resources == null || (!setNativeSize && resources.IsSpriteBound(image, location, spriteName)))
+            {
+                return;
+            }
+            resources.SetSubSprite(image, location, spriteName, setNativeSize, cancellationToken).Forget();
         }
 
         /// <summary>
@@ -81,17 +84,20 @@ namespace DGame
         /// <param name="spriteRenderer">2D/SpriteRender。</param>
         /// <param name="location">资源定位地址。</param>
         /// <param name="spriteName">子图片名称。</param>
-        /// <param name="cancellationToken">取消设置资源的Token。</param>
+        /// <param name="cancellationToken">可省略。目标销毁或请求被替换时自动跳过，显式取消只影响本次请求。</param>
         public static void SetSubSprite(this SpriteRenderer spriteRenderer, string location, string spriteName,
             CancellationToken cancellationToken = default)
         {
-            if (string.IsNullOrEmpty(location) || string.IsNullOrEmpty(spriteName))
+            if (spriteRenderer == null || string.IsNullOrWhiteSpace(location) || string.IsNullOrWhiteSpace(spriteName))
             {
                 return;
             }
-            ResourceExtComponent.Instance.SetSubSprite(
-                SetSpriteObject.Create(spriteRenderer, location, ct: cancellationToken), spriteName, cancellationToken)
-                .Forget();
+            var resources = ResourceExtComponent.Instance;
+            if (resources == null || resources.IsSpriteBound(spriteRenderer, location, spriteName))
+            {
+                return;
+            }
+            resources.SetSubSprite(spriteRenderer, location, spriteName, cancellationToken).Forget();
         }
     }
 }

@@ -90,6 +90,8 @@ public Tables Tables
 - 不要在热更程序集静态字段初始化、`GameStart.Entrance` 之前或资源模块未就绪时读取 `TbXxxConfig.Instance`。
 - `TbXxxConfig.Instance` 这类生成表单例会间接访问 `ConfigSystem.Instance.Tables.TbXxxConfig`，同样会触发懒加载。
 - `Reload()` 只有在 `m_init == true` 后才会调用 `m_tables.Reload()`；未初始化时调用不会主动加载。
+- 默认包失效时由 `GameStart` 触发 `ConfigSystem.Reload()`。客户端懒加载模板生成的 `Tables.Reload()` 同时调用各表的 `ResetCache()`，下次访问重新解析。外部已保留的行对象不会自动替换。
+- WebGL 在进入热更逻辑前必须完成 `WEBGL_PRELOAD` 的 `TextAsset` 异步常驻。普通预载流程退出时不得归还这份引用。
 
 ## 业务封装
 

@@ -158,7 +158,7 @@ HybridCLR.RuntimeApi.LoadMetadataForAOTAssembly(
 热更 DLL 更新依赖 YooAsset 资源包下载。资源包版本、清单、下载器链路在 [hotpatch-workflow.md](hotpatch-workflow.md)，关键方法：
 
 - `GameModule.ResourceModule.RequestPackageVersionAsync(...)`：请求最新包版本
-- `GameModule.ResourceModule.UpdatePackageManifestAsync(...)`：更新资源清单
+- `await GameModule.ResourceModule.UpdatePackageManifestAsync(...)` 更新资源清单，确认返回值非空且成功后再继续。
 - `GameModule.ResourceModule.CreateResourceDownloader(...)`：创建下载器
 - `GameModule.ResourceModule.GetPackageVersion(...)`：读取本地包版本
 

@@ -116,20 +116,30 @@ AssetHandle LoadAssetSyncHandle(string location, Type assetType, string packageN
 // 异步句柄
 AssetHandle LoadAssetAsyncHandle<T>(string location, string packageName = "");
 AssetHandle LoadAssetAsyncHandle(string location, Type assetType, string packageName = "");
+
+// 框架内的子资源和场景句柄
+SubAssetsHandle LoadSubAssetsAsyncHandle<T>(string location, string packageName = "") where T : UnityEngine.Object;
+SceneHandle LoadSceneAsyncHandle(string location, LoadSceneMode sceneMode = LoadSceneMode.Single,
+    bool suspendLoad = false, uint priority = 100, string packageName = "");
 ```
 
-使用示例（`using` + `IsValid` + `AssetObject` + `.Task`）：
+句柄有效只代表 Provider 仍存在。等待结束后还要检查操作状态和资源类型，失败结果不能进入音频缓存。
 
 ```csharp
 using var syncHandle = GameModule.ResourceModule.LoadAssetSyncHandle<AudioClip>(location);
-if (syncHandle.IsValid) { var clip = syncHandle.AssetObject as AudioClip; }
+if (syncHandle?.IsValid != true || syncHandle.Status != EOperationStatus.Succeed ||
+    syncHandle.AssetObject is not AudioClip clip || clip == null) return;
 
 using var asyncHandle = GameModule.ResourceModule.LoadAssetAsyncHandle<AudioClip>(location);
+if (asyncHandle?.IsValid != true) return;
 await asyncHandle.Task;
-if (asyncHandle.IsValid) { var clip = asyncHandle.AssetObject as AudioClip; }
+if (!asyncHandle.IsValid || asyncHandle.Status != EOperationStatus.Succeed ||
+    asyncHandle.AssetObject is not AudioClip other || other == null) return;
 ```
 
-持有 `AssetHandle` 的代码必须明确 `Dispose` 责任（`using` 或手动 `handle.Dispose()`）。
+持有 `AssetHandle` 或 `SubAssetsHandle` 的代码负责 `Dispose`。场景句柄由 SceneModule 管理。材质缓存清理时销毁自行创建的副本，并将 `LoadAsset<Material>` 返回的原始材质交还 `UnloadAsset`。
+
+框架内部加载失败通过 `ResourceModule.ReleaseFailedAssetHandle(HandleBase)` 归还句柄并尝试回收无引用的失败 Provider。成功加载的多余句柄仍正常释放。清空音频池或移除指定路径会同时撤销未完成的预载。
 
 ### 加载方式选择
 
@@ -173,8 +183,9 @@ public static void SetSubSprite(this SpriteRenderer spriteRenderer, string locat
 - `Image.SetSprite` 的 callback 是 `Action<Image>`，不是 `Action<Sprite>`。
 - `SpriteRenderer.SetSprite` 的 callback 是 `Action<SpriteRenderer>`。
 - `SetSubSprite` 当前没有 callback 参数。
-- `SetSubSprite` 支持 `.spriteatlas/.spriteatlasv2` 和纹理切片；同地址共享句柄，图集 `GetSprite` 克隆按名称复用并随最后一份引用释放。
-- `SetSprite` 与 `SetSubSprite` 共用目标组件的请求顺序，新请求替换旧请求；失败或取消保留当前图片。直接清空 `sprite` 不会取消尚未完成的加载。
+- `SetSubSprite` 支持 `.spriteatlas/.spriteatlasv2` 和纹理切片。同路径的不同地址共享句柄，克隆按名称复用。等待者取消时分帧检查，最后一个等待者离开且没有持有者时释放句柄。
+- `SubSpriteReference.Reference(location)` 独立保留已请求的图集，传空地址或销毁持有者后归还。它不会替换 Image、SpriteRenderer 的显示引用。
+- `SetSprite` 与 `SetSubSprite` 共用目标组件的请求顺序和分帧取消检查。新请求替换旧请求，失败或取消保留当前图片。最后一个散图目标退出后取消该组等待，其他消费者的加载不受影响。直接清空 `sprite` 不会取消尚未完成的加载。
 - 隐藏或禁用目标但仍持有图片时保留资源；清空、替换或销毁目标后由既有分帧扫描回收，扩展组件销毁时清理全部句柄与克隆。
 - UI 中传入 `gameObject.GetCancellationTokenOnDestroy()`，避免窗口销毁后继续设置 Sprite。
 
@@ -188,8 +199,8 @@ DGame 不使用 `HasAsset`。查询资源存在性使用 `ContainsAsset`：
 bool valid = GameModule.ResourceModule.CheckLocationValid(location, packageName);
 CheckAssetStatus status = GameModule.ResourceModule.ContainsAsset(location, packageName);
 AssetInfo assetInfo = GameModule.ResourceModule.GetAssetInfo(location, packageName);
-AssetInfo[] tagAssets = GameModule.ResourceModule.GetAssetInfos("PRELOAD", packageName);
-AssetInfo[] multiTagAssets = GameModule.ResourceModule.GetAssetInfos(new[] { "UI", "PRELOAD" }, packageName);
+AssetInfo[] tagAssets = GameModule.ResourceModule.GetAssetInfos(Constant.AssetTags.PRELOAD, packageName);
+AssetInfo[] multiTagAssets = GameModule.ResourceModule.GetAssetInfos(new[] { "UI", Constant.AssetTags.PRELOAD }, packageName);
 ```
 
 `ContainsAsset` 返回 `CheckAssetStatus`：
@@ -224,20 +235,28 @@ var asset = await GameModule.ResourceModule.LoadAssetAsync<TextAsset>(
 资源热更仍通过 `GameModule.ResourceModule` 进入 YooAsset：
 
 ```csharp
-string version = GameModule.ResourceModule.GetPackageVersion();
-
 var requestVersionOp = GameModule.ResourceModule.RequestPackageVersionAsync(
     appendTimeTicks: false,
     timeout: 60,
     customPackageName: "");
 
-var updateManifestOp = GameModule.ResourceModule.UpdatePackageManifestAsync(
-    packageVersion,
+await requestVersionOp;
+if (requestVersionOp.Status != EOperationStatus.Succeed) return;
+
+var updateManifestOp = await GameModule.ResourceModule.UpdatePackageManifestAsync(
+    requestVersionOp.PackageVersion,
     timeout: 60,
     customPackageName: "");
+if (updateManifestOp == null || updateManifestOp.Status != EOperationStatus.Succeed) return;
 
 var downloader = GameModule.ResourceModule.CreateResourceDownloader(customPackageName: "");
 ```
+
+`UpdatePackageManifestAsync` 统一处理首次安装、同版检查和换版，返回 `UniTask<UpdatePackageManifestOperation>`。只需 `await` 一次。包不可用、存在操作冲突、换版时仍有引用或旧包清理失败会返回 `null`。返回操作时，检查 `Status`，失败原因见 `Error`。首次安装前不能调用 `GetPackageVersion()`。
+
+WebGL 在首次安装后由启动流程等待 `PreloadWebGLAssetsAsync()`。启用常驻后，换版会自动重新预载。清单失败时按旧清单恢复，新清单已生效但常驻资源尚未全部就绪时返回 `null`，再次请求同版可补载。预载成功前不应同步读表。
+
+从旧的直接返回操作的签名迁移时，外部调用方和旧热更 DLL 需要与当前运行时配套重新编译。
 
 缓存清理和远端地址：
 
@@ -260,6 +279,10 @@ GameModule.ResourceModule.ForceUnloadAllAssets();
 ```
 
 `ResourceModuleDriver` 会根据时间间隔、强制标记和低内存回调触发清理。
+
+`ForceUnloadAllAssets()` 会撤销现有资源句柄，强卸期间加载资源与获取句柄会返回空值。切换清单期间仅阻止对应包的加载。默认包失效时，静态材质和音频缓存通过 `DefaultPackageInvalidated` 释放，缓存所有者需在销毁时解除订阅。
+
+`ForceUnloadUnusedAssets` 在驱动更新时执行。退出或重启无法依赖下一帧时，先归还引用，再用 `UnloadUnusedUnityAssets()` 立即发起 Unity 异步清理。用 `rg -n 'YooAssets\.Load|Resources\.UnloadUnusedAssets' GameUnity/Assets/DGame/Runtime GameUnity/Assets/Scripts` 检查调用是否集中在 ResourceModule。
 
 ---
 

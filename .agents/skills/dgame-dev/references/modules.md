@@ -8,6 +8,7 @@
 
 ```csharp
 GameModule.RootModule          // RootModule
+GameModule.MonoDriver          // IMonoDriver
 GameModule.FsmModule           // IFsmModule
 GameModule.SensitiveWordModule // ISensitiveWordModule
 GameModule.AnimModule          // IAnimModule
@@ -24,7 +25,7 @@ GameModule.RedDotModule        // RedDotModule.Instance
 GameModule.Destroy()           // 清空缓存，仅退出/热更销毁时调用
 ```
 
-> **注意**：`UIModule`、`RedDotModule` 是热更层单例；其他大多数模块来自 `ModuleSystem.GetModule<T>()`。
+在 GameLogic 中将 `ModuleSystem.GetModule<T>()` 集中在 GameModule。定时器创建和销毁都走 `GameModule.GameTimerModule`。驱动监听通过 `GameModule.MonoDriver` 注册，注销时使用原实例。Runtime 和 AOT 初始化仍可直接访问 ModuleSystem。
 
 ---
 
@@ -43,14 +44,14 @@ protected override void OnCreate()
 protected override void OnDestroy()
 {
     GameModule.GameTimerModule.DestroyGameTimer(m_timer);
-    m_timer = null;
+    m_timer = GameTimer.None;
 }
 ```
 
 常用 API：
 
 - 创建：`CreateOnceGameTimer`、`CreateLoopGameTimer`、`CreateUnscaledOnceGameTimer`、`CreateUnscaledLoopGameTimer`、`CreateLoopCountGameTimer`
-- 控制：`Pause(timer)`、`Resume(timer)`、`Restart(timer)`、`Reset(timer, interval, isLoop, isUnscaled[, handler])`（两个重载）
+- 控制：`Pause(timer)`、`Resume(timer)`、`Restart(timer)`、`Reset(timer, interval, isLoop, isUnscaled[, handler])`（省略回调或传入 `TimerHandler`、`Action`）
 - 查询：`IsRunning(timer)`、`GetTimerLeft(timer)`
 - 销毁：`DestroyGameTimer(timer)`、`DestroyAllGameTimer()`
 
@@ -71,6 +72,8 @@ GameModule.SceneModule.Unload("OldScene");
 
 `LoadSceneAsync(location, sceneMode, suspendLoad, priority, gcCollect, progressCallBack)`：`gcCollect` 仅主场景生效；`ActivateScene(location)` 在多场景共存时切换激活场景。
 
+回调版加载和卸载复用异步版，成功后才回调。进度回调抛错时仍继续维护场景状态。用 `UnSuspend(location)` 恢复挂起的加载，同名时优先恢复加载中的子场景。主场景成功后清除已自动卸载的子场景记录并请求资源清理，子场景卸载进度取自卸载操作。模块销毁后不再发出完成通知。
+
 ### AudioModule 音频
 
 ```csharp
@@ -89,6 +92,12 @@ GameModule.AudioModule.VoiceVolume = 1.0f;
 开关类属性：`Enabled`、`MusicEnable`、`SoundEnable`、`UISoundEnable`、`VoiceEnable`。
 
 `Stop` / `StopAll` 的真实签名都需要 `bool fadeout` 参数。
+
+音频预载、同步和异步播放共用 `AudioModule.LoadClipHandle`。等待前通过资源模块识别旧的失败 Provider，确认无其他持有者后最多重新获取一次。本次读取失败时只释放句柄，由调用方决定何时重试。
+
+声道自然结束或停止后归还播放引用。暂停、淡出和循环间隔内继续持有。`RemoveClipFromAudioPool` 和 `ClearSoundPool` 取消相应预载并移除缓存，不会打断正在使用该句柄的声道。最后一个声道结束且没有缓存键时才释放句柄。
+
+`ClearSoundPool` 后，清池前发起的加载、待播和随机续播不会回填缓存。清池后新发起的播放仍可通过 `isInPool: true` 入池。音源或宿主被外部销毁后，再次分配该声道会按原混音器索引重建代理。
 
 ### LocalizationModule 本地化
 
@@ -279,6 +288,8 @@ DLogger.Assert(condition, "unexpected state");
 ```
 
 `DLogger` 的 debug 级方法带 `[Conditional]` 编译宏，发布包会自动剥离（具体宏以 `DLogger.cs` 标注为准）。新增业务日志优先用 `DLogger`，不要直接散落 `UnityEngine.Debug.Log`。
+
+Console 双击提示日志时，`DGameLogHelper.cs` 中的 `LogRedirection` 跳过日志封装和 `UITipsHelper.cs` 的所有重载，定位到首个业务调用帧。
 
 ---
 

@@ -27,6 +27,7 @@ public partial class GameStart
     {
         m_hotfixAssembly = (List<Assembly>)objects[0];
         GameEventLauncher.Init();
+        GameModule.ResourceModule.DefaultPackageInvalidated += ConfigSystem.Instance.Reload;
         // HybridCLR 不支持的特性
         // RuntimeInitializeOnLoadMethodCollector.ExecuteMethods();
         DGame.Utility.UnityUtil.AddDestroyListener(OnDestroy);
@@ -42,7 +43,7 @@ public partial class GameStart
         ILocalizationModule localizationModule = GameModule.LocalizationModule;
         DGameLocalizationHelper localizationHelper = new DGameLocalizationHelper();
         localizationModule.SetLocalizationHelper(localizationHelper);
-        DLogger.Info("LocalizationHelper: {0}", typeof(LocalAreaType));
+        // DLogger.Info("LocalizationHelper: {0}", typeof(LocalAreaType));
 
         if (GameModule.ResourceModule.PlayMode == EPlayMode.EditorSimulateMode)
         {
@@ -100,8 +101,8 @@ public partial class GameStart
 
     private static void OnDestroy()
     {
+        GameModule.ResourceModule.DefaultPackageInvalidated -= ConfigSystem.Instance.Reload;
         SingletonSystem.Destroy();
-        UIImageEffect.ClearCache();
         GameModule.Destroy();
         DLogger.Warning("====== Destroy GameStart =======");
     }

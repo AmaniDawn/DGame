@@ -9,6 +9,9 @@ namespace GameLogic
 
         private static RootModule m_rootModule;
 
+        private static IMonoDriver m_monoDriver;
+        public static IMonoDriver MonoDriver => m_monoDriver ??= GetModule<IMonoDriver>();
+
         /// <summary>
         /// 基础模块
         /// </summary>
@@ -134,6 +137,7 @@ namespace GameLogic
         {
             DLogger.Info("GameModule Destroy");
             m_rootModule = null;
+            m_monoDriver = null;
             m_gameTimerModule = null;
             m_audioModule = null;
             m_sceneModule = null;

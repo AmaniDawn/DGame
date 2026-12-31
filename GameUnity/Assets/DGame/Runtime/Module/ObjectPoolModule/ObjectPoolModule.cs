@@ -10,7 +10,8 @@ namespace DGame
         private const float DEFAULT_EXPIRE_TIME = float.MaxValue;
 
         private readonly Dictionary<TypeNamePair, BaseObjectPool> m_objectPools;
-        private readonly List<BaseObjectPool> m_cachedAllObjectPools;
+        // 仅在增删池后重建。回收回调可以增删池，不修改正在遍历的快照。
+        private BaseObjectPool[] m_updatePools;
         private readonly Comparison<BaseObjectPool> m_objectPoolComparison;
 
         public override int Priority => 6;
@@ -20,7 +21,6 @@ namespace DGame
         public ObjectPoolModule()
         {
             m_objectPools = new Dictionary<TypeNamePair, BaseObjectPool>();
-            m_cachedAllObjectPools = new List<BaseObjectPool>();
             m_objectPoolComparison = ObjectPoolComparison;
         }
 
@@ -34,18 +34,20 @@ namespace DGame
 
         public override void OnDestroy()
         {
-            for (var i = 0; i < m_cachedAllObjectPools.Count; i++)
+            var pools = m_updatePools ?? GetAllObjectPools();
+            for (var i = pools.Length - 1; i >= 0; i--)
             {
-                m_cachedAllObjectPools[i].Destroy();
+                pools[i].Destroy();
             }
 
             m_objectPools.Clear();
-            m_cachedAllObjectPools.Clear();
+            m_updatePools = null;
         }
 
         public void Update(float elapseSeconds, float realElapseSeconds)
         {
-            foreach (BaseObjectPool pool in m_cachedAllObjectPools)
+            var pools = m_updatePools ??= GetAllObjectPools();
+            foreach (BaseObjectPool pool in pools)
             {
                 pool.Update(elapseSeconds, realElapseSeconds);
             }
@@ -199,28 +201,13 @@ namespace DGame
 
         public BaseObjectPool[] GetAllObjectPools(bool sort)
         {
+            var pools = new BaseObjectPool[m_objectPools.Count];
+            m_objectPools.Values.CopyTo(pools, 0);
             if (sort)
             {
-                List<BaseObjectPool> pools = new List<BaseObjectPool>();
-
-                foreach (var pool in m_objectPools.Values)
-                {
-                    pools.Add(pool);
-                }
-                pools.Sort(m_objectPoolComparison);
-                return pools.ToArray();
+                Array.Sort(pools, m_objectPoolComparison);
             }
-            else
-            {
-                int index = 0;
-                BaseObjectPool[] pools = new BaseObjectPool[m_objectPools.Count];
-
-                foreach (var pool in m_objectPools.Values)
-                {
-                    pools[index++] = pool;
-                }
-                return pools;
-            }
+            return pools;
         }
 
         public void GetAllObjectPools(bool sort, List<BaseObjectPool> pools)
@@ -258,6 +245,7 @@ namespace DGame
 
             if (m_objectPools.TryAdd(pair, pool))
             {
+                m_updatePools = null;
                 return pool;
             }
             return null;
@@ -288,6 +276,7 @@ namespace DGame
 
             if (m_objectPools.TryAdd(pair, pool))
             {
+                m_updatePools = null;
                 return pool;
             }
             return null;
@@ -561,10 +550,11 @@ namespace DGame
 
         private bool InternalDestroyObjectPool(TypeNamePair pair)
         {
-            if (m_objectPools.TryGetValue(pair, out var pool))
+            if (m_objectPools.Remove(pair, out var pool))
             {
+                m_updatePools = null;
                 pool.Destroy();
-                return m_objectPools.Remove(pair);
+                return true;
             }
             return false;
         }
@@ -632,9 +622,7 @@ namespace DGame
         public void Release()
         {
             DLogger.Info("对象池释放中...");
-            GetAllObjectPools(true, m_cachedAllObjectPools);
-
-            foreach (var pool in m_cachedAllObjectPools)
+            foreach (var pool in GetAllObjectPools(true))
             {
                 pool.Release();
             }
@@ -643,9 +631,7 @@ namespace DGame
         public void ReleaseAllUnused()
         {
             DLogger.Info("对象池释放所有未使用的对象中...");
-            GetAllObjectPools(true, m_cachedAllObjectPools);
-
-            foreach (var pool in m_cachedAllObjectPools)
+            foreach (var pool in GetAllObjectPools(true))
             {
                 pool.ReleaseAllUnused();
             }

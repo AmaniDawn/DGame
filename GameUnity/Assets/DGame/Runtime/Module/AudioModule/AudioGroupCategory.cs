@@ -95,9 +95,7 @@ namespace DGame
             InstanceRoot.SetParent(audioModule.InstanceRoot);
             for (int index = 0; index < m_maxChannel; index++)
             {
-                AudioSourceAgent audioSourceAgent = new AudioSourceAgent();
-                audioSourceAgent.Init(this, index);
-                audioAgents.Add(audioSourceAgent);
+                audioAgents.Add(AudioSourceAgent.CreateEmpty(this, index));
             }
         }
 
@@ -113,6 +111,16 @@ namespace DGame
             {
                 audioAgents.Add(null);
             }
+        }
+
+        private AudioSourceAgent GetOrCreateAgent(int channel)
+        {
+            var agent = audioAgents[channel];
+            if (agent != null && agent.HasAudioSource) return agent;
+
+            // 组件可能先于宿主销毁。先归还旧请求和播放引用，再按原声道重建。
+            agent?.Destroy();
+            return audioAgents[channel] = AudioSourceAgent.CreateEmpty(this, channel);
         }
 
         /// <summary>
@@ -156,15 +164,9 @@ namespace DGame
 
             if (freeChannel >= 0)
             {
-                if (audioAgents[freeChannel] == null)
-                {
-                    audioAgents[freeChannel] = AudioSourceAgent.Create(path, async, this, inPool);
-                }
-                else
-                {
-                    audioAgents[freeChannel].Load(path, async, inPool);
-                }
-                return audioAgents[freeChannel];
+                var agent = GetOrCreateAgent(freeChannel);
+                agent.Load(path, async, inPool);
+                return agent;
             }
             else
             {
@@ -191,8 +193,7 @@ namespace DGame
             if (options.MaxPlayCount > 0 && sameCount >= options.MaxPlayCount) return null;
             if (freeChannel >= 0)
             {
-                var freeAgent = audioAgents[freeChannel] ?? AudioSourceAgent.CreateEmpty(this);
-                audioAgents[freeChannel] = freeAgent;
+                var freeAgent = GetOrCreateAgent(freeChannel);
                 freeAgent.Load(path, options, async, inPool);
                 return freeAgent;
             }

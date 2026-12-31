@@ -68,12 +68,11 @@ if (versionOp.Status != EOperationStatus.Succeed)
     return;
 }
 
-var manifestOp = GameModule.ResourceModule.UpdatePackageManifestAsync(
+var manifestOp = await GameModule.ResourceModule.UpdatePackageManifestAsync(
     versionOp.PackageVersion,
     timeout: 60,
     customPackageName: packageName);
-await manifestOp;
-if (manifestOp.Status != EOperationStatus.Succeed)
+if (manifestOp == null || manifestOp.Status != EOperationStatus.Succeed)
 {
     return;
 }
@@ -105,6 +104,8 @@ LaunchProcedure → SplashProcedure → InitPackageProcedure → InitResourcePro
 ```
 
 上面的版本、清单、下载器、下载、清缓存步骤主要落在 `InitResourceProcedure`、`CreateDownloaderProcedure`、`DownloadFileProcedure`（进度回调用 `DownloadUpdateCallback`）与 `ClearCacheProcedure`。
+
+清单成功生效后才设置运行时 `PackageVersion`。完整下载完成或确认无文件需要下载后，由 `DownloadOverProcedure` 写入 `GAME_VERSION`。WebGL、边玩边下和编辑器模拟路径保留上次完整安装的记录。可选更新选择回退时，仍要确认本地版本的清单加载成功才能预载。
 
 ## 缓存清理
 
