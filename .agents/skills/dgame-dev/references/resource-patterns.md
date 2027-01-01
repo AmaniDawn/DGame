@@ -149,7 +149,9 @@ protected override void OnDestroy()
 
 ## 并发与预加载
 
-`ResourceModule` 内部用 `m_loadingAssetList` 避免同一资源并发重复加载；第二个请求会等待首个加载完成。业务层仍应避免无意义的批量重复请求。
+`ResourceModule` 用 `m_pendingLoads` 按包名、地址和请求类型合并异步加载。取消只影响当前等待者，最后一个等待者退出后释放未完成的句柄。每次成功取得的资源都要分别归还，即使多个地址或类型返回同一个对象。
+
+同版本检查保留缓存与在途请求。YooAsset 2.3.18 会在同一个包内复用同路径、同类型的 Provider 和同名 Bundle 加载器。切换版本前，先释放该包的图片、材质缓存、音频、预制体、场景和直接取得的句柄，再 `await GameModule.ResourceModule.UpdatePackageManifestAsync(...)`。仍有引用或操作冲突时返回 `null`，旧版继续工作，调用方在安全时机重试。不要用强制卸载代替归还业务引用。
 
 推荐模式：
 
@@ -173,7 +175,9 @@ await AsyncAwaitAdjustItemNum(m_items, data.Count, m_tfContent,
 启动预加载：
 
 - AOT `PreloadProcedure` 会读取 YooAsset 标签 `PRELOAD`。
-- WebGL 下还会读取 `WEBGL_PRELOAD`。
+- 普通 `PRELOAD` 在流程退出时归还本批引用，迟到的成功回调直接归还。
+- WebGL 通过 `PreloadWebGLAssetsAsync` 常驻默认包的 `WEBGL_PRELOAD`。双标签地址只加载一次，常驻优先。`.bytes` 使用与 Luban 相同的 `TextAsset` 键，预载失败时重试，不能进入同步懒加载。
+- 常驻引用由资源模块管理，退出预载、低内存和闲置清理都保留。业务另取的引用仍需归还。换版前只排除模块持有的那一份，存在业务引用时保留旧版。解除占用后换版，资源模块按实际生效清单重新预载。
 - 只把启动强依赖、小体量资源加入 PRELOAD；大 UI、大模型、可延迟资源不要进启动预加载。
 
 ## 清理策略

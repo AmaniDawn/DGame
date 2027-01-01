@@ -70,7 +70,7 @@ iOS 真机高频问题是 Editor 正常，但 IL2CPP 裁剪后反射、泛型、
 
 1. CDN 版本文件是否更新。
 2. `RequestPackageVersionAsync` 是否获取到新版本号。
-3. `UpdatePackageManifestAsync` 是否成功。
+3. `await GameModule.ResourceModule.UpdatePackageManifestAsync(...)` 是否返回非空操作且状态为 `Succeed`。若为空，检查包初始化、资源占用和卸载状态。
 4. `CreateResourceDownloader` 是否下载完成且无失败。
 5. 本地验证时清理 `Application.persistentDataPath` 缓存或调用资源模块清理 API。
 

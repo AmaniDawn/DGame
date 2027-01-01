@@ -185,10 +185,10 @@ namespace DGame
                     return false;
                 }
 
-                // if (Time.frameCount % 600 == 0) // 每10秒（假设60FPS）
+                // if (GameTime.FrameCount % 600 == 0) // 每10秒（假设60FPS）
                 // {
                 //     var expiredCameras = m_frustumCache
-                //         .Where(kvp => Time.frameCount - kvp.Value.frame > 300) // 5秒未使用
+                //         .Where(kvp => GameTime.FrameCount - kvp.Value.frame > 300) // 5秒未使用
                 //         .Select(kvp => kvp.Key)
                 //         .ToList();
                 //
@@ -199,10 +199,11 @@ namespace DGame
                 // }
 
                 // 获取或计算视锥体平面
-                if (!m_frustumCache.TryGetValue(camera, out var cache) || cache.frame != Time.frameCount)
+                int frame = GameTime.FrameCount;
+                if (!m_frustumCache.TryGetValue(camera, out var cache) || cache.frame != frame)
                 {
                     cache.planes = GeometryUtility.CalculateFrustumPlanes(camera);
-                    cache.frame = Time.frameCount;
+                    cache.frame = frame;
                     m_frustumCache[camera] = cache;
                 }
                 // 获取 Renderer（带缓存）

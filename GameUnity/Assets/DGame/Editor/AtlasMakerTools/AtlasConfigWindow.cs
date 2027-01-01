@@ -26,6 +26,8 @@ namespace DGame
         private bool m_showExcludeAtlasPath;
         private bool m_showTightPackingOverrides;
         private bool m_showPreview;
+        private bool m_onlyPending;
+        private string m_previewQuery = string.Empty;
         private List<(string name, int count, string status, string assetPath)> m_preview;
         private SerializedObject m_serializedObject;
         private ReorderableList m_sourceAtlasRootList;
@@ -83,9 +85,15 @@ namespace DGame
         {
             var config = AtlasConfig.Instance;
             EnsureLists(config);
-            DrawHeader();
+            using var page = DGameEditorGUI.Page();
+            DGameEditorGUI.Header("图集配置", config.autoGenerate ? "自动生成" : "手动生成");
             using var scrollScope = new EditorGUILayout.ScrollViewScope(m_scrollPos);
             m_scrollPos = scrollScope.scrollPosition;
+
+            int total = config.sourceAtlasRootDir.Length + config.rootChildAtlasDir.Length +
+                        config.singleAtlasDir.Length + config.excludeFolder.Length;
+            DGameEditorGUI.Metrics(("目录规则", total.ToString()), ("排除目录", config.excludeFolder.Length.ToString()),
+                ("纹理上限", $"{config.maxTextureSize} px"), ("压缩质量", config.compressionQuality.ToString()));
 
             bool pathsChanged = false;
             bool overrideChanged = false;
@@ -114,41 +122,13 @@ namespace DGame
 
             DrawPreviewSettings();
             DrawBottomButtons();
-            DrawStatusBar();
-        }
-
-        private void DrawHeader()
-        {
-            GUILayout.Space(10);
-
-            EditorGUILayout.BeginHorizontal();
-            GUILayout.FlexibleSpace();
-
-            var titleStyle = new GUIStyle(EditorStyles.largeLabel)
-            {
-                fontSize = 18,
-                fontStyle = FontStyle.Bold,
-                alignment = TextAnchor.MiddleCenter,
-                normal = { textColor = Color.white }
-            };
-
-            EditorGUILayout.LabelField(new GUIContent("图集配置窗口", "DGame Atlas Configuration System"),
-                titleStyle, GUILayout.Height(30));
-
-            GUILayout.FlexibleSpace();
-            EditorGUILayout.EndHorizontal();
-
-            GUILayout.Space(5);
-            EditorGUILayout.LabelField("", GUI.skin.horizontalSlider);
-            GUILayout.Space(10);
         }
 
         private void DrawBottomButtons()
         {
             using var horizontalScope = new EditorGUILayout.HorizontalScope();
-            Color originalColor = GUI.color;
-            GUI.color = Color.yellow;
-            if (GUILayout.Button(new GUIContent(" 立即全量刷新", EditorGUIUtility.IconContent("Refresh").image), GUILayout.ExpandWidth(true), GUILayout.Height(30)))
+            if (GUILayout.Button(new GUIContent("全量刷新", "原地更新全部图集，成功后清理失效图集"),
+                    DGameEditorGUI.DangerButton))
             {
                 if (EditorUtility.DisplayDialog("确认重新生成",
                         "此操作将原地更新全部图集，并在成功后清理失效图集。现有图集 GUID 将保持不变，确定继续吗？",
@@ -158,15 +138,14 @@ namespace DGame
                     m_preview = null;
                 }
             }
-            GUI.color = originalColor;
 
-            if (GUILayout.Button(new GUIContent("重新生成有变动的图集数据", EditorGUIUtility.IconContent("Refresh").image), GUILayout.ExpandWidth(true), GUILayout.Height(30)))
+            if (GUILayout.Button("重新生成有变动的图集", DGameEditorGUI.PrimaryButton))
             {
                 EditorSpriteSaveInfo.ForceGenerateAll();
                 m_preview = null;
             }
 
-            if (GUILayout.Button(new GUIContent(" 清空缓存", EditorGUIUtility.IconContent("TreeEditor.Trash").image), GUILayout.ExpandWidth(true), GUILayout.Height(30)))
+            if (GUILayout.Button("清空缓存", DGameEditorGUI.Button))
             {
                 EditorSpriteSaveInfo.ClearCache();
                 m_preview = null;
@@ -175,61 +154,39 @@ namespace DGame
 
         private void DrawSpriteImportSettings(AtlasConfig config)
         {
-            EditorGUILayout.BeginVertical("HelpBox");
-            var labelGUIContent = new GUIContent(" Sprite导入设置", EditorGUIUtility.IconContent("Sprite Icon").image);
-            GUILayout.Label(labelGUIContent, EditorStyles.boldLabel, GUILayout.ExpandWidth(true), GUILayout.Height(20));
-            var compressionContent = new GUIContent(" Compression", EditorGUIUtility.IconContent("Texture Icon").image);
-            var textureCompressionValue = DrawIntPopup(compressionContent, (int)config.textureCompression,
+            using var panel = DGameEditorGUI.Panel("精灵导入");
+            var compression = DrawIntPopup(new GUIContent("纹理压缩"), (int)config.textureCompression,
                 TEXTURE_COMPRESSION_NAMES, TEXTURE_COMPRESSION_VALUES);
-            config.textureCompression = (TextureImporterCompression)textureCompressionValue;
-            var disableMipmapsContent = new GUIContent(" 禁用Mipmaps", EditorGUIUtility.IconContent("LODGroup Icon").image);
-            config.disableMipmaps = EditorGUILayout.Toggle(disableMipmapsContent, config.disableMipmaps);
-            var disableReadWriteContent = new GUIContent(" 禁用读写", EditorGUIUtility.IconContent("FilterByType").image);
-            config.disableReadWrite = EditorGUILayout.Toggle(disableReadWriteContent, config.disableReadWrite);
-            var disablePhysicsContent = new GUIContent(" 禁用默认物理形状", EditorGUIUtility.IconContent("FilterByType").image);
-            config.disableFallbackPhysicsShape = EditorGUILayout.Toggle(disablePhysicsContent, config.disableFallbackPhysicsShape);
-            EditorGUILayout.EndVertical();
-            EditorGUILayout.Space();
+            config.textureCompression = (TextureImporterCompression)compression;
+            config.disableMipmaps = EditorGUILayout.Toggle("禁用 Mipmaps", config.disableMipmaps);
+            config.disableReadWrite = EditorGUILayout.Toggle("禁用读写", config.disableReadWrite);
+            config.disableFallbackPhysicsShape = EditorGUILayout.Toggle("禁用默认物理形状", config.disableFallbackPhysicsShape);
         }
 
         private bool DrawAdvancedSettings(AtlasConfig config)
         {
-            EditorGUILayout.BeginVertical("HelpBox");
-            var labelGUIContent = new GUIContent(" 高级设置", EditorGUIUtility.IconContent("ToolHandleGlobal").image);
-            GUILayout.Label(labelGUIContent, EditorStyles.boldLabel, GUILayout.ExpandWidth(true), GUILayout.Height(20));
-            var autoGenerateContent = new GUIContent(" 自动生成", EditorGUIUtility.IconContent("PlayButton").image);
-            config.autoGenerate = EditorGUILayout.Toggle(autoGenerateContent, config.autoGenerate);
-            var enableLoggingContent = new GUIContent(" 启用日志", EditorGUIUtility.IconContent("UnityEditor.ConsoleWindow").image);
-            config.enableLogging = EditorGUILayout.Toggle(enableLoggingContent, config.enableLogging);
-            var enableV2Content = new GUIContent(" 启用V2打包", EditorGUIUtility.IconContent("CollabNew").image);
-            config.enableV2 = EditorGUILayout.Toggle(enableV2Content, config.enableV2);
-            var autoDeleteContent = new GUIContent(" 自动删除空格和重名源图", EditorGUIUtility.IconContent("TreeEditor.Trash").image);
-            config.autoDeleteInvalidSprite = EditorGUILayout.Toggle(autoDeleteContent, config.autoDeleteInvalidSprite);
-            bool keywordChanged = DrawList("排除关键词", m_excludeKeywordList, ref m_showExcludeKeyword);
-            EditorGUILayout.EndVertical();
-            EditorGUILayout.Space();
-            return keywordChanged;
+            using var panel = DGameEditorGUI.Panel("自动化与清理");
+            config.autoGenerate = EditorGUILayout.Toggle("自动生成", config.autoGenerate);
+            config.enableLogging = EditorGUILayout.Toggle("启用日志", config.enableLogging);
+            config.enableV2 = EditorGUILayout.Toggle("启用 V2 打包", config.enableV2);
+            config.autoDeleteInvalidSprite = EditorGUILayout.Toggle("自动删除空格和重名源图", config.autoDeleteInvalidSprite);
+            if (config.autoDeleteInvalidSprite)
+            {
+                DGameEditorGUI.Note("已开启源图自动删除，导入前请检查重名和空格。", MessageType.Warning);
+            }
+            return DrawList("排除关键词", m_excludeKeywordList, ref m_showExcludeKeyword);
         }
 
         private bool DrawPackingSettings(AtlasConfig config)
         {
-            EditorGUILayout.BeginVertical("HelpBox");
-            var labelGUIContent = new GUIContent(" 图集设置", EditorGUIUtility.IconContent("SpriteAtlas Icon").image);
-            GUILayout.Label(labelGUIContent, EditorStyles.boldLabel, GUILayout.ExpandWidth(true), GUILayout.Height(20));
+            using var panel = DGameEditorGUI.Panel("图集打包", config.enableV2 ? "V2" : "V1");
             DrawPackerMode(config);
-            var paddingContent = new GUIContent(" Padding", EditorGUIUtility.IconContent("RectTransformBlueprint").image);
-            config.padding = DrawIntPopup(paddingContent, config.padding, PADDING_NAMES, PADDING_VALUES);
-            var offsetContent = new GUIContent(" Block Offset", EditorGUIUtility.IconContent("MoveTool").image);
-            config.blockOffset = EditorGUILayout.IntField(offsetContent, config.blockOffset);
-            var rotationContent = new GUIContent(" Enable Rotation", EditorGUIUtility.IconContent("RotateTool").image);
-            config.enableRotation = EditorGUILayout.Toggle(rotationContent, config.enableRotation);
-            var tightPackingContent = new GUIContent(" 剔除透明区域", EditorGUIUtility.IconContent("ViewToolOrbit").image);
-            config.tightPacking = EditorGUILayout.Toggle(tightPackingContent, config.tightPacking);
+            config.padding = DrawIntPopup(new GUIContent("间距（px）"), config.padding, PADDING_NAMES, PADDING_VALUES);
+            config.blockOffset = EditorGUILayout.IntField("块偏移", config.blockOffset);
+            config.enableRotation = EditorGUILayout.Toggle("允许旋转", config.enableRotation);
+            config.tightPacking = EditorGUILayout.Toggle("剔除透明区域", config.tightPacking);
             bool overrideChanged = DrawTightPackingOverrides(config);
-            var alphaDilationContent = new GUIContent(" Alpha扩张", EditorGUIUtility.IconContent("ViewToolOrbit").image);
-            config.alphaDilation = EditorGUILayout.Toggle(alphaDilationContent, config.alphaDilation);
-            EditorGUILayout.EndVertical();
-            EditorGUILayout.Space();
+            config.alphaDilation = EditorGUILayout.Toggle("Alpha 扩张", config.alphaDilation);
             return overrideChanged;
         }
 
@@ -303,8 +260,8 @@ namespace DGame
                 return;
             }
 
-            EditorGUILayout.HelpBox($"工程打包模式与图集配置 V{(config.enableV2 ? 2 : 1)} 不一致。", MessageType.Warning);
-            if (GUILayout.Button("对齐工程打包模式"))
+            DGameEditorGUI.Note($"工程打包模式与图集配置 V{(config.enableV2 ? 2 : 1)} 不一致。", MessageType.Warning);
+            if (GUILayout.Button("对齐工程打包模式", DGameEditorGUI.Button))
             {
                 var target = config.enableV2 ? SpritePackerMode.SpriteAtlasV2 : SpritePackerMode.AlwaysOnAtlas;
 #if UNITY_2022_1_OR_NEWER
@@ -320,61 +277,78 @@ namespace DGame
 
         private void DrawPreviewSettings()
         {
-            EditorGUILayout.BeginVertical("HelpBox");
-            var labelGUIContent = new GUIContent(" 图集预览", EditorGUIUtility.IconContent("SpriteAtlas Icon").image);
-            GUILayout.Label(labelGUIContent, EditorStyles.boldLabel, GUILayout.ExpandWidth(true), GUILayout.Height(20));
+            DGameEditorGUI.Foldout(DrawPreview, "图集预览", ref m_showPreview, m_preview == null ? null : $"{m_preview.Count} 项");
+        }
 
-            m_showPreview = EditorGUILayout.BeginFoldoutHeaderGroup(m_showPreview, "查看命中图集与状态");
-            if (m_showPreview)
+        private void DrawPreview()
+        {
+            if (GUILayout.Button("扫描预览", DGameEditorGUI.Button))
             {
-                if (GUILayout.Button(new GUIContent(" 扫描预览", EditorGUIUtility.IconContent("Refresh").image), GUILayout.Height(24)))
+                m_preview = EditorSpriteSaveInfo.ScanPreview();
+            }
+            if (m_preview == null)
+            {
+                return;
+            }
+
+            int sprites = 0;
+            int pending = 0;
+            foreach (var row in m_preview)
+            {
+                sprites += row.count;
+                if (row.status != "最新")
                 {
-                    m_preview = EditorSpriteSaveInfo.ScanPreview();
+                    pending++;
+                }
+            }
+            DGameEditorGUI.Metrics(("图集", m_preview.Count.ToString()), ("精灵", sprites.ToString()), ("缺失或待更新", pending.ToString()));
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                m_previewQuery = DGameEditorGUI.Search(m_previewQuery, "搜索图集名称或路径");
+                m_onlyPending = GUILayout.Toggle(m_onlyPending, "仅看需要更新", GUILayout.Width(108));
+            }
+
+            int visible = 0;
+            for (int i = 0; i < m_preview.Count; i++)
+            {
+                var row = m_preview[i];
+                if ((m_onlyPending && row.status == "最新") ||
+                    (m_previewQuery.Length > 0 && row.name.IndexOf(m_previewQuery, StringComparison.OrdinalIgnoreCase) < 0 &&
+                     (row.assetPath == null || row.assetPath.IndexOf(m_previewQuery, StringComparison.OrdinalIgnoreCase) < 0)))
+                {
+                    continue;
                 }
 
-                if (m_preview != null)
+                visible++;
+                using var line = new EditorGUILayout.HorizontalScope();
+                using (new EditorGUI.DisabledScope(row.assetPath == null))
                 {
-                    if (m_preview.Count == 0)
+                    var label = new GUIContent(row.name, row.assetPath ?? row.name);
+                    if (GUILayout.Button(label, EditorStyles.linkLabel, GUILayout.MinWidth(72), GUILayout.ExpandWidth(true)))
                     {
-                        EditorGUILayout.LabelField("没有命中的图集", EditorStyles.miniLabel);
+                        EditorGUIUtility.PingObject(AssetDatabase.LoadMainAssetAtPath(row.assetPath));
+                    }
+                }
+                GUILayout.Label($"{row.count} 张", DGameEditorGUI.MutedLabel, GUILayout.Width(64), GUILayout.Height(20));
+                GUILayout.Label(row.status, GUILayout.Width(52));
+                if (GUILayout.Button("刷新", DGameEditorGUI.CompactButton, GUILayout.Width(48)))
+                {
+                    EditorSpriteSaveInfo.RefreshAtlas(row.name);
+                    var updated = EditorSpriteSaveInfo.GetPreview(row.name);
+                    if (updated.count == 0)
+                    {
+                        m_preview.RemoveAt(i--);
                     }
                     else
                     {
-                        EditorGUILayout.BeginVertical("box");
-                        for (int i = 0; i < m_preview.Count; i++)
-                        {
-                            var row = m_preview[i];
-                            using var line = new EditorGUILayout.HorizontalScope();
-                            using (new EditorGUI.DisabledScope(row.assetPath == null))
-                            {
-                                if (GUILayout.Button(row.name, EditorStyles.linkLabel))
-                                {
-                                    EditorGUIUtility.PingObject(AssetDatabase.LoadMainAssetAtPath(row.assetPath));
-                                }
-                            }
-                            GUILayout.Label($"{row.count} Sprite", GUILayout.Width(68));
-                            GUILayout.Label(row.status, GUILayout.Width(44));
-                            if (GUILayout.Button("刷新", GUILayout.Width(44)))
-                            {
-                                EditorSpriteSaveInfo.RefreshAtlas(row.name);
-                                var updated = EditorSpriteSaveInfo.GetPreview(row.name);
-                                if (updated.count == 0)
-                                {
-                                    m_preview.RemoveAt(i--);
-                                }
-                                else
-                                {
-                                    m_preview[i] = updated;
-                                }
-                            }
-                        }
-                        EditorGUILayout.EndVertical();
+                        m_preview[i] = updated;
                     }
                 }
             }
-            EditorGUILayout.EndFoldoutHeaderGroup();
-            EditorGUILayout.EndVertical();
-            EditorGUILayout.Space();
+            if (visible == 0)
+            {
+                DGameEditorGUI.Note(m_preview.Count == 0 ? "没有命中的图集。" : "当前筛选没有匹配的图集。", MessageType.None);
+            }
         }
 
         private static int DrawIntPopup(GUIContent label, int selectedValue, string[] displayedOptions, int[] optionValues)
@@ -386,9 +360,7 @@ namespace DGame
 
         private void DrawPlatformSettings(AtlasConfig config)
         {
-            EditorGUILayout.BeginVertical("HelpBox");
-            var labelGUIContent = new GUIContent(" 平台设置", EditorGUIUtility.IconContent("BuildSettings.Standalone").image);
-            GUILayout.Label(labelGUIContent, EditorStyles.boldLabel, GUILayout.ExpandWidth(true), GUILayout.Height(20));
+            using var panel = DGameEditorGUI.Panel("平台纹理");
             var androidContent = new GUIContent(" Android 格式", EditorGUIUtility.IconContent("BuildSettings.Android.Small").image);
             config.androidFormat = (TextureImporterFormat)EditorGUILayout.EnumPopup(androidContent, config.androidFormat);
             var iosContent = new GUIContent(" iOS 格式", EditorGUIUtility.IconContent("BuildSettings.iPhone.Small").image);
@@ -399,16 +371,12 @@ namespace DGame
             config.maxTextureSize = DrawIntPopup(maxSizeContent, config.maxTextureSize, MAX_TEXTURE_SIZE_NAMES, MAX_TEXTURE_SIZES);
             var compressionContent = new GUIContent(" 压缩质量", EditorGUIUtility.IconContent("MeshRenderer Icon").image);
             config.compressionQuality = EditorGUILayout.IntSlider(compressionContent, config.compressionQuality, 0, 100);
-            EditorGUILayout.EndVertical();
-            EditorGUILayout.Space();
         }
 
         private bool DrawFolderSettings(AtlasConfig config)
         {
             bool changed = false;
-            EditorGUILayout.BeginVertical("HelpBox");
-            var labelGUIContent = new GUIContent(" 目录设置", EditorGUIUtility.IconContent("Folder Icon").image);
-            GUILayout.Label(labelGUIContent, EditorStyles.boldLabel, GUILayout.ExpandWidth(true), GUILayout.Height(20));
+            using var panel = DGameEditorGUI.Panel("图集目录");
             config.usePathObjectPicker = EditorGUILayout.Toggle(
                 new GUIContent("拖曳选择路径", "勾选后路径改为可拖曳的项目内文件夹"),
                 config.usePathObjectPicker);
@@ -424,8 +392,10 @@ namespace DGame
             changed |= DrawList("以根目录的子级目录生成图集", m_rootChildAtlasList, ref m_showRootDirAtlasPath);
             changed |= DrawList("每张图都单独生成图集的目录", m_singleAtlasList, ref m_showSingleAtlasPath);
 
-            EditorGUILayout.EndVertical();
-            EditorGUILayout.Space();
+            if (string.IsNullOrWhiteSpace(outputDir))
+            {
+                DGameEditorGUI.Note("输出目录为空。", MessageType.Warning);
+            }
             return changed;
         }
 
@@ -496,7 +466,7 @@ namespace DGame
             EditorGUILayout.Space(5);
             bool configChanged = GUI.changed;
             bool listChanged = false;
-            expanded = EditorGUILayout.BeginFoldoutHeaderGroup(expanded, label);
+            expanded = EditorGUILayout.BeginFoldoutHeaderGroup(expanded, $"{label}    {list.count}");
             if (expanded)
             {
                 // 其他控件直接修改 config，每个列表都单独同步并提交。
@@ -567,21 +537,7 @@ namespace DGame
             return path;
         }
 
-        private void DrawStatusBar()
-        {
-            EditorGUILayout.Space(5);
-            EditorGUILayout.BeginHorizontal("Box");
-            {
-                var config = AtlasConfig.Instance;
-                int totalPaths = config.sourceAtlasRootDir.Length + config.rootChildAtlasDir.Length +
-                                 config.singleAtlasDir.Length + config.excludeFolder.Length;
 
-                EditorGUILayout.LabelField($"监控目录: {totalPaths} 个", EditorStyles.miniLabel);
-                EditorGUILayout.LabelField(config.autoGenerate ? "自动生成: 开启" : "自动生成: 关闭",
-                    EditorStyles.miniLabel);
-            }
-            EditorGUILayout.EndHorizontal();
-        }
     }
 }
 

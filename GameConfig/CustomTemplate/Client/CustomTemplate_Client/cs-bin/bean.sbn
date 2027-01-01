@@ -12,36 +12,98 @@
 /// </summary>
 {{~end~}}
 {{~
+func copy_bean
+    if $0.def_bean.is_abstract_type
+        ret '(' + (declaring_type_name $0) + ')' + $1 + '?.DeepCopyObject()'
+    end
+    ret $1 + '?.DeepCopy()'
+end
+
 func generate_copy_field
     field = $0
     fieldName = format_property_name __code_style field.name
-    if field.ctype.type_name == 'list' || field.ctype.type_name == 'set'
-        if is_field_array_like_need_resolve_ref field
-            elementType = declaring_type_name field.ctype.element_type
-            ret 'other.' + fieldName + ' = ' + fieldName + ' == null ? null : new ' + (declaring_type_name field.ctype) + '(); if (' + fieldName + ' != null) foreach (var _e in ' + fieldName + ') { other.' + fieldName + '.Add(_e == null ? null : (' + elementType + ')_e.DeepCopyObject()); }'
+    target = 'other.' + fieldName
+    kind = field.ctype.type_name
+    if kind == 'list' || kind == 'set' || kind == 'map' || kind == 'array'
+        hasComparer = kind == 'set' || kind == 'map'
+        copyElements = is_field_array_like_need_resolve_ref field
+~}}
+        if ({{fieldName}} == null)
+        {
+            {{target}} = null;
+        }
         else
-            ret 'other.' + fieldName + ' = ' + fieldName + ' == null ? null : new ' + (declaring_type_name field.ctype) + '(' + fieldName + ');'
-        end
-    else if field.ctype.type_name == 'array'
-        if is_field_array_like_need_resolve_ref field
-            elementType = declaring_type_name field.ctype.element_type
-            ret 'other.' + fieldName + ' = ' + fieldName + ' == null ? null : new ' + elementType + '[' + fieldName + '.Length]; if (' + fieldName + ' != null) for (var _i = 0; _i < ' + fieldName + '.Length; _i++) { other.' + fieldName + '[_i] = ' + fieldName + '[_i] == null ? null : (' + elementType + ')' + fieldName + '[_i].DeepCopyObject(); }'
+        {
+            var _source = {{fieldName}};
+            {{~if kind == 'array'~}}
+            {{~if copyElements~}}
+            if ({{target}} == null || {{target}}.Length != _source.Length || ReferenceEquals({{target}}, _source){{if field.ctype.element_type.def_bean.is_abstract_type}} || {{target}}.GetType() != typeof({{declaring_type_name field.ctype}}){{end}})
+            {
+                {{target}} = new {{declaring_type_name field.ctype.element_type}}[_source.Length];
+            }
+            for (var _i = 0; _i < _source.Length; _i++)
+            {
+                {{target}}[_i] = {{copy_bean field.ctype.element_type '_source[_i]'}};
+            }
+            {{~else~}}
+            if ({{target}} != null && {{target}}.Length == _source.Length && !ReferenceEquals({{target}}, _source))
+            {
+                System.Array.Copy(_source, {{target}}, _source.Length);
+            }
+            else
+            {
+                {{target}} = ({{declaring_type_name field.ctype}})_source.Clone();
+            }
+            {{~end~}}
+            {{~else~}}
+            if ({{target}} == null || ReferenceEquals({{target}}, _source){{if hasComparer}} || !ReferenceEquals({{target}}.Comparer, _source.Comparer){{end}})
+            {
+                {{target}} = new {{declaring_type_name field.ctype}}(_source.Count{{if hasComparer}}, _source.Comparer{{end}});
+            }
+            else
+            {
+                {{target}}.Clear();
+                {{~if hasComparer~}}
+                {{target}}.EnsureCapacity(_source.Count);
+                {{~else if copyElements~}}
+                if ({{target}}.Capacity < _source.Count)
+                {
+                    {{target}}.Capacity = _source.Count;
+                }
+                {{~end~}}
+            }
+            {{~if kind == 'list' && !copyElements~}}
+            {{target}}.AddRange(_source);
+            {{~else~}}
+            foreach (var _e in _source)
+            {
+                {{~if kind == 'map'~}}
+                {{target}}.Add(_e.Key, {{if is_field_map_need_resolve_ref field}}{{copy_bean field.ctype.value_type '_e.Value'}}{{else}}_e.Value{{end}});
+                {{~else~}}
+                {{target}}.Add({{if copyElements}}{{copy_bean field.ctype.element_type '_e'}}{{else}}_e{{end}});
+                {{~end~}}
+            }
+            {{~end~}}
+            {{~end~}}
+        }
+    {{~else if is_field_bean_need_resolve_ref field
+        polymorphic = field.ctype.def_bean.is_abstract_type
+    ~}}
+        if ({{fieldName}} == null || {{target}} == null || ReferenceEquals({{fieldName}}, {{target}}){{if polymorphic}} || {{fieldName}}.GetType() != {{target}}.GetType(){{end}})
+        {
+            {{target}} = {{copy_bean field.ctype fieldName}};
+        }
         else
-            ret 'other.' + fieldName + ' = ' + fieldName + ' == null ? null : ((' + (declaring_type_name field.ctype) + ')' + fieldName + '.Clone());'
-        end
-    else if field.ctype.type_name == 'map'
-        if is_field_map_need_resolve_ref field
-            valueType = declaring_type_name field.ctype.value_type
-            ret 'other.' + fieldName + ' = ' + fieldName + ' == null ? null : new ' + (declaring_type_name field.ctype) + '(); if (' + fieldName + ' != null) foreach (var _e in ' + fieldName + ') { other.' + fieldName + '.Add(_e.Key, _e.Value == null ? null : (' + valueType + ')_e.Value.DeepCopyObject()); }'
-        else
-            ret 'other.' + fieldName + ' = ' + fieldName + ' == null ? null : new ' + (declaring_type_name field.ctype) + '(' + fieldName + ');'
-        end
-    else if is_field_bean_need_resolve_ref field
-        beanType = declaring_type_name field.ctype
-        ret 'other.' + fieldName + ' = ' + fieldName + ' == null ? null : (' + beanType + ')' + fieldName + '.DeepCopyObject();'
-    else
-        ret 'other.' + fieldName + ' = ' + fieldName + ';'
-    end
+        {
+            {{~if polymorphic~}}
+            {{fieldName}}.CopyToSameType({{target}});
+            {{~else~}}
+            {{fieldName}}.CopyTo(ref {{target}});
+            {{~end~}}
+        }
+    {{~else~}}
+        {{target}} = {{fieldName}};
+    {{~end
 end
 
 func get_ref_name 
@@ -174,32 +236,41 @@ public {{class_modifier __bean}} partial class {{__name}} : {{if parent_def_type
         {{~end~}}
     }
 
-{{~if !__bean.is_value_type~}}
-    {{if parent_def_type}}protected{{else if __bean.is_abstract_type}}protected{{else}}private{{end}} void CopyToBase({{__name}} other)
+{{~if __bean.is_abstract_type || parent_def_type~}}
+    {{if __bean.is_abstract_type}}protected{{else}}private{{end}} void CopyToBase({{__name}} other)
     {
         {{~if parent_def_type~}}
         base.CopyToBase(other);
         {{~end~}}
         {{~for field in export_fields~}}
-        {{generate_copy_field field}}
+        {{~generate_copy_field field~}}
         {{~end~}}
     }
-{{~end~}}
 
+    {{~if !parent_def_type~}}
+    internal abstract void CopyToSameType(Luban.BeanBase other);
+    {{~else if !__bean.is_abstract_type~}}
+    internal override void CopyToSameType(Luban.BeanBase other) => CopyToBase(({{__name}})other);
+    {{~end~}}
+{{~end~}}
     {{~if !__bean.is_abstract_type}}
     public void CopyTo(ref {{__name}} other)
     {
         {{~if !__bean.is_value_type~}}
+        if (ReferenceEquals(this, other))
+        {
+            return;
+        }
         if (other == null)
         {
             other = new {{__name}}();
         }
         {{~end~}}
-        {{~if !__bean.is_value_type~}}
+        {{~if parent_def_type~}}
         CopyToBase(other);
         {{~else~}}
         {{~for field in export_fields~}}
-        {{generate_copy_field field}}
+        {{~generate_copy_field field~}}
         {{~end~}}
         {{~end~}}
     }
@@ -211,9 +282,9 @@ public {{class_modifier __bean}} partial class {{__name}} : {{if parent_def_type
         return other;
     }
     {{~end~}}
-
 {{~if !__bean.is_value_type~}}
-    public {{if parent_def_type}}override{{else if __bean.is_abstract_type}}virtual{{end}} object DeepCopyObject()
+
+    public {{if parent_def_type}}override {{else if __bean.is_abstract_type}}virtual {{end}}object DeepCopyObject()
     {
         {{~if __bean.is_abstract_type~}}
         throw new System.InvalidOperationException("Cannot copy an abstract bean directly");

@@ -23,7 +23,7 @@ namespace Procedure
             get
             {
                 // 获取距离上一次调用的时间间隔
-                float interval = Mathf.Max(Time.deltaTime, 0.01f);
+                float interval = Mathf.Max(GameTime.DeltaTime, 0.01f);
                 // 本次采样期间下载的字节数 = 本次下载的字节数 - 上一次采样下载的字节数
                 var sizeDiff = m_resourceModule.Downloader.CurrentDownloadBytes - m_lastUpdateDownloadSize;
                 // 记录本次下载的字节数

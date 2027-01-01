@@ -1,11 +1,36 @@
 ﻿#if ENABLE_INPUT_SYSTEM
 
 using System.Collections.Generic;
+using UnityEngine.InputSystem;
+#else
+using UnityEngine;
+#endif
 
 namespace GameLogic
 {
-    internal sealed class InputModule : DGame.Module, IInputModule, DGame.IUpdateModule
+    internal sealed class InputModule : DGame.Module, IInputModule
     {
+#if ENABLE_INPUT_SYSTEM
+        public bool WasEscapePressedThisFrame() => Keyboard.current?.escapeKey.wasPressedThisFrame == true;
+
+        public bool WasF1PressedThisFrame() => Keyboard.current?.f1Key.wasPressedThisFrame == true;
+
+        public bool WasAnyPressedThisFrame()
+        {
+            if (Keyboard.current?.anyKey.wasPressedThisFrame == true) return true;
+            var mouse = Mouse.current;
+            if (mouse != null && (mouse.leftButton.wasPressedThisFrame || mouse.rightButton.wasPressedThisFrame ||
+                                  mouse.middleButton.wasPressedThisFrame)) return true;
+
+            var screen = Touchscreen.current;
+            if (screen == null) return false;
+            foreach (var touch in screen.touches)
+            {
+                if (touch.press.wasPressedThisFrame) return true;
+            }
+            return false;
+        }
+
         /// <summary>
         /// 输入组件列表
         /// </summary>
@@ -23,7 +48,7 @@ namespace GameLogic
 
         public override void OnCreate()
         {
-            InputDefine.Initialize();
+            // UI 每帧查询物理按键，首次使用玩法输入时才创建动作表并载入改键。
             m_inputComponents = new List<IInputComponent>(8);
             m_inputContextLayerDict = new Dictionary<int, List<IInputContextLayer>>(8);
         }
@@ -55,12 +80,9 @@ namespace GameLogic
             m_inputContextLayerDict.Clear();
         }
 
-        public void Update(float elapseSeconds, float realElapseSeconds)
-        {
-        }
-
         public T AddInputComponent<T>() where T : class, IInputComponent, new()
         {
+            InputDefine.Initialize();
             var component = DGame.MemoryPool.Spawn<T>();
             m_inputComponents.Add(component);
             return component;
@@ -82,6 +104,7 @@ namespace GameLogic
 
         public T AddInputContextLayer<T>(int entityID) where T : class, IInputContextLayer, new()
         {
+            InputDefine.Initialize();
             var contextLayer = DGame.MemoryPool.Spawn<T>();
             if (m_inputContextLayerDict.TryGetValue(entityID, out var contextLayers))
             {
@@ -149,14 +172,22 @@ namespace GameLogic
             }
         }
 
-        public float GetInputAxis(InputAxisType axisType) => m_inputAxisDict.GetValueOrDefault(axisType, 0f);
+        public float GetInputAxis(InputAxisType axisType)
+        {
+            InputDefine.Initialize();
+            return m_inputAxisDict.GetValueOrDefault(axisType, 0f);
+        }
 
         public List<IInputContextLayer> GetInputContextLayers(int entityID)
             => m_inputContextLayerDict.GetValueOrDefault(entityID, null);
 
         public void Enable() => InputDefine.Enable();
 
-        public void Disable() => InputDefine.Disable();
+        public void Disable()
+        {
+            InputDefine.Initialize();
+            InputDefine.Disable();
+        }
 
         public bool IsRebinding => InputDefine.IsRebinding;
 
@@ -176,7 +207,24 @@ namespace GameLogic
             => InputDefine.ResetBindingOverride(actionName, bindingIndex);
 
         public void ResetAllBindingOverrides() => InputDefine.ResetAllBindingOverrides();
+#else
+        public override void OnCreate() { }
+        public override void OnDestroy() { }
+
+        public bool WasEscapePressedThisFrame() => Input.GetKeyDown(KeyCode.Escape);
+
+        public bool WasF1PressedThisFrame() => Input.GetKeyDown(KeyCode.F1);
+
+        public bool WasAnyPressedThisFrame()
+        {
+            if (Input.anyKeyDown || Input.GetMouseButtonDown(0) || Input.GetMouseButtonDown(1) ||
+                Input.GetMouseButtonDown(2)) return true;
+            for (int i = 0; i < Input.touchCount; i++)
+            {
+                if (Input.GetTouch(i).phase == TouchPhase.Began) return true;
+            }
+            return false;
+        }
+#endif
     }
 }
-
-#endif

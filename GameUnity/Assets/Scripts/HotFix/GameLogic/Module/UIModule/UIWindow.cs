@@ -663,7 +663,7 @@ namespace GameLogic
 
             if (!GameTimer.IsNull(HideTimer))
             {
-                ModuleSystem.GetModule<IGameTimerModule>().DestroyGameTimer(HideTimer);
+                GameModule.GameTimerModule.DestroyGameTimer(HideTimer);
             }
             HideTimer = GameTimer.None;
         }

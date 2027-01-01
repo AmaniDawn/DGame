@@ -1,6 +1,7 @@
 ﻿#if UNITY_EDITOR
 
 using System.Collections.Generic;
+using DGame;
 using UnityEditor;
 using UnityEditor.UI;
 using UnityEngine;
@@ -11,19 +12,19 @@ namespace GameLogic
     [CanEditMultipleObjects]
     public class UITextEditor : GraphicEditor
     {
-        private static bool m_textSpacingPanelOpen = false;
-        private static bool m_vertexColorPanelOpen = false;
-        private static bool m_textShadowPanelOpen = false;
-        private static bool m_textOutLineAndGradientPanelOpen = false;
-        private static bool m_textBestFitFontPanelOpen = false;
-        private static bool m_textFontPanelOpen = true;
-        private static bool m_textGradientColorPanelOpen = true;
-        private static bool m_textCirclePanelOpen = true;
+        private bool m_textSpacingPanelOpen;
+        private bool m_vertexColorPanelOpen;
+        private bool m_textShadowPanelOpen;
+        private bool m_textOutLineAndGradientPanelOpen;
+        private bool m_textBestFitFontPanelOpen;
+        private bool m_textFontPanelOpen = true;
+        private bool m_textGradientColorPanelOpen = true;
+        private bool m_textCirclePanelOpen = true;
         private GradientColorEditor m_gradientColorEditor;
-        private UIText m_uiText;
 
         private SerializedProperty m_text;
         private SerializedProperty m_fontData;
+        private SerializedProperty m_font;
 
         // 字符间距
         private SerializedProperty m_isUseTextSpacing;
@@ -68,9 +69,8 @@ namespace GameLogic
         protected override void OnEnable()
         {
             base.OnEnable();
-            m_uiText = (UIText)this.target;
             m_gradientColorEditor = new GradientColorEditor();
-            m_gradientColorEditor?.OnEnable(serializedObject, m_uiText);
+            m_gradientColorEditor.OnEnable(serializedObject, (UIText)target);
             FindAllFonts();
             m_textSpacingPanelOpen = EditorPrefs.GetBool("UIText.m_textSpacingPanelOpen", m_textSpacingPanelOpen);
             m_vertexColorPanelOpen = EditorPrefs.GetBool("UIText.m_vertexColorPanelOpen", m_vertexColorPanelOpen);
@@ -81,11 +81,16 @@ namespace GameLogic
             m_textGradientColorPanelOpen = EditorPrefs.GetBool("UIText.m_textGradientColorPanelOpen", m_textGradientColorPanelOpen);
             m_textCirclePanelOpen = EditorPrefs.GetBool("UIText.m_textCirclePanelOpen", m_textCirclePanelOpen);
 
-            m_uiText.UITextOutlineExtend.Initialize(m_uiText);
-            m_uiText.UITextShadowExtend.Initialize(m_uiText);
-            m_uiText.UITextGradientColorExtend.Initialize(m_uiText);
+            // 描边由 BaseUIText.Awake / OnValidate 初始化，查看面板时不填充序列化相机。
+            foreach (UIText text in targets)
+            {
+                text.UITextShadowExtend.Initialize(text);
+                text.UITextGradientColorExtend.Initialize(text);
+            }
+
             m_text = serializedObject.FindProperty("m_Text");
             m_fontData = serializedObject.FindProperty("m_FontData");
+            m_font = m_fontData.FindPropertyRelative("m_Font");
 
             // 字符间距
             {
@@ -93,7 +98,7 @@ namespace GameLogic
                 m_textSpacing = serializedObject.FindProperty("m_uiTextSpacingExtend.m_textSpacing");
             }
 
-            // 颜色渐变
+            // 顶点颜色
             {
                 m_isUseVertexColor = serializedObject.FindProperty("m_uiTextVertexColorExtend.m_isUseVertexColor");
                 m_colorFilterType = serializedObject.FindProperty("m_uiTextVertexColorExtend.m_colorFilterType");
@@ -151,30 +156,43 @@ namespace GameLogic
         public override void OnInspectorGUI()
         {
             serializedObject.Update();
-            UITextGUI();
-            EditorGUILayout.PropertyField(m_text);
-            EditorGUILayout.PropertyField(m_fontData);
-            // AppearanceControlsGUI();
-            // RaycastControlsGUI();
-            // 绘制其他所有属性，除了 m_Script
-            // DrawPropertiesExcluding(serializedObject, "m_Script");
+            using var page = DGameEditorGUI.Page(true);
+            DGameEditorGUI.Header("扩展文本", serializedObject.isEditingMultipleObjects ? $"已选 {targets.Length} 项" : null);
+            using (DGameEditorGUI.Panel("文本内容"))
+            {
+                EditorGUILayout.PropertyField(m_text, GUIContent.none);
+            }
+
+            using (DGameEditorGUI.Panel("字体与排版"))
+            // 原生 FontDataDrawer 额外缩进一级，右侧的六个对齐按钮至少需要 122 点。
+            using (new DGameEditorGUI.LabelWidthScope(Mathf.Max(138f, EditorGUIUtility.labelWidth)))
+            {
+                EditorGUILayout.PropertyField(m_fontData);
+            }
+
+            using (new DGameEditorGUI.LabelWidthScope(EditorGUIUtility.currentViewWidth < 380f ? 78f : EditorGUIUtility.labelWidth))
+            {
+                UITextGUI();
+            }
+
+            // GraphicEditor 会重新 Update，先提交本轮文本和扩展字段的修改。
             serializedObject.ApplyModifiedProperties();
-            base.OnInspectorGUI();
+            using (DGameEditorGUI.Panel("图形与交互"))
+            {
+                base.OnInspectorGUI();
+            }
         }
 
         private void UITextGUI()
         {
-            // var outlineExtend = ((UIText)target)?.UITextOutlineExtend;
-            // GUI.enabled = false;
-            // if (outlineExtend?.TextEffect != null)
-            // {
-            //     EditorGUILayout.ObjectField("Graphic", outlineExtend.TextEffect.TextGraphic, typeof(Text), false);
-            // }
-            // GUI.enabled = true;
+            var previous = (m_textFontPanelOpen, m_textSpacingPanelOpen, m_vertexColorPanelOpen, m_textShadowPanelOpen,
+                m_textOutLineAndGradientPanelOpen, m_textGradientColorPanelOpen, m_textCirclePanelOpen, m_textBestFitFontPanelOpen);
 
-            UITextDrawEditor.DrawTextFontsGUI("字体选择",ref m_textFontPanelOpen, m_uiText, m_allFonts, OnClickFontBtnAction);
-            UITextDrawEditor.DrawTextSpacingGUI("字符间距",ref m_textSpacingPanelOpen, m_isUseTextSpacing, m_textSpacing);
-            UITextDrawEditor.DrawTextVertexColorGUI("顶点颜色",ref m_vertexColorPanelOpen, m_isUseVertexColor, m_colorFilterType,
+            UITextDrawEditor.DrawTextFontsGUI("字体选择", ref m_textFontPanelOpen,
+                m_font.hasMultipleDifferentValues ? null : (UIText)target, m_allFonts, OnClickFontBtnAction);
+            UITextDrawEditor.DrawTextBestFitGUI("字体自适应", ref m_textBestFitFontPanelOpen, m_isUseBestFitFont, m_resizeTextForBestFit);
+            UITextDrawEditor.DrawTextSpacingGUI("字符间距", ref m_textSpacingPanelOpen, m_isUseTextSpacing, m_textSpacing);
+            UITextDrawEditor.DrawTextVertexColorGUI("顶点颜色", ref m_vertexColorPanelOpen, m_isUseVertexColor, m_colorFilterType,
                 m_vertexTopLeftColor, m_vertexTopRightColor, m_vertexBottomLeftColor, m_vertexBottomRightColor, m_vertexColorOffset);
             UITextDrawEditor.DrawTextShadowGUI("字体阴影", ref m_textShadowPanelOpen, m_isUseTextShadow,
                 m_shadowTopLeftColor, m_shadowTopRightColor, m_shadowBottomLeftColor, m_shadowBottomRightColor, m_effectDistance);
@@ -183,27 +201,29 @@ namespace GameLogic
             UITextDrawEditor.DrawTextGradientColorGUI("字体渐变", ref m_textGradientColorPanelOpen, m_isUseGradientColor, m_gradientColorEditor);
             UITextDrawEditor.DrawTextCircleGUI("环形字体", ref m_textCirclePanelOpen, m_useTextCircle, m_radius,
                 m_spaceCoff, m_angleOffset);
-            // UITextDrawEditor.DrawTextLocalizationGUI("多语言", ref m_textLocalizationPanelOpen, m_useI2Localization, m_hasParams,
-            //     m_textDefine, m_uiText.UITextLocalizationExtend, serializedObject);
-            UITextDrawEditor.DrawTextBestFitGUI("字体自适应", ref m_textBestFitFontPanelOpen, m_isUseBestFitFont, m_resizeTextForBestFit);
 
-            if (GUI.changed)
+            SavePanelState("UIText.m_textFontPanelOpen", previous.m_textFontPanelOpen, m_textFontPanelOpen);
+            SavePanelState("UIText.m_textSpacingPanelOpen", previous.m_textSpacingPanelOpen, m_textSpacingPanelOpen);
+            SavePanelState("UIText.m_vertexColorPanelOpen", previous.m_vertexColorPanelOpen, m_vertexColorPanelOpen);
+            SavePanelState("UIText.m_textShadowPanelOpen", previous.m_textShadowPanelOpen, m_textShadowPanelOpen);
+            SavePanelState("UIText.m_textOutLineAndGradientPanelOpen", previous.m_textOutLineAndGradientPanelOpen, m_textOutLineAndGradientPanelOpen);
+            SavePanelState("UIText.m_textGradientColorPanelOpen", previous.m_textGradientColorPanelOpen, m_textGradientColorPanelOpen);
+            SavePanelState("UIText.m_textCirclePanelOpen", previous.m_textCirclePanelOpen, m_textCirclePanelOpen);
+            SavePanelState("UIText.m_textBestFitFontPanelOpen", previous.m_textBestFitFontPanelOpen, m_textBestFitFontPanelOpen);
+        }
+
+        private static void SavePanelState(string key, bool previous, bool open)
+        {
+            if (previous != open)
             {
-                EditorPrefs.SetBool("UIText.m_textSpacingPanelOpen", m_textSpacingPanelOpen);
-                EditorPrefs.SetBool("UIText.m_vertexColorPanelOpen", m_vertexColorPanelOpen);
-                EditorPrefs.SetBool("UIText.m_textShadowPanelOpen", m_textShadowPanelOpen);
-                EditorPrefs.SetBool("UIText.m_textOutLineAndGradientPanelOpen", m_textOutLineAndGradientPanelOpen);
-                EditorPrefs.SetBool("UIText.m_textBestFitFontPanelOpen", m_textBestFitFontPanelOpen);
-                EditorPrefs.SetBool("UIText.m_textFontPanelOpen", m_textFontPanelOpen);
-                EditorPrefs.SetBool("UIText.m_textGradientColorPanelOpen", m_textGradientColorPanelOpen);
-                EditorPrefs.SetBool("UIText.m_textCirclePanelOpen", m_textCirclePanelOpen);
+                EditorPrefs.SetBool(key, open);
             }
         }
 
         #region 字体快捷按钮
 
         private readonly string[] m_searchInFolders = { "Assets/BundleAssets/Fonts" };
-        private List<Font> m_allFonts = new List<Font>();
+        private readonly List<Font> m_allFonts = new List<Font>();
 
         private void FindAllFonts()
         {
@@ -223,12 +243,9 @@ namespace GameLogic
 
         private void OnClickFontBtnAction(Font font)
         {
-            UIText uiText = (UIText)this.target;
-
-            if (uiText != null)
+            if (m_font.hasMultipleDifferentValues || m_font.objectReferenceValue != font)
             {
-                uiText.font = font;
-                EditorUtility.SetDirty(uiText);
+                m_font.objectReferenceValue = font;
             }
         }
 

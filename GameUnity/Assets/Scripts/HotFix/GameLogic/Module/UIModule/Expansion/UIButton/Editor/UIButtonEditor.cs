@@ -1,5 +1,6 @@
 ﻿#if UNITY_EDITOR
 
+using DGame;
 using UnityEditor;
 using UnityEditor.UI;
 using UnityEngine;
@@ -11,11 +12,11 @@ namespace GameLogic
     public class UIButtonEditor : ButtonEditor
     {
         // 折叠布局控制字段
-        private static bool m_clickProtectPanelOpen = false;
-        private static bool m_clickScalePanelOpen = false;
-        private static bool m_longPressPanelOpen = false;
-        private static bool m_doubleClickPanelOpen = false;
-        private static bool m_clickSoundPanelOpen = false;
+        private bool m_clickProtectPanelOpen = false;
+        private bool m_clickScalePanelOpen = true;
+        private bool m_longPressPanelOpen = false;
+        private bool m_doubleClickPanelOpen = false;
+        private bool m_clickSoundPanelOpen = true;
 
         // 连点保护模式
         private SerializedProperty m_isUseClickProtect;
@@ -104,29 +105,41 @@ namespace GameLogic
 
         public override void OnInspectorGUI()
         {
-            // 更新编辑器修改
             serializedObject.Update();
-            // 绘制 UIButton
-            UIButtonGUI();
-            // 应用接编辑器修改
+            using var page = DGameEditorGUI.Page(true);
+            int count = (m_isUseClickScale.boolValue ? 1 : 0) + (m_isUseClickProtect.boolValue ? 1 : 0)
+                        + (m_isUseLongPress.boolValue ? 1 : 0) + (m_isUseDoubleClick.boolValue ? 1 : 0)
+                        + (m_isUseClickSound.boolValue ? 1 : 0);
+            DGameEditorGUI.Header("扩展按钮", serializedObject.isEditingMultipleObjects ? $"已选 {targets.Length} 项" : $"交互 {count} / 5");
+            using (new DGameEditorGUI.LabelWidthScope(EditorGUIUtility.currentViewWidth < 380f ? 94f : EditorGUIUtility.labelWidth))
+            {
+                UIButtonGUI();
+            }
             serializedObject.ApplyModifiedProperties();
-            base.OnInspectorGUI();
+            using (DGameEditorGUI.Panel("按钮与事件"))
+            using (new DGameEditorGUI.LabelWidthScope(Mathf.Max(EditorGUIUtility.labelWidth, 122f)))
+            {
+                base.OnInspectorGUI();
+            }
         }
 
         private void UIButtonGUI()
         {
-            UIButtonDrawEditor.DrawClickScaleGUI("点击缩放模式", ref m_clickScalePanelOpen, m_isUseClickScale, m_normalScale,
+            var previous = (m_clickProtectPanelOpen, m_clickScalePanelOpen, m_longPressPanelOpen,
+                m_doubleClickPanelOpen, m_clickSoundPanelOpen);
+            UIButtonDrawEditor.DrawClickScaleGUI("点击缩放", ref m_clickScalePanelOpen, m_isUseClickScale, m_normalScale,
                 m_clickScale, m_clickScaleTime, m_clickRecoverTime, m_isUseDoTween, m_reboundEffect, m_childList);
-            UIButtonDrawEditor.DrawClickProtectGUI("连点保护模式", ref m_clickProtectPanelOpen, m_isUseClickProtect,
+            UIButtonDrawEditor.DrawClickProtectGUI("连点保护", ref m_clickProtectPanelOpen, m_isUseClickProtect,
                 m_protectTime, m_isShowProtectText, m_protectText);
-            UIButtonDrawEditor.DrawLongPressGUI("点击长按模式", ref m_longPressPanelOpen, m_isUseLongPress,
+            UIButtonDrawEditor.DrawLongPressGUI("长按", ref m_longPressPanelOpen, m_isUseLongPress,
                 m_pressDuration, m_isLoopLongPress, m_interval, m_onLongPressEvent);
-            UIButtonDrawEditor.DrawDoubleClickGUI("按钮双击模式", ref m_doubleClickPanelOpen, m_isUseDoubleClick,
+            UIButtonDrawEditor.DrawDoubleClickGUI("双击", ref m_doubleClickPanelOpen, m_isUseDoubleClick,
                 m_clickInterval, m_onDoubleClickEvent);
-            UIButtonDrawEditor.DrawClickSoundGUI("点击音效模式", ref m_clickSoundPanelOpen, m_isUseClickSound,
+            UIButtonDrawEditor.DrawClickSoundGUI("点击音效", ref m_clickSoundPanelOpen, m_isUseClickSound,
                 m_clickSoundID);
 
-            if (GUI.changed)
+            if (previous != (m_clickProtectPanelOpen, m_clickScalePanelOpen, m_longPressPanelOpen,
+                m_doubleClickPanelOpen, m_clickSoundPanelOpen))
             {
                 EditorPrefs.SetBool("UIButton.m_clickProtectPanelOpen", m_clickProtectPanelOpen);
                 EditorPrefs.SetBool("UIButton.m_clickScalePanelOpen", m_clickScalePanelOpen);

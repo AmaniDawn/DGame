@@ -1,5 +1,4 @@
 using System;
-using System.Collections;
 using System.Collections.Generic;
 using UnityEditor;
 using UnityEngine;
@@ -15,9 +14,6 @@ namespace DGame
         private const string PERFORMANCE_PANEL_KEY = "RootModule.PerformancePanelOpen";
         private const string SYSTEM_PANEL_KEY = "RootModule.SystemPanelOpen";
         private const string OVERVIEW_PANEL_KEY = "RootModule.OverviewPanelOpen";
-        private const float GAME_SPEED_LABEL_WIDTH = 70f;
-        private const float GAME_SPEED_BUTTON_MIN_WIDTH = 48f;
-        private const float GAME_SPEED_ROW_GAP = 4f;
 
         private static readonly float[] m_gameSpeedArr = new float[] { 0f, 0.01f, 0.1f, 0.25f, 0.5f, 1f, 1.5f, 2f, 4f, 8f };
         private static readonly string[] m_gameSpeedForDisplay = new string[] { "0x", "0.01x", "0.1x", "0.25x", "0.5x", "1x", "1.5x", "2x", "4x", "8x" };
@@ -56,7 +52,6 @@ namespace DGame
         private int m_jsonHelperTypeNameIndex = 0;
 
         // UI状态
-        private Vector2 m_scrollPosition;
         private bool m_showGlobalHelperSetting = true;
         private bool m_showMemorySetting = true;
         private bool m_showPerformanceSetting = true;
@@ -66,328 +61,224 @@ namespace DGame
         private string[] m_memoryStrictCheckTypeNames = null;
         private int m_memoryStrictCheckTypeIndex = 0;
 
+        private (bool, bool, bool, bool, bool) PanelStates =>
+            (m_showGlobalHelperSetting, m_showMemorySetting, m_showPerformanceSetting, m_showSystemSetting, m_showOverview);
+
         public override void OnInspectorGUI()
         {
             base.OnInspectorGUI();
-
             serializedObject.Update();
             RootModule rootModule = (RootModule)target;
 
-            // 绘制标题区域
-            DrawInspectorHeader();
-
-            EditorGUI.BeginDisabledGroup(EditorApplication.isPlayingOrWillChangePlaymode);
+            var panels = PanelStates;
+            using (DGameEditorGUI.Page(true))
             {
-                // DrawEditorLanguageSettings(rootModule);
-                DrawGlobalHelperSettings(rootModule);
-                DrawMemoryPoolSettings(rootModule);
-                DrawPerformanceSettings(rootModule);
-                DrawSystemSettings(rootModule);
-                DrawStatistics(rootModule);
+                bool readOnly = EditorApplication.isPlayingOrWillChangePlaymode;
+                int helpers = GetConfiguredHelperCount();
+                DGameEditorGUI.Header("游戏根模块", readOnly ? "只读" : helpers == 3 ? "已配置" : "辅助器不全",
+                    helpers < 3 ? MessageType.Warning : MessageType.None);
+
+                if (Application.IsPlaying(rootModule))
+                {
+                    DrawRuntimeInfo(rootModule);
+                }
+
+                using (new EditorGUI.DisabledScope(readOnly))
+                {
+                    DGameEditorGUI.Foldout(() => DrawStatistics(helpers), "配置概览", ref m_showOverview);
+                    DGameEditorGUI.Foldout(DrawGlobalHelperSettings, "全局辅助器", ref m_showGlobalHelperSetting,
+                        helpers < 3 ? $"缺少 {3 - helpers} 项" : null);
+                    DGameEditorGUI.Foldout(DrawMemoryPoolSettings, "内存池", ref m_showMemorySetting);
+                    DGameEditorGUI.Foldout(() => DrawPerformanceSettings(rootModule), "帧率与速度",
+                        ref m_showPerformanceSetting, m_frameRate.intValue > 0 ? $"每帧 {1000f / m_frameRate.intValue:0.##} ms" : null);
+                    DGameEditorGUI.Foldout(() => DrawSystemSettings(rootModule), "系统设置", ref m_showSystemSetting);
+                }
             }
-            EditorGUI.EndDisabledGroup();
 
             serializedObject.ApplyModifiedProperties();
-
-            if (GUI.changed)
+            if (GUI.changed || panels != PanelStates)
             {
                 SavePanelStates();
             }
         }
 
-        private void DrawEditorLanguageSettings(RootModule rootModule)
+        public override bool RequiresConstantRepaint()
         {
-            // EditorGUILayout.BeginVertical("HelpBox");
-            // {
-            //     EditorGUILayout.LabelField("编辑器模式语言设置");
-            //     EditorGUILayout.BeginHorizontal();
-            //     EditorGUILayout.LabelField(new GUIContent("Editor Language"), GUILayout.Width(120));
-            //     EditorGUILayout.PropertyField(m_editorLanguage, GUIContent.none);
-            //
-            //     EditorGUILayout.EndHorizontal();
-            //
-            //     EditorGUILayout.Space(3);
-            //
-            //     string helperStatus = "编辑器模式下运行的语言类型: " + LocalizationUtil.GetLanguage(rootModule.EditorLanguage);
-            //     EditorGUILayout.HelpBox(helperStatus, MessageType.Info);
-            // }
-            // EditorGUILayout.EndVertical();
+            return EditorApplication.isPlaying;
         }
 
-        private void DrawMemoryPoolSettings(RootModule rootModule)
+        private static void DrawRuntimeInfo(RootModule rootModule)
         {
-            UnityEditorUtil.LayoutFoldoutBox(() =>
+            using (DGameEditorGUI.Panel("运行状态"))
             {
-                EditorGUILayout.BeginVertical("HelpBox");
+                DGameEditorGUI.Metrics(("目标帧率", Application.targetFrameRate.ToString()),
+                    ("实际倍率", $"{Time.timeScale:0.###}×"), ("严格检查", rootModule.EnableStrictCheck ? "开启" : "关闭"));
+                DGameEditorGUI.KeyValue("当前屏幕", $"{Screen.width} × {Screen.height}  ·  {Screen.orientation}");
+            }
+        }
+
+        private void DrawStatistics(int helpers)
+        {
+            DGameEditorGUI.Metrics(("目标帧率", $"{m_frameRate.intValue} FPS"),
+                ("速度倍率", $"{m_gameSpeed.floatValue:0.###}×"), ("辅助器", $"{helpers} / 3"));
+            DGameEditorGUI.KeyValue("系统", GetSystemStatusSummary());
+            DGameEditorGUI.KeyValue("严格检查", GetMemorySettingStatusSummary());
+
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                if (GUILayout.Button("刷新类型", DGameEditorGUI.Button))
                 {
-                    int memoryStrictCheckTypeIndex = EditorGUILayout.Popup("内存池强制检查开启模式", m_memoryStrictCheckTypeIndex, m_memoryStrictCheckTypeNames);
-                    if (memoryStrictCheckTypeIndex != m_memoryStrictCheckTypeIndex)
-                    {
-                        m_memoryStrictCheckTypeIndex = memoryStrictCheckTypeIndex;
-                        m_memoryStrictCheckType.enumValueIndex = memoryStrictCheckTypeIndex <= 0 ? 0 : memoryStrictCheckTypeIndex;
-                    }
-
-                    EditorGUILayout.Space(3);
-
-                    string helperStatus = GetMemorySettingCheckStatus((MemoryStrictCheckType)m_memoryStrictCheckType.enumValueIndex);
-                    EditorGUILayout.HelpBox(helperStatus,
-                        IsMemorySettingWarning() ? MessageType.Warning : MessageType.Info);
+                    RefreshTypeNames();
                 }
-                EditorGUILayout.EndVertical();
-            }, "内存池设置", ref m_showMemorySetting, true);
 
-            EditorGUILayout.Space(5);
-        }
-
-        private void DrawInspectorHeader()
-        {
-            GUILayout.Space(5);
-
-            var titleStyle = new GUIStyle(EditorStyles.largeLabel)
-            {
-                fontSize = 14,
-                fontStyle = FontStyle.Bold,
-                alignment = TextAnchor.MiddleCenter
-            };
-
-            var icon = EditorGUIUtility.IconContent("GameManager Icon").image;
-            EditorGUILayout.LabelField(new GUIContent(" 游戏根模块配置", icon, "Root Module Configuration"),
-                titleStyle);
-
-            var descStyle = new GUIStyle(EditorStyles.centeredGreyMiniLabel)
-            {
-                alignment = TextAnchor.MiddleCenter
-            };
-
-            EditorGUILayout.LabelField("配置游戏核心系统和辅助器", descStyle);
-            EditorGUILayout.Space(6);
-        }
-
-        private void DrawGlobalHelperSettings(RootModule rootModule)
-        {
-            UnityEditorUtil.LayoutFoldoutBox(() =>
-            {
-                EditorGUILayout.BeginVertical("HelpBox");
+                if (GUILayout.Button("复制摘要", DGameEditorGUI.Button))
                 {
-                    DrawHelperPopup(new GUIContent("字符串辅助器", "字符串处理工具"),
-                        ref m_stringUtilHelperTypeNameIndex, m_stringUtilHelperTypeNames, m_stringUtilHelperTypeName);
-                    DrawHelperPopup(new GUIContent("日志辅助器", "日志输出工具"),
-                        ref m_logHelperTypeNameIndex, m_logHelperTypeNames, m_logHelperTypeName);
-                    DrawHelperPopup(new GUIContent("JSON辅助器", "JSON序列化工具"),
-                        ref m_jsonHelperTypeNameIndex, m_jsonHelperTypeNames, m_jsonHelperTypeName);
-
-                    EditorGUILayout.Space(3);
-
-                    string helperStatus = GetHelperStatus();
-                    EditorGUILayout.HelpBox(helperStatus,
-                        IsAllHelpersConfigured() ? MessageType.Info : MessageType.Warning);
+                    EditorGUIUtility.systemCopyBuffer =
+                        $"目标帧率 {m_frameRate.intValue} FPS  ·  速度 {m_gameSpeed.floatValue}×\n" +
+                        $"系统 {GetSystemStatusSummary()}  ·  严格检查 {GetMemorySettingStatusSummary()}\n" +
+                        $"字符串 {m_stringUtilHelperTypeName.stringValue}\n日志 {m_logHelperTypeName.stringValue}\n" +
+                        $"JSON {m_jsonHelperTypeName.stringValue}";
                 }
-                EditorGUILayout.EndVertical();
-            }, "全局辅助器设置", ref m_showGlobalHelperSetting, true);
 
-            EditorGUILayout.Space(5);
+                if (GUILayout.Button("保存配置", DGameEditorGUI.PrimaryButton))
+                {
+                    serializedObject.ApplyModifiedProperties();
+                    Debug.Log("根模块配置已保存");
+                }
+            }
+        }
+
+        private void DrawGlobalHelperSettings()
+        {
+            using var labels = new DGameEditorGUI.LabelWidthScope(EditorGUIUtility.currentViewWidth < 380f
+                ? 58f : EditorGUIUtility.labelWidth);
+            DrawHelperPopup(new GUIContent("字符串", "字符串处理工具"),
+                ref m_stringUtilHelperTypeNameIndex, m_stringUtilHelperTypeNames, m_stringUtilHelperTypeName);
+            DrawHelperPopup(new GUIContent("日志", "日志输出工具"),
+                ref m_logHelperTypeNameIndex, m_logHelperTypeNames, m_logHelperTypeName);
+            DrawHelperPopup(new GUIContent("JSON", "JSON 序列化工具"),
+                ref m_jsonHelperTypeNameIndex, m_jsonHelperTypeNames, m_jsonHelperTypeName);
+        }
+
+        private void DrawMemoryPoolSettings()
+        {
+            m_memoryStrictCheckTypeIndex = m_memoryStrictCheckType.enumValueIndex;
+            int selected = EditorGUILayout.Popup(new GUIContent("严格检查", "启用严格检查会增加对象回收时的开销。"),
+                m_memoryStrictCheckTypeIndex, m_memoryStrictCheckTypeNames);
+            if (selected != m_memoryStrictCheckTypeIndex)
+            {
+                m_memoryStrictCheckTypeIndex = selected;
+                m_memoryStrictCheckType.enumValueIndex = selected <= 0 ? 0 : selected;
+            }
+
+            if ((MemoryStrictCheckType)m_memoryStrictCheckType.enumValueIndex == MemoryStrictCheckType.AlwaysEnable)
+            {
+                DGameEditorGUI.Note("发布版本也会执行严格检查，可能影响运行性能。", MessageType.Warning);
+            }
         }
 
         private void DrawPerformanceSettings(RootModule rootModule)
         {
-            UnityEditorUtil.LayoutFoldoutBox(() =>
+            int frameRate = EditorGUILayout.IntSlider(
+                new GUIContent("目标帧率", GetFrameRateAdvice(m_frameRate.intValue)), m_frameRate.intValue, 1, 120);
+
+            if (frameRate != m_frameRate.intValue)
             {
-                EditorGUILayout.BeginVertical("HelpBox");
+                if (EditorApplication.isPlaying)
                 {
-                    int frameRate = EditorGUILayout.IntSlider(new GUIContent("游戏帧率", "目标帧率设置"), m_frameRate.intValue, 1, 120);
-
-                    if (frameRate != m_frameRate.intValue)
-                    {
-                        if (EditorApplication.isPlaying)
-                        {
-                            rootModule.FrameRate = frameRate;
-                        }
-                        else
-                        {
-                            m_frameRate.intValue = frameRate;
-                        }
-                    }
-
-                    string frameRateAdvice = GetFrameRateAdvice(frameRate);
-                    EditorGUILayout.HelpBox(frameRateAdvice, MessageType.Info);
-
-                    EditorGUILayout.Space(5);
-
-                    float gameSpeed = EditorGUILayout.Slider("速度倍率", m_gameSpeed.floatValue, 0f, 8f);
-                    gameSpeed = DrawGameSpeedQuickSettings(gameSpeed);
-
-                    if (Mathf.Abs(gameSpeed - m_gameSpeed.floatValue) > 0.001f)
-                    {
-                        if (EditorApplication.isPlaying)
-                        {
-                            rootModule.GameSpeed = gameSpeed;
-                        }
-                        else
-                        {
-                            m_gameSpeed.floatValue = gameSpeed;
-                        }
-                    }
-
-                    if (Mathf.Approximately(gameSpeed, 0f))
-                    {
-                        EditorGUILayout.HelpBox("游戏暂停", MessageType.Warning);
-                    }
-                    else if (gameSpeed > 1f)
-                    {
-                        EditorGUILayout.HelpBox($"加速模式: {gameSpeed}x", MessageType.Info);
-                    }
+                    rootModule.FrameRate = frameRate;
                 }
-                EditorGUILayout.EndVertical();
-            }, "性能设置", ref m_showPerformanceSetting, true);
+                else
+                {
+                    m_frameRate.intValue = frameRate;
+                }
+            }
 
-            EditorGUILayout.Space(5);
+            float gameSpeed = EditorGUILayout.Slider("速度倍率", m_gameSpeed.floatValue, 0f, 8f);
+            gameSpeed = DrawGameSpeedQuickSettings(gameSpeed);
+
+            if (Mathf.Abs(gameSpeed - m_gameSpeed.floatValue) > 0.001f)
+            {
+                if (EditorApplication.isPlaying)
+                {
+                    rootModule.GameSpeed = gameSpeed;
+                }
+                else
+                {
+                    m_gameSpeed.floatValue = gameSpeed;
+                }
+            }
+
+            if (Mathf.Approximately(gameSpeed, 0f))
+            {
+                DGameEditorGUI.Note("倍率为 0，游戏时间将暂停。", MessageType.Warning);
+            }
         }
 
         private void DrawSystemSettings(RootModule rootModule)
         {
-            UnityEditorUtil.LayoutFoldoutBox(() =>
+            bool runInBackground = EditorGUILayout.ToggleLeft(
+                new GUIContent("后台运行", "游戏窗口失去焦点时继续运行"),
+                m_runInBackground.boolValue);
+
+            if (runInBackground != m_runInBackground.boolValue)
             {
-                EditorGUILayout.BeginVertical("HelpBox");
+                if (EditorApplication.isPlaying)
                 {
-                    bool runInBackground = EditorGUILayout.ToggleLeft(
-                        new GUIContent("可在后台运行", "游戏窗口失去焦点时继续运行"),
-                        m_runInBackground.boolValue);
-
-                    if (runInBackground != m_runInBackground.boolValue)
-                    {
-                        if (EditorApplication.isPlaying)
-                        {
-                            rootModule.RunInBackground = runInBackground;
-                        }
-                        else
-                        {
-                            m_runInBackground.boolValue = runInBackground;
-                        }
-                    }
-
-                    bool neverSleep = EditorGUILayout.ToggleLeft(
-                        new GUIContent("从不休眠", "防止系统进入睡眠模式"),
-                        m_neverSleep.boolValue);
-
-                    if (neverSleep != m_neverSleep.boolValue)
-                    {
-                        if (EditorApplication.isPlaying)
-                        {
-                            rootModule.NeverSleep = neverSleep;
-                        }
-                        else
-                        {
-                            m_neverSleep.boolValue = neverSleep;
-                        }
-                    }
-
-                    int orientationIndex = GetScreenOrientationIndex((ScreenOrientation)m_screenOrientation.enumValueIndex);
-                    int newOrientationIndex = EditorGUILayout.Popup(
-                        new GUIContent("屏幕朝向", "游戏运行时锁定的屏幕朝向（横竖屏）"),
-                        orientationIndex, m_screenOrientationForDisplay);
-
-                    if (newOrientationIndex != orientationIndex)
-                    {
-                        ScreenOrientation screenOrientation = m_screenOrientationArr[newOrientationIndex];
-                        if (EditorApplication.isPlaying)
-                        {
-                            rootModule.ScreenOrientation = screenOrientation;
-                        }
-                        else
-                        {
-                            m_screenOrientation.enumValueIndex = (int)screenOrientation;
-                        }
-                    }
-
-                    EditorGUILayout.Space(3);
-
-                    string systemStatus = GetSystemStatus(runInBackground, neverSleep);
-                    MessageType messageType = (runInBackground || neverSleep) ? MessageType.Info : MessageType.None;
-                    EditorGUILayout.HelpBox(systemStatus, messageType);
+                    rootModule.RunInBackground = runInBackground;
                 }
-                EditorGUILayout.EndVertical();
-            }, "系统设置", ref m_showSystemSetting, true);
+                else
+                {
+                    m_runInBackground.boolValue = runInBackground;
+                }
+            }
 
-            EditorGUILayout.Space(5);
-        }
+            bool neverSleep = EditorGUILayout.ToggleLeft(
+                new GUIContent("从不休眠", "防止系统进入睡眠模式"),
+                m_neverSleep.boolValue);
 
-        private void DrawStatistics(RootModule rootModule)
-        {
-            UnityEditorUtil.LayoutFoldoutBox(() =>
+            if (neverSleep != m_neverSleep.boolValue)
             {
-                EditorGUILayout.BeginVertical("HelpBox");
+                if (EditorApplication.isPlaying)
                 {
-                    EditorGUILayout.BeginHorizontal();
-                    {
-                        EditorGUILayout.LabelField("辅助器配置", GUILayout.Width(120));
-                        string helperStatus = IsAllHelpersConfigured() ? "完整" : "不完整";
-                        EditorGUILayout.LabelField(helperStatus, EditorStyles.miniLabel);
-                    }
-                    EditorGUILayout.EndHorizontal();
-
-                    EditorGUILayout.BeginHorizontal();
-                    {
-                        EditorGUILayout.LabelField("当前帧率", GUILayout.Width(120));
-                        EditorGUILayout.LabelField($"{m_frameRate.intValue} FPS", EditorStyles.miniLabel);
-                    }
-                    EditorGUILayout.EndHorizontal();
-
-                    EditorGUILayout.BeginHorizontal();
-                    {
-                        EditorGUILayout.LabelField("游戏速度", GUILayout.Width(120));
-                        EditorGUILayout.LabelField($"{m_gameSpeed.floatValue}x", EditorStyles.miniLabel);
-                    }
-                    EditorGUILayout.EndHorizontal();
-
-                    EditorGUILayout.BeginHorizontal();
-                    {
-                        EditorGUILayout.LabelField("系统状态", GUILayout.Width(120));
-                        string systemStatus = GetSystemStatusSummary();
-                        EditorGUILayout.LabelField(systemStatus, EditorStyles.miniLabel);
-                    }
-                    EditorGUILayout.EndHorizontal();
-
-                    EditorGUILayout.BeginHorizontal();
-                    {
-                        EditorGUILayout.LabelField("内存池检查", GUILayout.Width(120));
-                        string memoryStatus = GetMemorySettingStatusSummary();
-                        EditorGUILayout.LabelField(memoryStatus, EditorStyles.miniLabel);
-                    }
-                    EditorGUILayout.EndHorizontal();
-
-                    EditorGUILayout.Space(5);
-                    EditorGUILayout.BeginHorizontal();
-                    {
-                        if (GUILayout.Button("刷新类型", GUILayout.Height(24)))
-                        {
-                            RefreshTypeNames();
-                        }
-
-                        if (GUILayout.Button("保存配置", GUILayout.Height(24)))
-                        {
-                            serializedObject.ApplyModifiedProperties();
-                            Debug.Log("根模块配置已保存");
-                        }
-                    }
-                    EditorGUILayout.EndHorizontal();
+                    rootModule.NeverSleep = neverSleep;
                 }
-                EditorGUILayout.EndVertical();
-            }, "配置概览", ref m_showOverview, true);
+                else
+                {
+                    m_neverSleep.boolValue = neverSleep;
+                }
+            }
+
+            int orientationIndex = GetScreenOrientationIndex((ScreenOrientation)m_screenOrientation.enumValueIndex);
+            int newOrientationIndex = EditorGUILayout.Popup(
+                new GUIContent("屏幕朝向", "配置的屏幕朝向。运行时的实际朝向可在概览中查看。"),
+                orientationIndex, m_screenOrientationForDisplay);
+
+            if (newOrientationIndex != orientationIndex)
+            {
+                ScreenOrientation screenOrientation = m_screenOrientationArr[newOrientationIndex];
+                if (EditorApplication.isPlaying)
+                {
+                    rootModule.ScreenOrientation = screenOrientation;
+                }
+                else
+                {
+                    m_screenOrientation.enumValueIndex = (int)screenOrientation;
+                }
+            }
         }
 
         private void DrawHelperPopup(GUIContent label, ref int selectedIndex, string[] typeNames, SerializedProperty property)
         {
             if (typeNames == null || typeNames.Length <= 0 || property == null)
             {
-                EditorGUILayout.HelpBox($"{label.text} 类型列表未初始化。", MessageType.Warning);
+                DGameEditorGUI.Note($"{label.text}辅助器类型列表未初始化。", MessageType.Warning);
                 return;
             }
 
-            EditorGUILayout.BeginHorizontal();
-            EditorGUILayout.LabelField(label, GUILayout.Width(90));
-            int newSelectedIndex = EditorGUILayout.Popup(selectedIndex, typeNames);
-            EditorGUILayout.EndHorizontal();
-
+            selectedIndex = Math.Max(0, Array.IndexOf(typeNames, property.stringValue));
+            label.tooltip += $"\n{typeNames[selectedIndex]}";
+            int newSelectedIndex = EditorGUILayout.Popup(label, selectedIndex, typeNames);
             if (newSelectedIndex == selectedIndex)
             {
                 return;
@@ -399,51 +290,26 @@ namespace DGame
 
         private float DrawGameSpeedQuickSettings(float gameSpeed)
         {
-            int selectedGameSpeed = DrawGameSpeedToolbar(GetSelectedGameSpeed(gameSpeed));
-
-            if (selectedGameSpeed >= 0)
+            int selected = GetSelectedGameSpeed(gameSpeed);
+            int columns = EditorGUIUtility.currentViewWidth < 300f ? 2 : 5;
+            const float gap = 3f;
+            for (int row = 0; row < m_gameSpeedForDisplay.Length; row += columns)
             {
-                gameSpeed = GetGameSpeed(selectedGameSpeed);
+                Rect rect = EditorGUILayout.GetControlRect(false, 24f);
+                float width = (rect.width - (columns - 1) * gap) / columns;
+                for (int column = 0; column < columns && row + column < m_gameSpeedForDisplay.Length; column++)
+                {
+                    int index = row + column;
+                    var style = index == selected ? DGameEditorGUI.PrimaryButton : DGameEditorGUI.Button;
+                    Rect button = new Rect(rect.x + column * (width + gap), rect.y, width, rect.height);
+                    if (GUI.Button(button, m_gameSpeedForDisplay[index], style))
+                    {
+                        gameSpeed = GetGameSpeed(index);
+                    }
+                }
             }
 
             return gameSpeed;
-        }
-
-        private int DrawGameSpeedToolbar(int currentSelected)
-        {
-            int countPerRow = GetGameSpeedButtonCountPerRow();
-            int selectedIndex = currentSelected;
-
-            EditorGUILayout.BeginHorizontal();
-            EditorGUILayout.LabelField(new GUIContent("快速设置", "选择常用游戏速度倍率"), GUILayout.Width(GAME_SPEED_LABEL_WIDTH));
-            for (int i = 0; i < m_gameSpeedForDisplay.Length; i++)
-            {
-                if (i > 0 && i % countPerRow == 0)
-                {
-                    EditorGUILayout.EndHorizontal();
-                    EditorGUILayout.BeginHorizontal();
-                    GUILayout.Space(GAME_SPEED_LABEL_WIDTH + GAME_SPEED_ROW_GAP);
-                }
-
-                selectedIndex = DrawGameSpeedToggle(selectedIndex, i);
-            }
-            EditorGUILayout.EndHorizontal();
-
-            return selectedIndex;
-        }
-
-        private int GetGameSpeedButtonCountPerRow()
-        {
-            float availableWidth = EditorGUIUtility.currentViewWidth - GAME_SPEED_LABEL_WIDTH - 45f;
-            int countPerRow = Mathf.FloorToInt(availableWidth / GAME_SPEED_BUTTON_MIN_WIDTH);
-            return Mathf.Clamp(countPerRow, 1, m_gameSpeedForDisplay.Length);
-        }
-
-        private int DrawGameSpeedToggle(int currentSelected, int index)
-        {
-            bool selected = GUILayout.Toggle(currentSelected == index, m_gameSpeedForDisplay[index],
-                EditorStyles.miniButton, GUILayout.MinWidth(GAME_SPEED_BUTTON_MIN_WIDTH));
-            return selected ? index : currentSelected;
         }
 
         private void SavePanelStates()
@@ -455,56 +321,13 @@ namespace DGame
             EditorPrefs.SetBool(OVERVIEW_PANEL_KEY, m_showOverview);
         }
 
-        private string GetHelperStatus()
+        private int GetConfiguredHelperCount()
         {
-            int configuredCount = 0;
-            int totalCount = 3;
-
-            if (!string.IsNullOrEmpty(m_stringUtilHelperTypeName.stringValue)) configuredCount++;
-            if (!string.IsNullOrEmpty(m_logHelperTypeName.stringValue)) configuredCount++;
-            if (!string.IsNullOrEmpty(m_jsonHelperTypeName.stringValue)) configuredCount++;
-
-            return $"辅助器配置: {configuredCount}/{totalCount} 已配置" +
-                   (configuredCount < totalCount ? "\n建议配置所有辅助器以获得完整功能" : "");
-        }
-
-        private string GetMemorySettingCheckStatus(MemoryStrictCheckType type)
-        {
-            string tips1 = "";
-            string tips2 = "内存池已启用严格检查，这将极大程序影响性能。";
-            switch (type)
-            {
-                case MemoryStrictCheckType.AlwaysEnable:
-                    tips1 = "总是开启";
-                    break;
-
-                case MemoryStrictCheckType.OnlyEnableWhenDevelopment:
-                    tips1 = "仅在开发模式启用";
-                    break;
-
-                case MemoryStrictCheckType.OnlyEnableInEditor:
-                    tips1 = "仅在编辑器中启用";
-                    break;
-
-                case MemoryStrictCheckType.AlwaysDisable:
-                    tips1 = "总是禁用";
-                    tips2 = "禁用状态，不影响性能。";
-                    break;
-            }
-
-            return $"内存池强制检查开启状态: {tips1}\n{tips2}";
-        }
-
-        private bool IsAllHelpersConfigured()
-        {
-            return !string.IsNullOrEmpty(m_stringUtilHelperTypeName.stringValue) &&
-                   !string.IsNullOrEmpty(m_logHelperTypeName.stringValue) &&
-                   !string.IsNullOrEmpty(m_jsonHelperTypeName.stringValue);
-        }
-
-        private bool IsMemorySettingWarning()
-        {
-            return (MemoryStrictCheckType)m_memoryStrictCheckType.enumValueIndex != MemoryStrictCheckType.AlwaysDisable;
+            int count = 0;
+            if (!string.IsNullOrEmpty(m_stringUtilHelperTypeName.stringValue)) count++;
+            if (!string.IsNullOrEmpty(m_logHelperTypeName.stringValue)) count++;
+            if (!string.IsNullOrEmpty(m_jsonHelperTypeName.stringValue)) count++;
+            return count;
         }
 
         private string GetFrameRateAdvice(int frameRate)
@@ -513,17 +336,6 @@ namespace DGame
             if (frameRate <= 60) return "标准帧率 - 适合大多数游戏";
             if (frameRate <= 90) return "高帧率模式 - 适合动作游戏";
             return "超高帧率 - 适合竞技游戏，消耗更多资源";
-        }
-
-        private string GetSystemStatus(bool runInBackground, bool neverSleep)
-        {
-            List<string> features = new List<string>();
-
-            if (runInBackground) features.Add("后台运行");
-            if (neverSleep) features.Add("不休眠");
-
-            if (features.Count == 0) return "标准系统模式";
-            return "启用功能: " + string.Join("，", features);
         }
 
         private string GetMemorySettingStatusSummary()
@@ -552,12 +364,12 @@ namespace DGame
 
         private string GetSystemStatusSummary()
         {
-            List<string> status = new List<string>();
-
-            if (m_runInBackground.boolValue) status.Add("后台");
+            int orientation = GetScreenOrientationIndex((ScreenOrientation)m_screenOrientation.enumValueIndex);
+            var status = new List<string> { m_screenOrientationForDisplay[orientation] };
+            if (m_runInBackground.boolValue) status.Add("后台运行");
             if (m_neverSleep.boolValue) status.Add("不休眠");
 
-            return status.Count > 0 ? string.Join("+", status) : "标准";
+            return string.Join(" · ", status);
         }
 
         private int GetScreenOrientationIndex(ScreenOrientation screenOrientation)

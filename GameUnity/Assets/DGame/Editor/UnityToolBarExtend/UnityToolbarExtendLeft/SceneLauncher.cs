@@ -16,8 +16,14 @@ namespace DGame
             EditorApplication.quitting += RestoreStartScene;
         }
 
+#if UNITY_6000_3_OR_NEWER
+        private const string PLAYING_ICON = "StopButton";
+#else
+        private const string PLAYING_ICON = "PlayButton On";
+#endif
+
         internal static Texture2D Icon =>
-            EditorGUIUtility.IconContent(EditorApplication.isPlaying ? "StopButton" : "PlayButton").image as Texture2D;
+            EditorGUIUtility.IconContent(EditorApplication.isPlaying ? PLAYING_ICON : "PlayButton").image as Texture2D;
 
         internal static void TogglePlayMode()
         {
