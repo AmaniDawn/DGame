@@ -11,13 +11,9 @@ namespace DGame
 
         public static Dictionary<int, SortInColumn> SortWithIndex = new Dictionary<int, SortInColumn>()
         {
-            {0, SortByName},
-            {1, SortByPath}
+            {0, SortHelper.SortByName},
+            {1, SortHelper.SortByPath}
         };
-
-        private static void SortByPath() => SortHelper.SortByName();
-
-        private static void SortByName() => SortHelper.SortByPath();
 
         // 启用列排序功能
         public ClickColumn(MultiColumnHeaderState state) : base(state) => canSort = true;

@@ -91,6 +91,7 @@ namespace DGame.PSD2UGUI
 #if TextMeshPro || UNITEXT
             DrawTextSettingsSwitch();
 #endif
+            using var panel = DGameEditorGUI.Panel("组件与资源映射");
             var iter = serializedObject.GetIterator();
             iter.NextVisible(true); // m_Script
             while (iter.NextVisible(false))
@@ -154,13 +155,10 @@ namespace DGame.PSD2UGUI
 #if TextMeshPro || UNITEXT
         private void DrawTextSettingsSwitch()
         {
-            EditorGUILayout.BeginVertical(EditorStyles.helpBox);
-            EditorGUILayout.LabelField("文本配置显示", EditorStyles.boldLabel);
+            using var panel = DGameEditorGUI.Panel("查看字体映射");
             m_textSettingsViewIndex = Mathf.Clamp(m_textSettingsViewIndex, 0, s_textSettingsTabs.Length - 1);
-            m_textSettingsViewIndex = GUILayout.Toolbar(m_textSettingsViewIndex, s_textSettingsTabs, GUILayout.Height(24));
-            EditorGUILayout.HelpBox("这里只切换设置页显示，不影响主界面生成使用的文本组件类型。", MessageType.None);
-            EditorGUILayout.EndVertical();
-            EditorGUILayout.Space(4);
+            m_textSettingsViewIndex = DGameEditorGUI.Tabs(m_textSettingsViewIndex, s_textSettingsTabs);
+            DGameEditorGUI.Note("这里只切换映射列表，生成时使用的文本组件由转换页决定。", MessageType.None);
         }
 #endif
 
@@ -236,7 +234,7 @@ namespace DGame.PSD2UGUI
                         }
                     }
                 }
-                if (GUILayout.Button("-", GUILayout.Width(22)))
+                if (GUILayout.Button("−", DGameEditorGUI.CompactButton, GUILayout.Width(24)))
                 {
                     removeIdx = i;
                 }
@@ -247,7 +245,7 @@ namespace DGame.PSD2UGUI
                 prop.DeleteArrayElementAtIndex(removeIdx);
             }
 
-            if (GUILayout.Button("+ 添加文件夹"))
+            if (GUILayout.Button("+ 添加文件夹", DGameEditorGUI.Button))
             {
                 prop.arraySize++;
                 prop.GetArrayElementAtIndex(prop.arraySize - 1).stringValue = "";
@@ -260,6 +258,10 @@ namespace DGame.PSD2UGUI
             var current = string.IsNullOrEmpty(prop.stringValue)
                 ? null
                 : AssetDatabase.LoadAssetAtPath<T>(prop.stringValue);
+            if (current == null && !string.IsNullOrEmpty(prop.stringValue))
+            {
+                DGameEditorGUI.Note($"字体资源未找到  {prop.stringValue}", MessageType.Warning);
+            }
             EditorGUI.BeginChangeCheck();
             var newObj = (T)EditorGUILayout.ObjectField(label, current, typeof(T), false);
             if (EditorGUI.EndChangeCheck())
@@ -271,7 +273,7 @@ namespace DGame.PSD2UGUI
         private void DrawFontPathList<T>(SerializedProperty prop, string subtitle) where T : Object
         {
             var label = GetLabel(prop);
-            EditorGUILayout.LabelField($"{label.text} ({subtitle})", EditorStyles.boldLabel);
+            DGameEditorGUI.Subheading($"{label.text}   ·   {subtitle}");
             EditorGUI.indentLevel++;
 
             int removeIdx = -1;
@@ -293,12 +295,12 @@ namespace DGame.PSD2UGUI
                 {
                     pathProp.stringValue = newFont == null ? "" : AssetDatabase.GetAssetPath(newFont);
                 }
-                if (GUILayout.Button("-", GUILayout.Width(22))) removeIdx = i;
+                if (GUILayout.Button("−", DGameEditorGUI.CompactButton, GUILayout.Width(24))) removeIdx = i;
                 EditorGUILayout.EndHorizontal();
             }
             if (removeIdx >= 0) prop.DeleteArrayElementAtIndex(removeIdx);
 
-            if (GUILayout.Button("+ 添加字体映射"))
+            if (GUILayout.Button("+ 添加字体映射", DGameEditorGUI.Button))
             {
                 prop.arraySize++;
                 var el = prop.GetArrayElementAtIndex(prop.arraySize - 1);

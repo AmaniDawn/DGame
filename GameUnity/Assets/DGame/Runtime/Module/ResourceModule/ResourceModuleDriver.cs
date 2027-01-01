@@ -8,10 +8,11 @@ namespace DGame
     {
         private IResourceModule m_resourceModule;
         private bool m_forceUnloadUnusedAssets;
-        private bool m_preorderUnloadUnusedAssets;
+        private bool m_waitingForPackages;
         private bool m_performGCCollect;
         private AsyncOperation m_asyncOperation;
         private float m_lastUnloadUnusedAssetsOperationElapsedSeconds;
+        private float m_referenceCheckElapsed;
         public float LastUnloadUnusedAssetsOperationElapsedSeconds => m_lastUnloadUnusedAssetsOperationElapsedSeconds;
 
         [SerializeField]
@@ -124,7 +125,7 @@ namespace DGame
         /// <summary>
         /// 获取当前内部资源版本号
         /// </summary>
-        public int InternalResourceVersion => m_resourceModule.InternalResourceVersion;
+        public int InternalResourceVersion => m_resourceModule?.InternalResourceVersion ?? 0;
 
         [SerializeField]
         private float assetAutoReleaseInterval = 60f;
@@ -134,8 +135,15 @@ namespace DGame
         /// </summary>
         public float AssetAutoReleaseInterval
         {
-            get => m_resourceModule.AssetPoolAutoReleaseInterval;
-            set => m_resourceModule.AssetPoolAutoReleaseInterval = assetAutoReleaseInterval = value;
+            get => m_resourceModule?.AssetPoolAutoReleaseInterval ?? assetAutoReleaseInterval;
+            set
+            {
+                if (m_resourceModule != null)
+                {
+                    m_resourceModule.AssetPoolAutoReleaseInterval = value;
+                }
+                assetAutoReleaseInterval = value;
+            }
         }
         [SerializeField]
         private int assetPoolCapacity = 64;
@@ -145,8 +153,15 @@ namespace DGame
         /// </summary>
         public int AssetCapacity
         {
-            get => m_resourceModule.AssetPoolCapacity;
-            set => m_resourceModule.AssetPoolCapacity = assetPoolCapacity = value;
+            get => m_resourceModule?.AssetPoolCapacity ?? assetPoolCapacity;
+            set
+            {
+                if (m_resourceModule != null)
+                {
+                    m_resourceModule.AssetPoolCapacity = value;
+                }
+                assetPoolCapacity = value;
+            }
         }
         [SerializeField]
         private float assetExpireTime = 60f;
@@ -156,8 +171,15 @@ namespace DGame
         /// </summary>
         public float AssetExpireTime
         {
-            get => m_resourceModule.AssetExpireTime;
-            set => m_resourceModule.AssetExpireTime = assetExpireTime = value;
+            get => m_resourceModule?.AssetExpireTime ?? assetExpireTime;
+            set
+            {
+                if (m_resourceModule != null)
+                {
+                    m_resourceModule.AssetExpireTime = value;
+                }
+                assetExpireTime = value;
+            }
         }
         [SerializeField]
         private int assetPoolPriority;
@@ -167,8 +189,15 @@ namespace DGame
         /// </summary>
         public int AssetPriority
         {
-            get => m_resourceModule.AssetPoolPriority;
-            set => m_resourceModule.AssetPoolPriority = assetPoolPriority = value;
+            get => m_resourceModule?.AssetPoolPriority ?? assetPoolPriority;
+            set
+            {
+                if (m_resourceModule != null)
+                {
+                    m_resourceModule.AssetPoolPriority = value;
+                }
+                assetPoolPriority = value;
+            }
         }
 
         private void Start()
@@ -180,16 +209,17 @@ namespace DGame
                 return;
             }
 
-            if (PlayMode == EPlayMode.EditorSimulateMode)
+            var mode = PlayMode;
+            if (mode == EPlayMode.EditorSimulateMode)
             {
                 DLogger.Info("在此模式下运行，资源模块会优先使用编辑器资源，应该首先验证这些资源是否有效");
 #if !UNITY_EDITOR
-                PlayMode = EPlayMode.OfflinePlayMode;
+                mode = EPlayMode.OfflinePlayMode;
 #endif
             }
 
             m_resourceModule.DefaultPackageName = packageName;
-            m_resourceModule.PlayMode = PlayMode;
+            m_resourceModule.PlayMode = mode;
             m_resourceModule.EncryptionType = EncryptionType;
             m_resourceModule.Milliseconds = milliseconds;
             m_resourceModule.AutoUnloadBundleWhenUnused = autoUnloadBundleWhenUnused;
@@ -213,6 +243,19 @@ namespace DGame
 
         #region 资源自动释放
 
+        private void OnDestroy()
+        {
+            if (m_resourceModule is ResourceModule module)
+            {
+                module.RemoveForceUnloadUnusedAssetsAction(ForceUnloadUnusedAssets);
+            }
+            else
+            {
+                m_resourceModule?.SetForceUnloadUnusedAssetsAction(null);
+            }
+            m_resourceModule = null;
+        }
+
         /// <summary>
         /// 强制执行释放未被使用的资源。
         /// </summary>
@@ -220,48 +263,79 @@ namespace DGame
         private void ForceUnloadUnusedAssets(bool performGCCollect)
         {
             m_forceUnloadUnusedAssets = true;
-            if (performGCCollect)
-            {
-                m_performGCCollect = true;
-            }
+            m_performGCCollect |= performGCCollect;
         }
 
         private void Update()
         {
-            m_lastUnloadUnusedAssetsOperationElapsedSeconds += Time.unscaledDeltaTime;
-
-            // 回收句柄为空
-            // 强制回收 m_forceUnloadUnusedAssets 优先级最高
-            // 周期回收 maxUnloadUnusedAssetsInterval
-            if (m_asyncOperation == null &&
-                (m_forceUnloadUnusedAssets ||
-                 m_lastUnloadUnusedAssetsOperationElapsedSeconds >= maxUnloadUnusedAssetsInterval ||
-                 m_preorderUnloadUnusedAssets &&
-                 m_lastUnloadUnusedAssetsOperationElapsedSeconds >= minUnloadUnusedAssetsInterval))
+            (m_resourceModule as ResourceModule)?.PruneExternalHandles();
+            float delta = GameTime.UnscaledDeltaTime;
+            m_lastUnloadUnusedAssetsOperationElapsedSeconds += delta;
+            m_referenceCheckElapsed += delta;
+            if (m_asyncOperation != null)
             {
-                DLogger.Info("======== 自动卸载释放没有使用的资源 ========");
-                m_forceUnloadUnusedAssets = false;
-                m_preorderUnloadUnusedAssets = false;
-                m_lastUnloadUnusedAssetsOperationElapsedSeconds = 0f;
-                m_asyncOperation = Resources.UnloadUnusedAssets();
+                if (m_asyncOperation.isDone)
+                {
+                    m_asyncOperation = null;
+                    if (ConsumeGCRequest())
+                    {
+                        GC.Collect();
+                    }
+                }
+                return;
+            }
 
+            if (ReadyForUnityUnload())
+            {
+                m_asyncOperation = m_resourceModule.UnloadUnusedUnityAssets();
+            }
+        }
+
+        // 进行中收到的强制请求合并到下一轮，最后一轮完成时只做一次 GC。
+        private bool ConsumeGCRequest()
+        {
+            if (!m_performGCCollect || m_forceUnloadUnusedAssets)
+            {
+                return false;
+            }
+            m_performGCCollect = false;
+            return true;
+        }
+
+        private bool ReadyForUnityUnload()
+        {
+            if (!m_waitingForPackages)
+            {
+                if (!m_forceUnloadUnusedAssets &&
+                    m_lastUnloadUnusedAssetsOperationElapsedSeconds < maxUnloadUnusedAssetsInterval)
+                {
+                    // 最小间隔只检查失效引用。完整扫描仍由最大间隔与强制请求触发。
+                    if (useSystemUnloadUnusedAssets && minUnloadUnusedAssetsInterval > 0f &&
+                        m_referenceCheckElapsed >= minUnloadUnusedAssetsInterval)
+                    {
+                        m_referenceCheckElapsed = 0f;
+                        (m_resourceModule as ResourceModule)?.PruneReferences();
+                    }
+                    return false;
+                }
+
+                m_forceUnloadUnusedAssets = false;
+                m_referenceCheckElapsed = 0f;
+                m_lastUnloadUnusedAssetsOperationElapsedSeconds = 0f;
                 if (useSystemUnloadUnusedAssets)
                 {
                     m_resourceModule?.UnloadUnusedAssets();
                 }
+                m_waitingForPackages = true;
             }
 
-            if (m_asyncOperation != null && m_asyncOperation.isDone)
+            // 先断开资源池和 YooAsset 的引用，再启动 Unity 的全局扫描。
+            if (m_resourceModule is ResourceModule module && module.IsUnloadingPackages)
             {
-                m_asyncOperation = null;
-
-                if (m_performGCCollect)
-                {
-                    DLogger.Info("======== GC.Collect ========");
-                    m_performGCCollect = false;
-                    GC.Collect();
-                }
+                return false;
             }
+            m_waitingForPackages = false;
+            return true;
         }
 
         #endregion

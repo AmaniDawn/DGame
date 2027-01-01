@@ -25,9 +25,9 @@ namespace DGame
             public bool async;
 
             /// <summary>
-            /// 是否进池
+            /// 提交播放时的缓存版本。非缓存请求为空。
             /// </summary>
-            public bool inPool;
+            public uint? poolVersion;
             public AudioPlayOptions options;
             public bool hasOptions;
 
@@ -35,29 +35,23 @@ namespace DGame
             {
                 path = null;
                 async = false;
-                inPool = false;
+                poolVersion = null;
                 options = default;
                 hasOptions = false;
             }
 
-            public static LoadRequest Spawn(string path, bool async, bool inPool, AudioPlayOptions options, bool hasOptions)
+            public static LoadRequest Spawn(string path, bool async, uint? poolVersion, AudioPlayOptions options, bool hasOptions)
             {
                 var request = MemoryObject.Spawn<LoadRequest>();
                 request.path = path;
                 request.async = async;
-                request.inPool = inPool;
+                request.poolVersion = poolVersion;
                 request.options = options;
                 request.hasOptions = hasOptions;
                 return request;
             }
         }
 
-
-#if UNITY_6000_1_OR_NEWER
-        private EntityId m_instanceID;
-#else
-        private int m_instanceID;
-#endif
         private AudioSource m_audioSource;
         private AudioData m_audioData;
         private IAudioModule m_audioModule;
@@ -72,29 +66,20 @@ namespace DGame
         private float m_fadeOutDuration = 0.2f;
         private float m_endPauseTime;
         private float m_endPauseRemaining;
-        private bool m_inPool = false;
         private bool m_isPaused;
         private bool m_isLoop;
         private AssetHandle m_loadingHandle;
+        private uint m_loadVersion;
         private bool m_destroyed;
         private AudioPlayOptions m_activeOptions;
         private bool m_requestAsync;
-        private bool m_requestInPool;
+        private uint? m_requestPoolVersion;
         private AudioGroupCategory m_audioGroupCategory;
 
         private AudioAgentRuntimeState m_audioAgentRuntimeState = AudioAgentRuntimeState.None;
 
         private LoadRequest m_preLoadRequest = null;
         private string m_path;
-
-        /// <summary>
-        /// 实例化ID
-        /// </summary>
-#if UNITY_6000_1_OR_NEWER
-        private EntityId InstanceID => m_instanceID;
-#else
-        private int InstanceID => m_instanceID;
-#endif
 
         /// <summary>
         /// 资源操作句柄
@@ -120,7 +105,7 @@ namespace DGame
         /// <summary>
         /// 音频代理是否空闲
         /// </summary>
-        public bool IsFree => m_audioSource == null ||
+        public bool IsFree => !HasAudioSource ||
             m_audioAgentRuntimeState == AudioAgentRuntimeState.None ||
             m_audioAgentRuntimeState == AudioAgentRuntimeState.End;
 
@@ -165,12 +150,14 @@ namespace DGame
         /// 音频代理当前音源组件
         /// </summary>
         public AudioSource AudioSource => m_audioSource;
+        internal bool HasAudioSource => !m_destroyed && m_audioSource != null;
         internal string Path => m_path;
         internal int SoundId => m_activeOptions.SoundId;
         internal int PendingSoundId => m_preLoadRequest != null && m_preLoadRequest.hasOptions ? m_preLoadRequest.options.SoundId : SoundId;
         internal AudioPlayOptions ActiveOptions => m_activeOptions;
         internal bool RequestAsync => m_requestAsync;
-        internal bool RequestInPool => m_requestInPool;
+        private uint CurrentPoolVersion => m_audioModule is AudioModule module ? module.SoundPoolVersion : 0;
+        internal bool RequestInPool => m_requestPoolVersion == CurrentPoolVersion;
         internal bool HasPendingPath(string path) => m_preLoadRequest != null && m_preLoadRequest.path == path;
         internal int EffectivePriority => m_preLoadRequest != null && m_preLoadRequest.hasOptions ? m_preLoadRequest.options.Priority : Priority;
 
@@ -184,16 +171,15 @@ namespace DGame
         /// <returns>音频代理辅助器。</returns>
         public static AudioSourceAgent Create(string path, bool async, AudioGroupCategory audioGroupCategory, bool inPool = false)
         {
-            AudioSourceAgent sourceAgent = new AudioSourceAgent();
-            sourceAgent.Init(audioGroupCategory);
+            var sourceAgent = CreateEmpty(audioGroupCategory, 0);
             sourceAgent.Load(path, async, inPool);
             return sourceAgent;
         }
 
-        internal static AudioSourceAgent CreateEmpty(AudioGroupCategory audioGroupCategory)
+        internal static AudioSourceAgent CreateEmpty(AudioGroupCategory audioGroupCategory, int index)
         {
             var sourceAgent = new AudioSourceAgent();
-            sourceAgent.Init(audioGroupCategory);
+            sourceAgent.Init(audioGroupCategory, index);
             return sourceAgent;
         }
 
@@ -221,11 +207,6 @@ namespace DGame
             m_audioSource.rolloffMode = audioGroupCategory.AudioGroupConfig.audioRolloffMode;
             m_audioSource.minDistance = audioGroupCategory.AudioGroupConfig.minDistance;
             m_audioSource.maxDistance = audioGroupCategory.AudioGroupConfig.maxDistance;
-#if UNITY_6000_1_OR_NEWER
-            m_instanceID = m_audioSource.GetEntityId();
-#else
-            m_instanceID = m_audioSource.GetInstanceID();
-#endif
         }
 
         public float Pitch { get => m_audioSource == null ? 1f : m_audioSource.pitch; set { if (m_audioSource != null) m_audioSource.pitch = value; } }
@@ -258,70 +239,76 @@ namespace DGame
 
         public void Load(string path, bool async, bool inPool = false)
         {
-            if (m_audioAgentRuntimeState != AudioAgentRuntimeState.None && m_audioAgentRuntimeState != AudioAgentRuntimeState.End)
-            {
-                m_preLoadRequest = LoadRequest.Spawn(path, async, inPool, default, false);
-                if (m_audioAgentRuntimeState == AudioAgentRuntimeState.Playing || m_audioAgentRuntimeState == AudioAgentRuntimeState.FadingIn) BeginFadeOut();
-                return;
-            }
-            m_activeOptions = default;
-            LoadResource(path, async, inPool);
-        }
-
-        private void LoadResource(string path, bool async, bool inPool = false)
-        {
-            if (m_audioAgentRuntimeState == AudioAgentRuntimeState.None ||
-                m_audioAgentRuntimeState == AudioAgentRuntimeState.End)
-            {
-                m_path = path;
-                m_inPool = inPool;
-                m_isPaused = false;
-                m_duration = 0;
-                if (!string.IsNullOrEmpty(path))
-                {
-                    if (inPool && m_audioModule.TryGetAssetHandle(path, out var handle))
-                    {
-                        m_loadingHandle = handle;
-                        OnAssetLoadComplete(handle);
-                        return;
-                    }
-
-                    if (async)
-                    {
-                        m_audioAgentRuntimeState = AudioAgentRuntimeState.Loading;
-                        handle = m_resourceModule.LoadAssetAsyncHandle<AudioClip>(path);
-                        m_loadingHandle = handle;
-                        handle.Completed += OnAssetLoadComplete;
-                    }
-                    else
-                    {
-                        handle = m_resourceModule.LoadAssetSyncHandle<AudioClip>(path);
-                        m_loadingHandle = handle;
-                        OnAssetLoadComplete(handle);
-                    }
-                }
-            }
+            Load(path, default, async, inPool ? CurrentPoolVersion : null, false);
         }
 
         internal void Load(string path, AudioPlayOptions options, bool async, bool inPool = false)
         {
-            if (m_audioAgentRuntimeState == AudioAgentRuntimeState.None || m_audioAgentRuntimeState == AudioAgentRuntimeState.End)
+            Load(path, options, async, inPool ? CurrentPoolVersion : null, true);
+        }
+
+        private void Load(string path, AudioPlayOptions options, bool async, uint? poolVersion, bool hasOptions)
+        {
+            if (!HasAudioSource)
             {
-                m_path = path;
-                m_inPool = inPool;
-                m_activeOptions = options;
-                m_requestAsync = async;
-                m_requestInPool = inPool;
-                BeginLoadOptions(path, options, async, inPool);
+                Stop();
+                return;
+            }
+            if (m_audioAgentRuntimeState != AudioAgentRuntimeState.None && m_audioAgentRuntimeState != AudioAgentRuntimeState.End)
+            {
+                ReleasePendingRequest();
+                m_preLoadRequest = LoadRequest.Spawn(path, async, poolVersion, options, hasOptions);
+                if (m_audioAgentRuntimeState == AudioAgentRuntimeState.Playing || m_audioAgentRuntimeState == AudioAgentRuntimeState.FadingIn) BeginFadeOut();
+                return;
+            }
+
+            m_activeOptions = options;
+            m_requestAsync = async;
+            m_requestPoolVersion = poolVersion;
+            if (hasOptions) ApplyLoadOptions(options);
+            LoadResource(path, async);
+        }
+
+        private void LoadResource(string path, bool async)
+        {
+            m_path = path;
+            m_isPaused = false;
+            m_duration = 0;
+            if (string.IsNullOrEmpty(path)) return;
+
+            if (RequestInPool && m_audioModule.TryGetAssetHandle(path, out var handle))
+            {
+                m_loadingHandle = handle;
+                OnAssetLoadComplete(handle);
+                return;
+            }
+
+            // 同步等待也会执行其他消费者的回调，期间声道可能已停止或换播。
+            m_audioAgentRuntimeState = AudioAgentRuntimeState.Loading;
+            uint version = ++m_loadVersion;
+            handle = AudioModule.LoadClipHandle(m_resourceModule, path, async);
+            if (version != m_loadVersion)
+            {
+                AudioModule.ReleaseUnusedClipHandle(handle);
+                return;
+            }
+            if (handle?.IsValid != true)
+            {
+                CompleteAndPlayPending();
+                return;
+            }
+            m_loadingHandle = handle;
+            if (async)
+            {
+                handle.Completed += OnAssetLoadComplete;
             }
             else
             {
-                m_preLoadRequest = LoadRequest.Spawn(path, async, inPool, options, true);
-                if (m_audioAgentRuntimeState == AudioAgentRuntimeState.Playing || m_audioAgentRuntimeState == AudioAgentRuntimeState.FadingIn) BeginFadeOut();
+                OnAssetLoadComplete(handle);
             }
         }
 
-        private void BeginLoadOptions(string path, AudioPlayOptions options, bool async, bool inPool)
+        private void ApplyLoadOptions(AudioPlayOptions options)
         {
             m_volume = options.Volume * UnityEngine.Random.Range(options.VolumeRange.x, options.VolumeRange.y);
             Pitch = UnityEngine.Random.Range(options.PitchRange.x, options.PitchRange.y);
@@ -336,7 +323,6 @@ namespace DGame
             RolloffMode = options.RolloffMode;
             Priority = options.Priority;
             Position = options.Position;
-            LoadResource(path, async, inPool);
         }
 
         /// <summary>
@@ -345,25 +331,23 @@ namespace DGame
         /// <param name="fadeOut">是否渐出</param>
         public void Stop(bool fadeOut = false)
         {
+            m_loadVersion++;
             ReleasePendingRequest();
             m_isPaused = false;
-            if (m_loadingHandle != null)
+            if (m_loadingHandle?.IsValid == true)
             {
                 m_loadingHandle.Completed -= OnAssetLoadComplete;
-                m_loadingHandle.Dispose();
-                m_loadingHandle = null;
+                AudioModule.ReleaseUnusedClipHandle(m_loadingHandle);
             }
-            if (m_audioSource != null)
+            m_loadingHandle = null;
+            if (fadeOut)
             {
-                if (fadeOut)
-                {
-                    BeginFadeOut();
-                }
-                else
-                {
-                    ResetPlayback();
-                    m_activeOptions = default;
-                }
+                BeginFadeOut();
+            }
+            else
+            {
+                ResetPlayback();
+                m_activeOptions = default;
             }
         }
 
@@ -402,56 +386,47 @@ namespace DGame
         /// <param name="handle">资源句柄</param>
         private void OnAssetLoadComplete(AssetHandle handle)
         {
-            if (m_destroyed || handle == null || !ReferenceEquals(handle, m_loadingHandle)) return;
-            m_loadingHandle = null;
-            bool pooled = false;
-            if (m_inPool)
+            if (handle == null || !ReferenceEquals(handle, m_loadingHandle)) return;
+            if (!HasAudioSource)
             {
-                if (m_audioModule.TryGetAssetHandle(m_path, out var cachedHandle) && ReferenceEquals(cachedHandle, handle))
-                {
-                    pooled = true;
-                }
-                else
-                {
-                    pooled = m_audioModule.TryAddAssetHandle(m_path, handle);
-                }
+                Stop();
+                return;
+            }
+            m_loadingHandle = null;
+            var clip = AudioModule.GetAudioClip(handle);
+            if (clip == null)
+            {
+                ResourceModule.ReleaseFailedAssetHandle(handle);
+                CompleteAndPlayPending();
+                return;
+            }
+
+            bool pooled = false;
+            if (RequestInPool)
+            {
+                pooled = m_audioModule.TryGetAssetHandle(m_path, out var cachedHandle)
+                    ? ReferenceEquals(cachedHandle, handle)
+                    : m_audioModule.TryAddAssetHandle(m_path, handle);
             }
 
             if (m_preLoadRequest != null)
             {
-                if (!pooled)
+                if (!pooled && handle.IsValid)
                 {
                     handle.Dispose();
                 }
-                m_audioAgentRuntimeState = AudioAgentRuntimeState.End;
-                var request = TakePendingRequest();
-                if (request.hasOptions) Load(request.path, request.options, request.async, request.inPool);
-                else Load(request.path, request.async, request.inPool);
-                MemoryObject.Release(request);
+                CompleteAndPlayPending();
+                return;
             }
-            else if(handle != null)
-            {
-                AudioData.Release(m_audioData);
-                m_audioData = AudioData.Spawn(handle, pooled);
-                m_audioSource.clip = handle.AssetObject as AudioClip;
 
-                if (m_audioSource.clip != null)
-                {
-                    m_audioSource.volume = m_fadeInDuration > 0f ? 0f : m_volume;
-                    m_audioSource.Play();
-                    if (m_isPaused) m_audioSource.Pause();
-                    m_fadeInTime = 0f;
-                    m_audioAgentRuntimeState = m_fadeInDuration > 0f ? AudioAgentRuntimeState.FadingIn : AudioAgentRuntimeState.Playing;
-                }
-                else
-                {
-                    m_audioAgentRuntimeState = AudioAgentRuntimeState.End;
-                }
-            }
-            else
-            {
-                m_audioAgentRuntimeState = AudioAgentRuntimeState.End;
-            }
+            AudioData.Release(m_audioData);
+            m_audioData = AudioData.Spawn(handle, pooled ? m_audioModule : null, m_path);
+            m_audioSource.clip = clip;
+            m_audioSource.volume = m_fadeInDuration > 0f ? 0f : m_volume;
+            m_audioSource.Play();
+            if (m_isPaused) m_audioSource.Pause();
+            m_fadeInTime = 0f;
+            m_audioAgentRuntimeState = m_fadeInDuration > 0f ? AudioAgentRuntimeState.FadingIn : AudioAgentRuntimeState.Playing;
         }
 
         /// <summary>
@@ -460,10 +435,12 @@ namespace DGame
         /// <param name="elapseSeconds">逻辑时间（秒）</param>
         public void Update(float elapseSeconds)
         {
-            if (m_audioSource == null || m_isPaused)
+            if (m_audioSource == null)
             {
+                if (m_audioData != null || m_loadingHandle != null) Stop();
                 return;
             }
+            if (m_isPaused) return;
             switch (m_audioAgentRuntimeState)
             {
                 case AudioAgentRuntimeState.Playing:
@@ -474,24 +451,23 @@ namespace DGame
                             RestartRandomClip();
                             break;
                         }
-                        m_endPauseRemaining = m_endPauseTime;
-                        m_audioAgentRuntimeState = m_endPauseRemaining > 0 ? AudioAgentRuntimeState.EndPause : AudioAgentRuntimeState.End;
+                        if (m_endPauseTime > 0f)
+                        {
+                            m_endPauseRemaining = m_endPauseTime;
+                            m_audioAgentRuntimeState = AudioAgentRuntimeState.EndPause;
+                        }
+                        else
+                        {
+                            CompleteAndPlayPending();
+                        }
                     }
                     break;
 
                 case AudioAgentRuntimeState.FadingOut:
                     m_fadeOutTime = Mathf.Max(0f, m_fadeOutTime - elapseSeconds);
-                    if (m_fadeOutTime <= 0f)
+                    if (m_fadeOutTime <= 0f || !m_audioSource.isPlaying)
                     {
-                        var request = TakePendingRequest();
-                        ResetPlayback();
-                        m_activeOptions = default;
-                        if (request != null)
-                        {
-                            if (request.hasOptions) Load(request.path, request.options, request.async, request.inPool);
-                            else Load(request.path, request.async, request.inPool);
-                            MemoryObject.Release(request);
-                        }
+                        CompleteAndPlayPending();
                     }
                     else
                     {
@@ -499,38 +475,42 @@ namespace DGame
                     }
                     break;
                 case AudioAgentRuntimeState.FadingIn:
+                    if (!m_audioSource.isPlaying)
+                    {
+                        goto case AudioAgentRuntimeState.Playing;
+                    }
                     m_fadeInTime = Mathf.Min(m_fadeInDuration, m_fadeInTime + elapseSeconds);
                     m_audioSource.volume = m_fadeInDuration > 0f ? m_volume * m_fadeInTime / m_fadeInDuration : m_volume;
                     if (m_fadeInTime >= m_fadeInDuration)
                     {
                         m_audioAgentRuntimeState = AudioAgentRuntimeState.Playing;
                         m_audioSource.volume = m_volume;
-                        if (m_preLoadRequest != null)
-                        {
-                            var request = TakePendingRequest();
-                            if (request.hasOptions) Load(request.path, request.options, request.async, request.inPool);
-                            else Load(request.path, request.async, request.inPool);
-                            MemoryObject.Release(request);
-                        }
+                        PlayPending(TakePendingRequest());
                     }
                     break;
                 case AudioAgentRuntimeState.EndPause:
                     m_endPauseRemaining -= elapseSeconds;
                     if (m_endPauseRemaining <= 0f)
                     {
-                        if (m_isLoop && m_activeOptions.UseRandomSelection)
+                        if (m_preLoadRequest != null || !m_isLoop)
+                        {
+                            CompleteAndPlayPending();
+                        }
+                        else if (m_activeOptions.UseRandomSelection)
                         {
                             RestartRandomClip();
                         }
-                        else if (m_isLoop && m_audioSource.clip != null)
+                        else if (m_audioSource.clip != null)
                         {
                             m_audioSource.loop = false;
+                            // 短音频可能在淡入结束前进入间隔，复播不能沿用上次的中间音量。
+                            m_audioSource.volume = m_volume;
                             m_audioSource.Play();
                             m_audioAgentRuntimeState = AudioAgentRuntimeState.Playing;
                         }
                         else
                         {
-                            m_audioAgentRuntimeState = AudioAgentRuntimeState.End;
+                            CompleteAndPlayPending();
                         }
                     }
                     break;
@@ -541,8 +521,11 @@ namespace DGame
 
         private void ResetPlayback()
         {
-            m_audioSource?.Stop();
-            if (m_audioSource != null) m_audioSource.clip = null;
+            if (m_audioSource != null)
+            {
+                m_audioSource.Stop();
+                m_audioSource.clip = null;
+            }
             AudioData.Release(m_audioData);
             m_audioData = null;
             m_audioAgentRuntimeState = AudioAgentRuntimeState.End;
@@ -572,12 +555,15 @@ namespace DGame
             var request = TakePendingRequest();
             ResetPlayback();
             m_activeOptions = default;
-            if (request != null)
-            {
-                if (request.hasOptions) Load(request.path, request.options, request.async, request.inPool);
-                else Load(request.path, request.async, request.inPool);
-                MemoryObject.Release(request);
-            }
+            PlayPending(request);
+        }
+
+        private void PlayPending(LoadRequest request)
+        {
+            if (request == null) return;
+            // 排队期间可能已清池，沿用发起请求时的版本。
+            Load(request.path, request.options, request.async, request.poolVersion, request.hasOptions);
+            MemoryObject.Release(request);
         }
 
         private void RestartRandomClip()
@@ -593,8 +579,9 @@ namespace DGame
         /// </summary>
         public void Destroy()
         {
-            Stop();
+            if (m_destroyed) return;
             m_destroyed = true;
+            Stop();
             if (m_transform != null)
             {
                 Object.Destroy(m_transform.gameObject);

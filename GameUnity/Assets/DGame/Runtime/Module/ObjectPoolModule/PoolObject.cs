@@ -17,6 +17,8 @@ namespace DGame
             /// </summary>
             public override void OnRelease()
             {
+                Previous = Next = null;
+                IdleIndex = -1;
                 m_object = null;
                 SpawnCount = 0;
             }
@@ -24,6 +26,22 @@ namespace DGame
             #endregion
 
             private T m_object = null;
+
+            public PoolObject<T> Previous;
+            public PoolObject<T> Next;
+            public int IdleIndex = -1;
+            public int IdleVersion;
+
+            public bool CanRelease
+            {
+                get
+                {
+                    // 自定义检查可重入并重新获取或归还对象，只允许释放同一次空闲记录。
+                    int version = IdleVersion;
+                    return !IsUsing && !Locked && CustomCanReleaseFlag &&
+                           IdleIndex >= 0 && IdleVersion == version && !Locked;
+                }
+            }
 
             /// <summary>
             /// 对象名称
@@ -106,14 +124,13 @@ namespace DGame
             /// <exception cref="DGameException"></exception>
             public void OnRecycle()
             {
+                if (SpawnCount <= 0)
+                {
+                    throw new DGameException(Utility.StringUtil.Format("对象'{0}'没有可归还的引用", Name));
+                }
                 m_object.OnRecycle();
                 m_object.LastUseTime = DateTime.UtcNow;
                 SpawnCount--;
-
-                if (SpawnCount < 0)
-                {
-                    throw new DGameException(Utility.StringUtil.Format("对象'{0}'正在使用的计数小于0", Name));
-                }
             }
 
             /// <summary>
@@ -122,6 +139,7 @@ namespace DGame
             /// <param name="isDestroy">是否在对象池销毁时触发</param>
             public void ReleaseObj(bool isDestroy)
             {
+                m_object.PriorityChanged = null;
                 m_object.ReleaseObj(isDestroy);
                 MemoryPool.Release(m_object);
             }

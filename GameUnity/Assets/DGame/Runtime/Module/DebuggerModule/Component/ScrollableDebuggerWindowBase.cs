@@ -24,7 +24,6 @@ namespace DGame
 
             public virtual void OnDraw()
             {
-                DebuggerStyles.Initialize();
                 m_rowIndex = 0;
 
                 m_scrollPosition = GUILayout.BeginScrollView(m_scrollPosition);
@@ -44,7 +43,7 @@ namespace DGame
             protected static void DrawSectionTitle(string title)
             {
                 GUILayout.Space(4);
-                DebuggerStyles.DrawSectionHeader($"<b>{title}</b>");
+                DebuggerStyles.DrawSectionHeader(title);
             }
 
             /// <summary>

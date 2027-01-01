@@ -1,6 +1,5 @@
 using System;
 using System.Collections;
-using Cysharp.Threading.Tasks;
 using UnityEngine;
 
 namespace DGame
@@ -60,7 +59,7 @@ namespace DGame
         public override void OnDestroy()
         {
             m_isDestroyed = true;
-            m_monoBehaviour?.Destroy();
+            m_monoBehaviour?.Shutdown();
             if (m_monoDriver != null)
             {
                 UnityEngine.Object.Destroy(m_monoDriver);
@@ -159,16 +158,7 @@ namespace DGame
                 return;
             }
 
-            AddUpdateListenerAsync(action).Forget();
-        }
-
-        private async UniTaskVoid AddUpdateListenerAsync(Action action)
-        {
-            await UniTask.Yield();
-            if (!m_isDestroyed && !s_isQuitting && m_monoBehaviour != null)
-            {
-                m_monoBehaviour.AddUpdateListener(action);
-            }
+            m_monoBehaviour.AddUpdateListener(action);
         }
 
         public void RemoveUpdateListener(Action action)
@@ -186,17 +176,7 @@ namespace DGame
                 return;
             }
 
-            AddFixedUpdateListenerAsync(action).Forget();
-        }
-
-        private async UniTaskVoid AddFixedUpdateListenerAsync(Action action)
-        {
-            // 即将进入 FixedUpdate 之前
-            await UniTask.Yield(PlayerLoopTiming.LastEarlyUpdate);
-            if (!m_isDestroyed && !s_isQuitting && m_monoBehaviour != null)
-            {
-                m_monoBehaviour.AddFixedUpdateListener(action);
-            }
+            m_monoBehaviour.AddFixedUpdateListener(action);
         }
 
         public void RemoveFixedUpdateListener(Action action)
@@ -214,16 +194,7 @@ namespace DGame
                 return;
             }
 
-            AddLateUpdateListenerAsync(action).Forget();
-        }
-
-        private async UniTaskVoid AddLateUpdateListenerAsync(Action action)
-        {
-            await UniTask.Yield();
-            if (!m_isDestroyed && !s_isQuitting && m_monoBehaviour != null)
-            {
-                m_monoBehaviour.AddLateUpdateListener(action);
-            }
+            m_monoBehaviour.AddLateUpdateListener(action);
         }
 
         public void RemoveLateUpdateListener(Action action)

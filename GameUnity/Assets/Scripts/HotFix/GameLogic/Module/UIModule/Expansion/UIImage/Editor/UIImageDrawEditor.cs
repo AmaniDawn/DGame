@@ -1,5 +1,6 @@
 #if UNITY_EDITOR
 
+using DGame;
 using UnityEditor;
 using UnityEngine;
 
@@ -29,35 +30,22 @@ namespace GameLogic
             SerializedProperty fillPercent, SerializedProperty fill, SerializedProperty ringWidth,
             SerializedProperty segement, SerializedProperty isUsePercentVert, SerializedProperty verticesDistances, SerializedProperty rotation, SerializedProperty isUseRoundedCorner)
         {
-            UnityEditorUtil.LayoutFrameBox(() =>
+            DGameEditorGUI.Feature(title, ref isPanelOpen, isUseImageMask, () =>
             {
-                EditorGUILayout.PropertyField(isUseImageMask, new GUIContent("开启不规则图形"));
-                if (isUseImageMask.boolValue)
-                {
-                    EditorGUI.indentLevel++;
-                    EditorGUILayout.PropertyField(rotation, new GUIContent("旋转角度"));
-                    EditorGUILayout.PropertyField(fillPercent, new GUIContent("填充比例"));
-                    EditorGUILayout.PropertyField(fill, new GUIContent("是否填充满图形"));
-                    if (!fill.boolValue)
-                    {
-                        EditorGUILayout.PropertyField(ringWidth, new GUIContent("圆环的宽度"));
-                    }
-                    EditorGUILayout.PropertyField(segement, new GUIContent("图形角的个数"));
-                    EditorGUILayout.PropertyField(isUsePercentVert, new GUIContent("开启百分比顶点距离"));
-                    if (isUsePercentVert.boolValue)
-                    {
-                        EditorGUI.indentLevel++;
-                        EditorGUILayout.PropertyField(verticesDistances, new GUIContent("顶点百分比距离"));
-                        EditorGUI.indentLevel--;
-                    }
-                    EditorGUI.indentLevel--;
+                EditorGUILayout.PropertyField(rotation, new GUIContent("旋转角度"));
+                EditorGUILayout.PropertyField(fillPercent, new GUIContent("填充比例"));
+                EditorGUILayout.PropertyField(fill, new GUIContent("填满图形"));
+                if (!fill.boolValue)
+                    EditorGUILayout.PropertyField(ringWidth, new GUIContent("圆环宽度"));
 
-                    if (isUseRoundedCorner.boolValue)
-                    {
-                        isUseRoundedCorner.boolValue = false;
-                    }
+                EditorGUILayout.PropertyField(segement, new GUIContent("顶点数量"));
+                EditorGUILayout.PropertyField(isUsePercentVert, new GUIContent("按比例调整"));
+                if (isUsePercentVert.boolValue)
+                {
+                    using var indent = new EditorGUI.IndentLevelScope();
+                    EditorGUILayout.PropertyField(verticesDistances, new GUIContent("顶点距离"), true);
                 }
-            }, title, ref isPanelOpen, true);
+            }, segement.hasMultipleDifferentValues ? null : $"{segement.intValue} 个顶点", isUseRoundedCorner);
         }
 
         #endregion
@@ -67,22 +55,11 @@ namespace GameLogic
         public static void DrawImageRoundedCornersGUI(string title, ref bool isPanelOpen, SerializedProperty isUseRoundedCorner,
             SerializedProperty radius, SerializedProperty triangleNum, SerializedProperty isUseImageMask)
         {
-            UnityEditorUtil.LayoutFrameBox(() =>
+            DGameEditorGUI.Feature(title, ref isPanelOpen, isUseRoundedCorner, () =>
             {
-                EditorGUILayout.PropertyField(isUseRoundedCorner, new GUIContent("开启圆角图形"));
-                if (isUseRoundedCorner.boolValue)
-                {
-                    EditorGUI.indentLevel++;
-                    EditorGUILayout.PropertyField(radius, new GUIContent("图形半径"));
-                    EditorGUILayout.PropertyField(triangleNum, new GUIContent("三角形个数"));
-                    EditorGUI.indentLevel--;
-
-                    if (isUseImageMask.boolValue)
-                    {
-                        isUseImageMask.boolValue = false;
-                    }
-                }
-            }, title, ref isPanelOpen, true);
+                EditorGUILayout.PropertyField(radius, new GUIContent("圆角半径"));
+                EditorGUILayout.PropertyField(triangleNum, new GUIContent("三角形数", "每个圆角使用的三角形数量"));
+            }, radius.hasMultipleDifferentValues ? null : $"半径 {radius.floatValue:0.##}", isUseImageMask);
         }
 
         #endregion
@@ -133,16 +110,10 @@ namespace GameLogic
         public static void DrawImageMirrorGUI(string title, ref bool isPanelOpen, SerializedProperty isUseMirror,
             SerializedProperty mirrorType)
         {
-            UnityEditorUtil.LayoutFrameBox(() =>
+            DGameEditorGUI.Feature(title, ref isPanelOpen, isUseMirror, () =>
             {
-                EditorGUILayout.PropertyField(isUseMirror, new GUIContent("开启镜像模式"));
-                if (isUseMirror.boolValue)
-                {
-                    EditorGUI.indentLevel++;
-                    EditorGUILayout.PropertyField(mirrorType, new GUIContent("镜像模式"));
-                    EditorGUI.indentLevel--;
-                }
-            }, title, ref isPanelOpen, true);
+                EditorGUILayout.PropertyField(mirrorType, new GUIContent("镜像方向"));
+            });
         }
 
         #endregion

@@ -1,6 +1,7 @@
 ﻿using UnityEngine;
 using UnityEngine.Events;
 using UnityEngine.EventSystems;
+using DGame;
 
 namespace GameLogic
 {
@@ -17,7 +18,7 @@ namespace GameLogic
 
         public void OnPointerDown()
         {
-            m_pointerDownTime = Time.realtimeSinceStartup;
+            m_pointerDownTime = GameTime.RealtimeSinceStartup;
         }
 
         public void OnPointerUp()
@@ -39,16 +40,16 @@ namespace GameLogic
             }
             if (m_isLoopLongPress)
             {
-                if (Time.realtimeSinceStartup - m_pointerDownTime >= m_interval)
+                if (GameTime.RealtimeSinceStartup - m_pointerDownTime >= m_interval)
                 {
                     m_onLongPressEvent?.Invoke();
-                    m_pointerDownTime = Time.realtimeSinceStartup;
+                    m_pointerDownTime = GameTime.RealtimeSinceStartup;
                 }
             }
             else
             {
                 if (!m_isTriggered && m_pressDuration >= 0 &&
-                    Time.realtimeSinceStartup - m_pointerDownTime >= m_pressDuration)
+                    GameTime.RealtimeSinceStartup - m_pointerDownTime >= m_pressDuration)
                 {
                     m_onLongPressEvent?.Invoke();
 
@@ -56,7 +57,7 @@ namespace GameLogic
                     {
                         EventSystem.current.SetSelectedGameObject(null);
                     }
-                    m_pointerDownTime = Time.realtimeSinceStartup;
+                    m_pointerDownTime = GameTime.RealtimeSinceStartup;
                     m_isTriggered = true;
                 }
             }

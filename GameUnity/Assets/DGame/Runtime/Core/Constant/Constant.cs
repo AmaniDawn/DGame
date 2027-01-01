@@ -6,6 +6,12 @@ namespace DGame
 {
     public partial class Constant
     {
+        public static class AssetTags
+        {
+            public const string PRELOAD = "PRELOAD";
+            public const string WEBGL_PRELOAD = "WEBGL_PRELOAD";
+        }
+
         public static class Settings
         {
             public const string LANGUAGE = "Settings.Language";

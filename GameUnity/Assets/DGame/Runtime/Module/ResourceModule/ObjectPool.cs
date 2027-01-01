@@ -2,7 +2,7 @@
 {
     internal partial class ResourceModule
     {
-        private IObjectPool<AssetObject> m_assetObjectPool;
+        private ITargetObjectPool<AssetObject> m_assetObjectPool;
 
         /// <summary>
         /// 资源对象池自动释放可释放对象的时间间隔(秒)
@@ -37,7 +37,7 @@
                 throw new DGameException("对象池管理器无效");
             }
 
-            m_assetObjectPool = poolModule.CreateMultiSpawnObjectPool<AssetObject>("Asset Object Pool");
+            m_assetObjectPool = (ITargetObjectPool<AssetObject>)poolModule.CreateMultiSpawnObjectPool<AssetObject>("Asset Object Pool");
         }
     }
 }

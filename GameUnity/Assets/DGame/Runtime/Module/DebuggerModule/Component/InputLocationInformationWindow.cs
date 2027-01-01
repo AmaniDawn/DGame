@@ -8,6 +8,15 @@ namespace DGame
         {
             protected override void OnDrawScrollableWindow()
             {
+#if ENABLE_INPUT_SYSTEM && !ENABLE_LEGACY_INPUT_MANAGER
+                // Input System 不提供定位 API，手持设备仍由 Unity 的 LocationService 管理。
+                if (!Application.isMobilePlatform)
+                {
+                    DrawSectionTitle("Location Service");
+                    DrawInfoMessage("Location is unavailable on this platform.");
+                    return;
+                }
+#endif
                 DrawSectionTitle("Location Service Control");
                 BeginPanel();
                 {

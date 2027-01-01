@@ -335,7 +335,7 @@ namespace GameLogic
 
             m_inputActions = new GameInputActions();
             LoadBindingOverrides();
-            Enable();
+            m_inputActions.Enable();
 
             RegisterInputActions();
 
@@ -388,7 +388,11 @@ namespace GameLogic
         /// <summary>
         /// 启用输入系统
         /// </summary>
-        public static void Enable() => m_inputActions?.Enable();
+        public static void Enable()
+        {
+            if (m_inputActions == null) Initialize();
+            else m_inputActions.Enable();
+        }
 
         /// <summary>
         /// 禁用输入系统
@@ -545,11 +549,7 @@ namespace GameLogic
         /// </summary>
         public static void ResetAllBindingOverrides()
         {
-            if (m_inputActions == null)
-            {
-                return;
-            }
-
+            Initialize();
             m_inputActions.asset.RemoveAllBindingOverrides();
             SaveBindingOverrides();
         }
@@ -602,11 +602,12 @@ namespace GameLogic
 
         private static InputAction FindAction(string actionName)
         {
-            if (m_inputActions == null || string.IsNullOrEmpty(actionName))
+            if (string.IsNullOrEmpty(actionName))
             {
                 return null;
             }
 
+            Initialize();
             return m_inputActions.FindAction(actionName);
         }
 

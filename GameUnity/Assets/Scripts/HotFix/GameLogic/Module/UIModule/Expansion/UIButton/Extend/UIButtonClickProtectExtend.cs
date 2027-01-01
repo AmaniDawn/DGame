@@ -1,5 +1,6 @@
 ﻿using UnityEngine;
 using UnityEngine.UI;
+using DGame;
 
 namespace GameLogic
 {
@@ -47,7 +48,7 @@ namespace GameLogic
             {
                 if (m_canClick)
                 {
-                    m_lastClickTime = Time.realtimeSinceStartup;
+                    m_lastClickTime = GameTime.RealtimeSinceStartup;
                     m_canClick = false;
                 }
             }
@@ -62,7 +63,7 @@ namespace GameLogic
         {
             if (!m_canClick)
             {
-                m_clickRunTimer = Time.realtimeSinceStartup - m_lastClickTime;
+                m_clickRunTimer = GameTime.RealtimeSinceStartup - m_lastClickTime;
                 if (m_clickRunTimer >= m_protectTime)
                 {
                     m_canClick = true;

@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.UI;
 using DGame;
 using GameProto;
@@ -25,47 +26,15 @@ namespace GameLogic
 
 			m_dropDownLanguage.ClearOptions();
 			m_dropDownLanguage.AddOptions(optionsList);
-			m_dropDownLanguage.SetValueWithoutNotify((int)GameModule.LocalizationModule.CurrentLanguage);
 			m_dropDownLanguage.onValueChanged.AddListener(OnDropdownSelect);
+			// Dropdown 重选当前项不会触发 onValueChanged，重新打开时让模块补存未写入的选择。
+			m_dropDownLanguage.AddCustomEventListener(EventTriggerType.PointerClick, RetryLanguageSave);
+			m_dropDownLanguage.AddCustomEventListener(EventTriggerType.Submit, RetryLanguageSave);
 			RefreshUI();
 		}
 
 		public string GetLanguageStr(LocalAreaType lang)
-		{
-			var langStr = "英文";
-			switch (lang)
-			{
-				case LocalAreaType.CN:
-					langStr = "中文";
-					break;
-
-				case LocalAreaType.EN:
-					langStr = "英文";
-					break;
-
-				case LocalAreaType.GAT:
-					langStr = "繁体";
-					break;
-
-				case LocalAreaType.KR:
-					langStr = "韩文";
-					break;
-
-				case LocalAreaType.JP:
-					langStr = "日文";
-					break;
-
-				case LocalAreaType.VN:
-					langStr = "越南语";
-					break;
-
-				case LocalAreaType.INDO:
-					langStr = "印尼";
-					break;
-			}
-
-			return langStr;
-		}
+			=> lang == LocalAreaType.INDO ? "印尼" : LocalizationUtil.GetLanguage(lang);
 
 		protected override void RegisterEvent()
 		{
@@ -77,12 +46,18 @@ namespace GameLogic
 
 		void OnDropdownSelect(int val)
 		{
-			GameModule.LocalizationModule.SetLanguage((LocalAreaType)val);
-			// string[] inputDrop = m_dropDownLanguage.captionText.text.Split(' ');
+			GameModule.LocalizationModule.SetLanguage(val);
+		}
+
+		private static void RetryLanguageSave(BaseEventData _)
+		{
+			var module = GameModule.LocalizationModule;
+			module.SetLanguage(module.CurrentLanguage);
 		}
 
 		public void RefreshUI()
 		{
+			m_dropDownLanguage.SetValueWithoutNotify((int)GameModule.LocalizationModule.CurrentLanguage);
 			m_btnStartGame.GetComponentInChildren<Text>().text = G.R(TextDefine.ID_LABEL_START_GAME);
 		}
 

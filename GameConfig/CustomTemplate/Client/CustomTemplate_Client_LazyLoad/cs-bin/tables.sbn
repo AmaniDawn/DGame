@@ -57,4 +57,4 @@ using Luban;
 
         public void Init(){}
     }
-{{namespace_with_grace_end __namespace}}
+{{namespace_with_grace_end __namespace-}}

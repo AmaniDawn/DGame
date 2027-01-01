@@ -44,8 +44,7 @@ namespace DGame
 
             private void OnDestroy()
             {
-                m_owner?.NotifyDriverDestroyed();
-                OnDestroyEvent?.Invoke();
+                Shutdown();
             }
 
             [Conditional("UNITY_EDITOR")]
@@ -143,8 +142,12 @@ namespace DGame
 
             #endregion
 
-            public void Destroy()
+            internal void Shutdown()
             {
+                m_owner?.NotifyDriverDestroyed();
+                m_owner = null;
+                // 模块主动退出和 Unity 销毁可能先后到达，通知只派发一次。
+                var onDestroy = OnDestroyEvent;
                 OnUpdateEvent = null;
                 OnFixedUpdateEvent = null;
                 OnLateUpdateEvent = null;
@@ -152,6 +155,18 @@ namespace DGame
                 OnDrawGizmosEvent = null;
                 OnDrawGizmosSelectedEvent = null;
                 OnApplicationPauseEvent = null;
+                if (onDestroy == null) return;
+                foreach (Action listener in onDestroy.GetInvocationList())
+                {
+                    try
+                    {
+                        listener();
+                    }
+                    catch (Exception e)
+                    {
+                        DLogger.Error($"MonoDriver 销毁监听异常: {e}");
+                    }
+                }
             }
         }
     }

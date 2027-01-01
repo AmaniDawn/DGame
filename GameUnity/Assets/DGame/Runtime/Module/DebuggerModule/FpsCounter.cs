@@ -9,6 +9,11 @@
             private float m_frames;
             private float m_accumulator;
             private float m_timeLeft;
+            private readonly float[] m_samples = new float[24];
+
+            internal int SampleCount { get; private set; }
+            internal string DisplayValue { get; private set; } = "--";
+            internal float GetSample(int index) => m_samples[index];
 
             public float CurrentFps => m_currentFps;
 
@@ -47,6 +52,13 @@
                 if (m_timeLeft <= 0)
                 {
                     m_currentFps = m_accumulator > 0f ? m_frames / m_accumulator : 0f;
+                    DisplayValue = m_currentFps.ToString("F1");
+                    if (SampleCount == m_samples.Length)
+                    {
+                        System.Array.Copy(m_samples, 1, m_samples, 0, m_samples.Length - 1);
+                        SampleCount--;
+                    }
+                    m_samples[SampleCount++] = m_currentFps;
                     m_frames = 0;
                     m_accumulator = 0f;
                     m_timeLeft += m_updateInterval;
@@ -55,6 +67,8 @@
 
             private void Reset()
             {
+                SampleCount = 0;
+                DisplayValue = "--";
                 m_currentFps = 0f;
                 m_frames = 0f;
                 m_accumulator = 0f;

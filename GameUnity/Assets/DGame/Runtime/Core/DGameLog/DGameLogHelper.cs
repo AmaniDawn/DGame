@@ -229,15 +229,16 @@ namespace DGame
         /// <summary>
         /// 当在 Project 窗口或 Console 窗口双击资源时触发。
         /// </summary>
-#if UNITY_6000_1_OR_NEWER
+#if UNITY_6000_3_OR_NEWER
         /// <param name="entityId">双击的资源的 EntityId</param>
 #else
         /// <param name="instanceID">双击的资源的实例 ID</param>
 #endif
         /// <param name="line">日志对应的行号（如果是从 Console 窗口触发的）</param>
         /// <returns></returns>
+        // 6.2 已有 EntityId，但 OnOpenAsset 从 6.3 才接受它作为首参数。
         [OnOpenAsset(0)]
-#if UNITY_6000_1_OR_NEWER
+#if UNITY_6000_3_OR_NEWER
         private static bool OnOpenAsset(EntityId entityId, int line)
         {
             return OnOpenAsset(AssetDatabase.GetAssetPath(entityId), line);
@@ -251,77 +252,52 @@ namespace DGame
 
         private static bool OnOpenAsset(string assetPath, int line)
         {
-            if (line <= 0)
+            if (line <= 0 || !assetPath.EndsWith(".cs", StringComparison.Ordinal))
             {
                 return false;
             }
-
-            // 判断资源类型
-            if (!assetPath.EndsWith(".cs"))
-            {
-                return false;
-            }
-
-            bool autoFirstMatch = assetPath.Contains("Logger.cs") ||
-                                   assetPath.Contains("DGameLogHelper.cs") ||
-                                   assetPath.Contains("DGameLog.cs") ||
-                                   assetPath.Contains("AssetsLogger.cs") ||
-                                   assetPath.Contains("BLogger.cs") ||
-                                   assetPath.Contains("DLogger.cs") ||
-                                   assetPath.Contains("DGameException.cs");
 
             var stackTrace = GetStackTrace();
-            if (!string.IsNullOrEmpty(stackTrace) && (stackTrace.Contains("[DEBUG]") ||
-                                                      stackTrace.Contains("[INFO]") ||
-                                                      stackTrace.Contains("[ASSERT]") ||
-                                                      stackTrace.Contains("[WARNING]") ||
-                                                      stackTrace.Contains("[ERROR]") ||
-                                                      stackTrace.Contains("[EXCEPTION]")))
-
+            if (string.IsNullOrEmpty(stackTrace) || !(stackTrace.Contains("[DEBUG]") ||
+                stackTrace.Contains("[INFO]") || stackTrace.Contains("[ASSERT]") ||
+                stackTrace.Contains("[WARNING]") || stackTrace.Contains("[ERROR]") ||
+                stackTrace.Contains("[EXCEPTION]")))
             {
-                if (!autoFirstMatch)
-                {
-                    // var fullPath = UnityEngine.Application.dataPath.Substring(0, UnityEngine.Application.dataPath.LastIndexOf("Assets", StringComparison.Ordinal));
-                    // fullPath = $"{fullPath}{assetPath}";
-                    var fullPath = UnityEngine.Application.dataPath.Replace("Assets", assetPath).Replace('/', '\\');
-                    // 跳转到目标代码的特定行
-                    InternalEditorUtility.OpenFileAtLineExternal(fullPath, line);
-                    return true;
-                }
-
-                // 使用正则表达式匹配at的哪个脚本的哪一行
-                var matches = Regex.Match(stackTrace, @"\(at (.+)\)",
-                    RegexOptions.IgnoreCase);
-                while (matches.Success)
-                {
-                    var pathLine = matches.Groups[1].Value;
-
-                    if (!pathLine.Contains("Logger.cs") &&
-                        !pathLine.Contains("DGameLogHelper.cs") &&
-                        !pathLine.Contains("DGameLog.cs") &&
-                        !pathLine.Contains("AssetsLogger.cs") &&
-                        !pathLine.Contains("BLogger.cs") &&
-                        !pathLine.Contains("DLogger.cs"))
-                    {
-                        var splitIndex = pathLine.LastIndexOf(":", StringComparison.Ordinal);
-                        // 脚本路径
-                        var path = pathLine.Substring(0, splitIndex);
-                        // 行号
-                        line = Convert.ToInt32(pathLine.Substring(splitIndex + 1));
-                        // var fullPath = UnityEngine.Application.dataPath.Substring(0, UnityEngine.Application.dataPath.LastIndexOf("Assets", StringComparison.Ordinal));
-                        // fullPath = $"{fullPath}{path}";
-                        var fullPath = UnityEngine.Application.dataPath.Replace("Assets", path).Replace('/', '\\');
-                        // 跳转到目标代码的特定行
-                        InternalEditorUtility.OpenFileAtLineExternal(fullPath, line);
-                        break;
-                    }
-
-                    matches = matches.NextMatch();
-                }
-
-                return true;
+                return false;
             }
 
+            if ((IsLogWrapper(assetPath) || assetPath.EndsWith("DGameException.cs", StringComparison.Ordinal)) &&
+                !TryGetCaller(stackTrace, out assetPath, out line))
+            {
+                return false;
+            }
+
+            var fullPath = System.IO.Path.GetFullPath(System.IO.Path.Combine(Application.dataPath, "..", assetPath));
+            InternalEditorUtility.OpenFileAtLineExternal(fullPath, line);
+            return true;
+        }
+
+        private static bool IsLogWrapper(string path)
+        {
+            var file = System.IO.Path.GetFileName(path);
+            return file.EndsWith("Logger.cs", StringComparison.Ordinal) ||
+                   file == "DGameLogHelper.cs" || file == "DGameLog.cs" || file == "UITipsHelper.cs";
+        }
+
+        private static bool TryGetCaller(string stackTrace, out string path, out int line)
+        {
+            // 文本 ID 重载还会调用字符串重载，跳过所有连续的提示和日志封装帧。
+            foreach (Match frame in Regex.Matches(stackTrace, @"\(at ([^\r\n]+?\.cs):(\d+)\)", RegexOptions.IgnoreCase))
+            {
+                path = frame.Groups[1].Value;
+                if (!IsLogWrapper(path) && int.TryParse(frame.Groups[2].Value, out line) && line > 0)
+                {
+                    return true;
+                }
+            }
+
+            path = null;
+            line = 0;
             return false;
         }
 

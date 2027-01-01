@@ -25,7 +25,21 @@ namespace DGame
         /// <summary>
         /// 对象优先级
         /// </summary>
-        public int Priority { get; set; } = 0;
+        public int Priority
+        {
+            get => m_priority;
+            set
+            {
+                if (m_priority != value)
+                {
+                    m_priority = value;
+                    PriorityChanged?.Invoke(this);
+                }
+            }
+        }
+
+        private int m_priority;
+        internal Action<BasePoolObject> PriorityChanged;
 
         /// <summary>
         /// 对象最后一次使用时间
@@ -41,7 +55,7 @@ namespace DGame
 
         public void Initialize(object target)
         {
-            Initialize(string.Empty, Target);
+            Initialize(string.Empty, target);
         }
 
         public void Initialize(string name, object target)
