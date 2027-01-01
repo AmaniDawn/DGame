@@ -99,7 +99,7 @@ namespace DGame
 
             private string GetResolutionString(Resolution resolution)
             {
-#if UNITY_2022_1_OR_NEWER
+#if UNITY_2022_2_OR_NEWER
                 return Utility.StringUtil.Format("{0} x {1} @ {2}Hz", resolution.width, resolution.height, resolution.refreshRateRatio);
 #else
                 return Utility.StringUtil.Format("{0} x {1} @ {2}Hz", resolution.width, resolution.height, resolution.refreshRate);

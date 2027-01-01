@@ -52,12 +52,6 @@ namespace DGame
             }
         }
 
-
-#if UNITY_6000_1_OR_NEWER
-        private EntityId m_instanceID;
-#else
-        private int m_instanceID;
-#endif
         private AudioSource m_audioSource;
         private AudioData m_audioData;
         private IAudioModule m_audioModule;
@@ -86,15 +80,6 @@ namespace DGame
 
         private LoadRequest m_preLoadRequest = null;
         private string m_path;
-
-        /// <summary>
-        /// 实例化ID
-        /// </summary>
-#if UNITY_6000_1_OR_NEWER
-        private EntityId InstanceID => m_instanceID;
-#else
-        private int InstanceID => m_instanceID;
-#endif
 
         /// <summary>
         /// 资源操作句柄
@@ -222,11 +207,6 @@ namespace DGame
             m_audioSource.rolloffMode = audioGroupCategory.AudioGroupConfig.audioRolloffMode;
             m_audioSource.minDistance = audioGroupCategory.AudioGroupConfig.minDistance;
             m_audioSource.maxDistance = audioGroupCategory.AudioGroupConfig.maxDistance;
-#if UNITY_6000_1_OR_NEWER
-            m_instanceID = m_audioSource.GetEntityId();
-#else
-            m_instanceID = m_audioSource.GetInstanceID();
-#endif
         }
 
         public float Pitch { get => m_audioSource == null ? 1f : m_audioSource.pitch; set { if (m_audioSource != null) m_audioSource.pitch = value; } }

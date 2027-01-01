@@ -21,9 +21,24 @@ namespace GameLogic
             ObjectChangeEvents.changesPublished += OnObjectChanges;
         }
 
+#if !UNITY_2022_3_OR_NEWER
+        // isProcessing 在 2022.2 的后期补丁中加入，次版本宏不能区分。
+        private static readonly Func<bool> s_undoProcessing = typeof(Undo).GetProperty("isProcessing")
+            ?.GetMethod?.CreateDelegate(typeof(Func<bool>)) as Func<bool>;
+#endif
+
+        private static bool IsProcessingUndo()
+        {
+#if UNITY_2022_3_OR_NEWER
+            return Undo.isProcessing;
+#else
+            return s_undoProcessing?.Invoke() == true;
+#endif
+        }
+
         private static void OnObjectChanges(ref ObjectChangeEventStream changes)
         {
-            if (EditorApplication.isPlayingOrWillChangePlaymode || Undo.isProcessing)
+            if (EditorApplication.isPlayingOrWillChangePlaymode || IsProcessingUndo())
             {
                 return;
             }

@@ -2,6 +2,10 @@
 
 using Sirenix.OdinInspector;
 
+#elif UNITY_EDITOR
+
+using UnityEditor;
+
 #endif
 
 using System;
@@ -250,4 +254,48 @@ namespace DGame
             }
         }
     }
+
+#if UNITY_EDITOR && (!ODIN_INSPECTOR || !ENABLE_ODIN_INSPECTOR)
+    // 启用 Odin 时保留组件原有的运行时列表与释放操作。
+    [CustomEditor(typeof(ResourceExtComponent)), CanEditMultipleObjects]
+    internal sealed class ResourceExtComponentInspector : UnityEditor.Editor
+    {
+        public override bool RequiresConstantRepaint() => Application.isPlaying && targets.Length == 1;
+
+        public override void OnInspectorGUI()
+        {
+            serializedObject.Update();
+            var interval = serializedObject.FindProperty("checkCanReleaseInternal");
+            var release = serializedObject.FindProperty("autoReleaseInternal");
+            var budget = serializedObject.FindProperty("m_maxProcessPerFrame");
+            var component = (ResourceExtComponent)target;
+            bool multi = serializedObject.isEditingMultipleObjects;
+            using var page = DGameEditorGUI.Page(true);
+
+            var bindings = multi || !Application.isPlaying ? null : component.LoadAssetObjectsLinkedList;
+            string status = multi ? $"已选 {targets.Length} 项" :
+                bindings == null ? "分帧扫描" : $"已绑定 {bindings.Count} 项";
+            DGameEditorGUI.Header("资源回收", status);
+            using (new EditorGUI.DisabledScope(true))
+            {
+                EditorGUILayout.PropertyField(serializedObject.FindProperty("m_Script"), new GUIContent("脚本"));
+            }
+            using (DGameEditorGUI.Panel())
+            {
+                EditorGUILayout.PropertyField(interval, new GUIContent("检查间隔（秒）", interval.displayName));
+                EditorGUILayout.PropertyField(release, new GUIContent("池释放间隔（秒）", release.displayName));
+                EditorGUILayout.PropertyField(budget, new GUIContent("每帧处理上限", budget.displayName));
+                if (!budget.hasMultipleDifferentValues && budget.intValue <= 0)
+                {
+                    DGameEditorGUI.Note("每帧上限小于 1，定时扫描无法处理绑定。", MessageType.Warning);
+                }
+                else if (bindings != null && bindings.Count > 0)
+                {
+                    DGameEditorGUI.KeyValue("扫描一轮至少", $"{Mathf.CeilToInt((float)bindings.Count / budget.intValue)} 帧");
+                }
+            }
+            serializedObject.ApplyModifiedProperties();
+        }
+    }
+#endif
 }

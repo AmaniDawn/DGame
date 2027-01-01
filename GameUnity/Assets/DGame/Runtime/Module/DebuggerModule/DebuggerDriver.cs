@@ -12,7 +12,7 @@ namespace DGame
         /// <summary>
         /// 默认调试器漂浮框大小
         /// </summary>
-        internal static readonly Rect DefaultIconRect = new Rect(10f, 10f, 120f, 56f);
+        internal static readonly Rect DefaultIconRect = new Rect(10f, 10f, 156f, 44f);
 
         /// <summary>
         /// 默认调试器窗口大小
@@ -26,15 +26,24 @@ namespace DGame
 
         private static TextEditor m_textEditor;
         private IDebuggerModule m_debuggerModule;
-        private readonly Rect m_dragRect = new Rect(0f, 0f, float.MaxValue, float.MaxValue);
-        private const float DragMargin = 15f; // 四边可拖动边距
-        private const float IconClickDragThreshold = 4f;
+        private const float MinWindowWidth = 400f;
+        private const float MinWindowHeight = 400f;
+        private const float HoldSeconds = 0.35f;
+        private const float TapSlop = 6f;
+        private Rect m_drawRect;
+        private readonly GUIContent m_tabContent = new GUIContent();
+        private float[] m_tabWidths = new float[12];
         private Rect m_iconRect = DefaultIconRect;
         private Rect m_windowRect = DefaultWindowRect;
         private float m_windowScale = DefaultWindowScale;
         private bool m_iconPointerDown;
         private bool m_iconPointerMoved;
-        private Vector2 m_iconPointerDownPosition;
+        private float m_pressTime;
+        private Vector2 m_pointerStart;
+        private Vector2 m_iconStart;
+#if ENABLE_INPUT_SYSTEM
+        private UnityEngine.InputSystem.Pointer m_pressedPointer;
+#endif
 
         [SerializeField] private GUISkin reporterScrollerSkin;
 
@@ -98,6 +107,7 @@ namespace DGame
                 {
                     m_eventSystem.SetActive(!value);
                 }
+                m_iconPointerDown = false;
                 m_showFullWindow = value;
             }
         }
@@ -180,6 +190,58 @@ namespace DGame
         private void Update()
         {
             m_fpsCounter?.Update(GameTime.DeltaTime, GameTime.UnscaledDeltaTime);
+            if (m_debuggerModule == null || !ActiveWindow)
+            {
+                return;
+            }
+            if (!ShowFullWindow)
+            {
+                UpdateIconPress();
+            }
+#if ENABLE_INPUT_SYSTEM
+            var keyboard = UnityEngine.InputSystem.Keyboard.current;
+            if (keyboard == null)
+            {
+                return;
+            }
+            if (keyboard.f8Key.wasPressedThisFrame)
+            {
+                ShowFullWindow = !ShowFullWindow;
+            }
+            if (!ShowFullWindow)
+            {
+                return;
+            }
+
+            IDebuggerWindowGroup root = m_debuggerModule.DebuggerWindowRoot;
+            if (keyboard.f9Key.wasPressedThisFrame)
+            {
+                NextTab(root);
+            }
+            if (keyboard.f10Key.wasPressedThisFrame && root.SelectedWindow is IDebuggerWindowGroup child)
+            {
+                NextTab(child);
+            }
+#endif
+        }
+
+        private static void NextTab(IDebuggerWindowGroup group)
+        {
+            if (group.DebuggerWindowCount > 1)
+            {
+                SelectTab(group, (group.SelectedIndex + 1) % group.DebuggerWindowCount);
+            }
+        }
+
+        private static void SelectTab(IDebuggerWindowGroup group, int index)
+        {
+            if (group.SelectedIndex == index)
+            {
+                return;
+            }
+            group.SelectedWindow?.OnExit();
+            group.SelectedIndex = index;
+            group.SelectedWindow?.OnEnter();
         }
 
         private void OnGUI()
@@ -189,102 +251,190 @@ namespace DGame
                 return;
             }
 
-            DebuggerStyles.Initialize();
-
             GUISkin cachedGuiSkin = GUI.skin;
             Matrix4x4 cachedMatrix = GUI.matrix;
-            GUI.skin = reporterScrollerSkin;
-            GUI.matrix = Matrix4x4.Scale(new Vector3(m_windowScale, m_windowScale, 1f));
-
-            if (m_showFullWindow)
+            bool expanded = m_showFullWindow;
+            try
             {
-                m_windowRect = GUILayout.Window(0, m_windowRect, DrawWindow, "", DebuggerStyles.PanelStyle);
-            }
-            else
-            {
-                m_iconRect = GUILayout.Window(0, m_iconRect, DrawDebuggerWindowIcon, "", DebuggerStyles.PanelStyle);
-            }
+                DebuggerStyles.Initialize(reporterScrollerSkin != null ? reporterScrollerSkin : cachedGuiSkin);
+                GUI.skin = DebuggerStyles.Skin;
 
-            GUI.matrix = cachedMatrix;
-            GUI.skin = cachedGuiSkin;
+                // 只适配本次显示，旋转屏幕或缩小 Game 视图时保留用户设置的尺寸和比例。
+                float scale = DisplayScale;
+                GUI.matrix = Matrix4x4.Scale(new Vector3(scale, scale, 1f));
+                Vector2 viewport = Screen.safeArea.size / scale;
+                m_drawRect = expanded ? m_windowRect : m_iconRect;
+                if (expanded)
+                {
+                    m_drawRect.width = Mathf.Clamp(m_drawRect.width, MinWindowWidth, Mathf.Max(MinWindowWidth, viewport.x - 20f));
+                    m_drawRect.height = Mathf.Clamp(m_drawRect.height, MinWindowHeight, Mathf.Max(MinWindowHeight, viewport.y - 20f));
+                }
+
+                m_drawRect.position = ClampPosition(m_drawRect.position, m_drawRect.size, scale);
+                // IMGUI 只需要当前实例的稳定 int 窗口标识，避免将 Unity 6 的 EntityId 强转成 int。
+                int id = GetHashCode() & int.MaxValue;
+                Rect result = expanded
+                    ? GUILayout.Window(id, m_drawRect, DrawWindow, string.Empty, DebuggerStyles.WindowStyle,
+                        GUILayout.Width(m_drawRect.width), GUILayout.Height(m_drawRect.height))
+                    : GUI.Window(id, m_drawRect, DrawDebuggerWindowIcon, string.Empty, DebuggerStyles.IconStyle);
+
+                if (expanded && result.position != m_drawRect.position && Event.current.rawType == EventType.MouseDrag)
+                {
+                    m_windowRect.position = ClampPosition(result.position, m_drawRect.size, scale);
+                }
+            }
+            finally
+            {
+                GUI.matrix = cachedMatrix;
+                GUI.skin = cachedGuiSkin;
+            }
         }
 
         private void DrawDebuggerWindowIcon(int windowID)
         {
             m_consoleWindow.RefreshCount();
+            Rect bounds = new Rect(Vector2.zero, m_drawRect.size);
+            bool hasIssue = m_consoleWindow.FatalCount + m_consoleWindow.ErrorCount + m_consoleWindow.WarningCount > 0;
+            DrawFps(new Rect(10, 0, bounds.width - (hasIssue ? 43 : 20), bounds.height));
 
-            // 获取FPS颜色
-            Color32 fpsColor = DebuggerStyles.GetFpsColor(m_fpsCounter.CurrentFps);
-
-            // 获取日志状态颜色
-            Color32 statusColor = Color.white;
-            string statusIcon = "";
-            if (m_consoleWindow.FatalCount > 0)
+            if (hasIssue)
             {
-                statusColor = m_consoleWindow.GetLogStringColor(LogType.Exception);
-                statusIcon = " [!]";
-            }
-            else if (m_consoleWindow.ErrorCount > 0)
-            {
-                statusColor = m_consoleWindow.GetLogStringColor(LogType.Error);
-                statusIcon = " [E]";
-            }
-            else if (m_consoleWindow.WarningCount > 0)
-            {
-                statusColor = m_consoleWindow.GetLogStringColor(LogType.Warning);
-                statusIcon = " [W]";
+                LogType level = m_consoleWindow.FatalCount > 0 ? LogType.Exception :
+                    m_consoleWindow.ErrorCount > 0 ? LogType.Error : LogType.Warning;
+                Color color = m_consoleWindow.GetLogStringColor(level);
+                Rect alert = new Rect(bounds.width - 28, bounds.center.y - 9, 18, 18);
+                DebuggerStyles.DrawRect(alert, Color.Lerp(DebuggerStyles.BackgroundColor, color, 0.24f), 6);
+                string mark = level == LogType.Exception ? "!" : level == LogType.Error ? "E" : "W";
+                GUI.Label(alert, DebuggerStyles.ColorText(mark, color), DebuggerStyles.BadgeStyle);
             }
 
-            // 构建显示文本
-            string fpsText = DebuggerStyles.ColorBoldText($"FPS: {m_fpsCounter.CurrentFps:F1}", fpsColor);
-            string statusText = statusIcon.Length > 0 ? DebuggerStyles.ColorText(statusIcon, statusColor) : "";
-
-            Rect iconButtonRect = GUILayoutUtility.GetRect(new GUIContent(fpsText + statusText), DebuggerStyles.FpsButtonStyle, GUILayout.ExpandWidth(true), GUILayout.Height(40f));
-            GUI.Label(iconButtonRect, fpsText + statusText, DebuggerStyles.FpsButtonStyle);
-            HandleIconClick(iconButtonRect);
-
-            // 拖动放在最后，覆盖中间区域与边缘区域
-            GUI.DragWindow(m_dragRect);
+            if (m_iconPointerDown)
+            {
+                float progress = Mathf.Clamp01((Time.realtimeSinceStartup - m_pressTime) / HoldSeconds);
+                DebuggerStyles.DrawRect(new Rect(12, bounds.height - 5, (bounds.width - 24) * progress, 2),
+                    DebuggerStyles.PrimaryColor, 1);
+            }
         }
 
-        private void HandleIconClick(Rect iconButtonRect)
+        private float DisplayScale => Mathf.Min(Mathf.Max(0.5f, m_windowScale),
+            Mathf.Min(Screen.safeArea.width / MinWindowWidth, Screen.safeArea.height / MinWindowHeight));
+
+        private static Vector2 ClampPosition(Vector2 position, Vector2 size, float scale)
         {
-            Event currentEvent = Event.current;
-            switch (currentEvent.type)
+            Rect safe = Screen.safeArea;
+            Vector2 min = new Vector2(safe.xMin, Screen.height - safe.yMax) / scale;
+            Vector2 max = min + safe.size / scale - size;
+            return Vector2.Max(min, Vector2.Min(position, max));
+        }
+
+        private void UpdateIconPress()
+        {
+#if ENABLE_INPUT_SYSTEM
+            var pointer = m_iconPointerDown ? m_pressedPointer : UnityEngine.InputSystem.Pointer.current;
+            if (pointer == null || !pointer.added)
             {
-                case EventType.MouseDown:
-                    if (currentEvent.button == 0 && iconButtonRect.Contains(currentEvent.mousePosition))
-                    {
-                        m_iconPointerDown = true;
-                        m_iconPointerMoved = false;
-                        m_iconPointerDownPosition = currentEvent.mousePosition;
-                    }
-
-                    break;
-
-                case EventType.MouseDrag:
-                    if (m_iconPointerDown && (currentEvent.mousePosition - m_iconPointerDownPosition).sqrMagnitude > IconClickDragThreshold * IconClickDragThreshold)
-                    {
-                        m_iconPointerMoved = true;
-                    }
-
-                    break;
-
-                case EventType.MouseUp:
-                    if (currentEvent.button == 0 && m_iconPointerDown)
-                    {
-                        if (!m_iconPointerMoved && iconButtonRect.Contains(currentEvent.mousePosition))
-                        {
-                            ShowFullWindow = true;
-                            currentEvent.Use();
-                        }
-
-                        m_iconPointerDown = false;
-                        m_iconPointerMoved = false;
-                    }
-
-                    break;
+                m_iconPointerDown = false;
+                return;
             }
+            Vector2 position = pointer.position.ReadValue();
+            bool pressed = pointer.press.wasPressedThisFrame;
+            bool released = pointer.press.wasReleasedThisFrame;
+            if (m_iconPointerDown && !pointer.press.isPressed && !released)
+            {
+                m_iconPointerDown = false;
+                return;
+            }
+#else
+            Vector2 position = Input.mousePosition;
+            bool pressed = Input.GetMouseButtonDown(0);
+            bool released = Input.GetMouseButtonUp(0);
+#endif
+            if (!m_iconPointerDown && !pressed)
+            {
+                return;
+            }
+            float scale = DisplayScale;
+            position = new Vector2(position.x, Screen.height - position.y) / scale;
+            if (!m_iconPointerDown)
+            {
+                if (!m_drawRect.Contains(position))
+                {
+                    return;
+                }
+                m_iconPointerDown = true;
+                m_iconPointerMoved = false;
+                m_pressTime = Time.realtimeSinceStartup;
+                m_pointerStart = position;
+                m_iconStart = m_drawRect.position;
+#if ENABLE_INPUT_SYSTEM
+                m_pressedPointer = pointer;
+#endif
+            }
+
+            Vector2 delta = position - m_pointerStart;
+            m_iconPointerMoved |= delta.sqrMagnitude > TapSlop * TapSlop;
+            bool held = Time.realtimeSinceStartup - m_pressTime >= HoldSeconds;
+            if (held && m_iconPointerMoved)
+            {
+                m_iconRect.position = ClampPosition(m_iconStart + delta, m_iconRect.size, scale);
+            }
+            if (released)
+            {
+                m_iconPointerDown = false;
+                if (held && m_iconPointerMoved)
+                {
+                    m_settingsWindow.SaveIconPosition();
+                }
+                else if (!held && !m_iconPointerMoved && m_drawRect.Contains(position))
+                {
+                    ShowFullWindow = true;
+                }
+            }
+        }
+
+        private void OnDisable()
+        {
+            m_iconPointerDown = false;
+        }
+
+        private void OnApplicationFocus(bool hasFocus)
+        {
+            if (!hasFocus)
+            {
+                m_iconPointerDown = false;
+            }
+        }
+
+        private void DrawFps(Rect rect)
+        {
+            if (Event.current.type != EventType.Repaint)
+            {
+                return;
+            }
+
+            float peak = 60f;
+            int count = m_fpsCounter.SampleCount;
+            int first = Mathf.Max(0, count - Mathf.FloorToInt((rect.width - 86f) / 4f));
+            for (int i = first; i < count; i++)
+            {
+                peak = Mathf.Max(peak, m_fpsCounter.GetSample(i));
+            }
+
+            for (int i = first; i < count; i++)
+            {
+                float fps = m_fpsCounter.GetSample(i);
+                float h = Mathf.Max(2f, 18f * fps / peak);
+                float x = rect.xMax - 86f - (count - i) * 4f;
+                Color color = DebuggerStyles.GetFpsColor(fps);
+                color.a = Mathf.Lerp(0.36f, 1f, (float)(i - first + 1) / (count - first));
+                DebuggerStyles.DrawRect(new Rect(x, rect.center.y + 9f - h, 3, h), color, 1f);
+            }
+
+            Color previous = GUI.contentColor;
+            GUI.contentColor = DebuggerStyles.GetFpsColor(m_fpsCounter.CurrentFps);
+            GUI.Label(new Rect(rect.xMax - 84, rect.y, 55, rect.height), m_fpsCounter.DisplayValue, DebuggerStyles.FpsStyle);
+            GUI.contentColor = previous;
+            GUI.Label(new Rect(rect.xMax - 24, rect.y + 2, 26, rect.height), "FPS", DebuggerStyles.CaptionStyle);
         }
 
         public void GetRecentLogs(List<LogNode> results)
@@ -297,120 +447,139 @@ namespace DGame
             m_consoleWindow.GetRecentLogs(results, count);
         }
 
-        private void DrawDebuggerWindowGroup(IDebuggerWindowGroup debuggerWindowGroup)
+        private void DrawDebuggerWindowGroup(IDebuggerWindowGroup group)
         {
-            if (debuggerWindowGroup == null)
+            string[] names = group.GetDebuggerWindowNames();
+            if (names == null || names.Length == 0)
             {
                 return;
             }
 
-            List<string> names = new List<string>();
-            string[] debuggerWindowNames = debuggerWindowGroup.GetDebuggerWindowNames();
-
-            for (int i = 0; i < debuggerWindowNames.Length; i++)
+            bool root = group == m_debuggerModule.DebuggerWindowRoot;
+            if (group.SelectedIndex < 0 || group.SelectedIndex >= names.Length)
             {
-                names.Add(Utility.StringUtil.Format("<b>{0}</b>", debuggerWindowNames[i]));
+                group.SelectedIndex = 0;
+                group.SelectedWindow?.OnEnter();
             }
 
-            bool isRoot = debuggerWindowGroup == m_debuggerModule.DebuggerWindowRoot;
-            if (isRoot)
+            if (root || names.Length > 1)
             {
-                names.Add("<b>Close</b>");
+                SelectTab(group, DrawTabs(names, group.SelectedIndex, root));
+                GUILayout.Space(root ? 12f : 6f);
             }
 
-            // 绘制选项卡
-            GUILayout.BeginVertical();
+            if (group.SelectedWindow is IDebuggerWindowGroup child)
             {
-                int toolbarIndex = 0;
-                int itemsPerRow = names.Count > 6 ? 5 : names.Count;
-                int rowCount = Mathf.CeilToInt((float)names.Count / itemsPerRow);
-
-                toolbarIndex = GUILayout.SelectionGrid(
-                    debuggerWindowGroup.SelectedIndex,
-                    names.ToArray(),
-                    itemsPerRow,
-                    DebuggerStyles.ToolbarButtonStyle,
-                    GUILayout.Height(DebuggerStyles.TabHeight * rowCount)
-                );
-
-                if (toolbarIndex >= debuggerWindowGroup.DebuggerWindowCount)
-                {
-                    ShowFullWindow = false;
-                    GUILayout.EndVertical();
-                    return;
-                }
-
-                if (debuggerWindowGroup.SelectedWindow == null)
-                {
-                    GUILayout.EndVertical();
-                    return;
-                }
-
-                if (debuggerWindowGroup.SelectedIndex != toolbarIndex)
-                {
-                    debuggerWindowGroup.SelectedWindow?.OnExit();
-                    debuggerWindowGroup.SelectedIndex = toolbarIndex;
-                    debuggerWindowGroup.SelectedWindow?.OnEnter();
-                }
-
-                // 绘制分隔线
-                GUILayout.Space(4);
-
-                // 绘制子窗口组或窗口内容
-                if (debuggerWindowGroup.SelectedWindow is IDebuggerWindowGroup subDebuggerWindowGroup)
-                {
-                    DrawDebuggerWindowGroup(subDebuggerWindowGroup);
-                }
-
-                debuggerWindowGroup.SelectedWindow?.OnDraw();
+                DrawDebuggerWindowGroup(child);
             }
-            GUILayout.EndVertical();
+            else
+            {
+                group.SelectedWindow?.OnDraw();
+            }
+        }
+
+        private int DrawTabs(string[] names, int selected, bool root)
+        {
+            float available = m_drawRect.width - DebuggerStyles.Inset * 2f;
+            GUIStyle style = root ? DebuggerStyles.TabStyle : DebuggerStyles.ToolbarButtonStyle;
+            if (names.Length > m_tabWidths.Length)
+            {
+                m_tabWidths = new float[names.Length];
+            }
+
+            // 按实际字宽排版，较长的 GameObject Pool 和 ScriptableObject 不再挤进等宽格。
+            for (int i = 0; i < names.Length; i++)
+            {
+                m_tabContent.text = names[i];
+                m_tabWidths[i] = root ? 92f : Mathf.Ceil(style.CalcSize(m_tabContent).x) + 6f;
+            }
+
+            float height = root ? 40f : 32f;
+            int first = 0;
+            while (first < names.Length)
+            {
+                int end = first + 1;
+                float rowWidth = m_tabWidths[first];
+                while (end < names.Length && rowWidth + m_tabWidths[end] <= available)
+                {
+                    rowWidth += m_tabWidths[end++];
+                }
+
+                Rect area = GUILayoutUtility.GetRect(1, height, GUILayout.ExpandWidth(true));
+                float extra = (available - rowWidth) / (end - first);
+                float x = area.x;
+                for (int i = first; i < end; i++)
+                {
+                    float width = m_tabWidths[i] + extra;
+                    Rect cell = new Rect(x, area.y, width, height);
+                    x += width;
+                    if (DrawTab(cell, names[i], i == selected, style, root))
+                    {
+                        selected = i;
+                    }
+                }
+                first = end;
+            }
+            return selected;
+        }
+
+        private bool DrawTab(Rect cell, string title, bool selected, GUIStyle style, bool root)
+        {
+            if (root)
+            {
+                if (title == "Other" && m_debuggerModule.GetDebuggerWindow(title) is IDebuggerWindowGroup other
+                    && other.DebuggerWindowCount == 1 && other.GetDebuggerWindowNames()[0] == "Settings")
+                {
+                    title = "Settings";
+                }
+                DebuggerStyles.DrawRect(new Rect(cell.x, cell.yMax - 1f, cell.width, 1f), DebuggerStyles.BorderColor);
+                if (selected)
+                {
+                    DebuggerStyles.DrawRect(new Rect(cell.x, cell.yMax - 2, cell.width, 2), DebuggerStyles.PrimaryColor, 1);
+                }
+            }
+            else
+            {
+                cell = new Rect(cell.x + 1, cell.y + 1, cell.width - 2, cell.height - 2);
+            }
+            return GUI.Toggle(cell, selected, title, style);
         }
 
         private void DrawWindow(int windowID)
         {
-            // 外层边距（用于拖动）
-            GUILayout.BeginHorizontal();
+            Rect header = GUILayoutUtility.GetRect(1, 36, GUILayout.ExpandWidth(true));
+            DrawBrand(header);
+            float fpsWidth = Mathf.Min(180f, header.width - 242f);
+            DrawFps(new Rect(header.xMax - fpsWidth - 46, header.y, fpsWidth, header.height));
+
+            Rect minimize = new Rect(header.xMax - 30, header.y + 3, 30, 30);
+            if (GUI.Button(minimize, GUIContent.none, DebuggerStyles.ButtonStyle))
             {
-                GUILayout.Space(DragMargin); // 左边距
-
-                GUILayout.BeginVertical();
-                {
-                    GUILayout.Space(DragMargin); // 上边距
-
-                    // 窗口标题栏
-                    GUILayout.BeginHorizontal(DebuggerStyles.HeaderBoxStyle);
-                    {
-                        GUILayout.Label("<b>DEBUGGER</b>", DebuggerStyles.TitleStyle);
-                        GUILayout.FlexibleSpace();
-
-                        // 显示FPS
-                        Color32 fpsColor = DebuggerStyles.GetFpsColor(m_fpsCounter.CurrentFps);
-                        string fpsText = DebuggerStyles.ColorBoldText($"FPS: {m_fpsCounter.CurrentFps:F1}", fpsColor);
-                        GUILayout.Label(fpsText, DebuggerStyles.RichLabelStyle, GUILayout.Width(100f));
-                    }
-                    GUILayout.EndHorizontal();
-
-                    GUILayout.Space(4);
-                    DrawDebuggerWindowGroup(m_debuggerModule.DebuggerWindowRoot);
-
-                    GUILayout.Space(DragMargin); // 下边距
-                }
-                GUILayout.EndVertical();
-
-                GUILayout.Space(DragMargin); // 右边距
+                ShowFullWindow = false;
             }
-            GUILayout.EndHorizontal();
+            DebuggerStyles.DrawRect(new Rect(minimize.x + 9, minimize.y + 14, 12, 2), DebuggerStyles.TextColor, 1);
 
-            // 绘制悬停提示
-            DebuggerStyles.DrawTooltip();
+            GUILayout.Space(4);
+            DrawDebuggerWindowGroup(m_debuggerModule.DebuggerWindowRoot);
+            DebuggerStyles.DrawTooltip(m_drawRect);
+            GUI.DragWindow(new Rect(0, 0, m_drawRect.width, header.yMax + 4));
+        }
 
-            // 拖动放在最后，让按钮等控件优先处理点击事件
-            GUI.DragWindow(m_dragRect);
+        private static void DrawBrand(Rect header)
+        {
+            Rect mark = new Rect(header.x, header.center.y - 14, 28, 28);
+            DebuggerStyles.DrawRect(mark, DebuggerStyles.PrimaryColor, 8);
+            GUI.Label(mark, "<color=#0F141D><size=17>>_</size></color>", DebuggerStyles.BadgeStyle);
+            GUI.Label(new Rect(header.x + 38, header.y, 170, header.height), "DGame Debugger", DebuggerStyles.TitleStyle);
         }
 
         private void OnDestroy()
         {
+            if (m_instance == this)
+            {
+                DebuggerStyles.Dispose();
+                m_instance = null;
+            }
             Utility.PlayerPrefsUtil.Save();
         }
 

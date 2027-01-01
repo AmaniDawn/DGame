@@ -9,9 +9,23 @@ namespace DGame
             protected override void OnDrawScrollableWindow()
             {
                 DrawSectionTitle("Current Acceleration");
+#if ENABLE_INPUT_SYSTEM && !ENABLE_LEGACY_INPUT_MANAGER
+                var sensor = UnityEngine.InputSystem.Accelerometer.current;
+                if (sensor == null)
+                {
+                    DrawInfoMessage("No accelerometer available.");
+                    return;
+                }
+                if (!DrawSensorSwitch(sensor, "Accelerometer"))
+                {
+                    return;
+                }
+                Vector3 accel = sensor.acceleration.ReadValue();
+#else
+                Vector3 accel = Input.acceleration;
+#endif
                 BeginPanel();
                 {
-                    Vector3 accel = Input.acceleration;
                     DrawItem("Acceleration X", Utility.StringUtil.Format("{0:F4} g", accel.x), "X轴加速度");
                     DrawItem("Acceleration Y", Utility.StringUtil.Format("{0:F4} g", accel.y), "Y轴加速度");
                     DrawItem("Acceleration Z", Utility.StringUtil.Format("{0:F4} g", accel.z), "Z轴加速度");
@@ -19,6 +33,7 @@ namespace DGame
                 }
                 EndPanel();
 
+#if !ENABLE_INPUT_SYSTEM || ENABLE_LEGACY_INPUT_MANAGER
                 DrawSectionTitle("Acceleration Events");
                 BeginPanel();
                 {
@@ -71,6 +86,7 @@ namespace DGame
                     }
                 }
                 EndPanel();
+#endif
             }
         }
     }

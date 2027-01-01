@@ -19,6 +19,7 @@ public static class DGameUIGeneratorSettingsProvider
     private static ReorderableList m_reorderableList;
     private static ReorderableList m_uiGenTypeRecoedList;
     private static Vector2 m_scrollPosition;
+    private static string s_nodeName = string.Empty;
 
     private static SerializedProperty m_useBindComponentProperty;
     private static SerializedProperty m_usePathObjectPickerProperty;
@@ -30,36 +31,48 @@ public static class DGameUIGeneratorSettingsProvider
         return new SettingsProvider(settingsPath, SettingsScope.Project)
         {
             label = "[DGame] UI代码生成器",
-            activateHandler = (searchContext, rootElement)=>
+            activateHandler = (searchContext, rootElement) =>
             {
                 var uiScriptGeneratorSettings = UIScriptGeneratorSettings.Instance;
                 m_serializedObject = new SerializedObject(uiScriptGeneratorSettings);
                 m_useBindComponentProperty = m_serializedObject.FindProperty("useBindComponent");
                 m_usePathObjectPickerProperty = m_serializedObject.FindProperty("usePathObjectPicker");
             },
+            deactivateHandler = () =>
+            {
+                // ReorderableList 的回调引用本次激活的 SerializedObject，重开时必须一起换绑。
+                m_reorderableList = null;
+                m_uiGenTypeRecoedList = null;
+                m_serializedObject?.Dispose();
+                m_serializedObject = null;
+            },
             guiHandler = (searchContext) =>
             {
-                var uiScriptGeneratorSettings = UIScriptGeneratorSettings.Instance;
-                if (uiScriptGeneratorSettings == null)
+                using var page = DGameEditorGUI.Page();
+                var settings = UIScriptGeneratorSettings.Instance;
+                if (settings == null)
                 {
-                    EditorGUILayout.HelpBox("未找到UI代码生成器设置文件", MessageType.Error);
+                    DGameEditorGUI.Note("未找到 UI 代码生成器设置文件。", MessageType.Error);
                     return;
                 }
 
-                // 绘制标题区域
-                DrawHeader();
-
-                m_scrollPosition = EditorGUILayout.BeginScrollView(m_scrollPosition);
+                m_serializedObject.UpdateIfRequiredOrScript();
+                DGameEditorGUI.Header("UI 代码生成器",
+                    m_useBindComponentProperty.boolValue ? "组件绑定已启用" : "组件绑定已关闭");
+                using var scroll = new EditorGUILayout.ScrollViewScope(m_scrollPosition);
+                m_scrollPosition = scroll.scrollPosition;
+                DGameEditorGUI.Foldout(DrawBasicSettings, "基础设置", ref m_showBasicSettings);
+                DGameEditorGUI.Foldout(DrawCodeSettings, "代码设置", ref m_showCodeSettings, settings.NameSpace);
+                if (m_useBindComponentProperty.boolValue)
                 {
-                    DrawBasicSettings(m_serializedObject);
-                    DrawCodeSettings(m_serializedObject);
-                    DrawUIGenTypesSettings(m_serializedObject);
-                    DrawRuleSettings(m_serializedObject);
-                    DrawStatistics(m_serializedObject);
+                    DGameEditorGUI.Foldout(() => DrawUIGenTypesReorderableList(m_serializedObject),
+                        "UI 类型", ref m_showuiGenTypeList, $"{settings.UIGenTypes?.Count ?? 0} 项");
                 }
-                EditorGUILayout.EndScrollView();
 
-                // DrawActionButtons(serializedObject);
+                DGameEditorGUI.Foldout(() => DrawRuleSettings(settings.ScriptGenerateRulers),
+                    "生成规则", ref m_showRuleSettings, $"{settings.ScriptGenerateRulers?.Count ?? 0} 条");
+                m_serializedObject.ApplyModifiedProperties();
+                DrawStatistics(settings);
             },
             keywords = new HashSet<string>(new[] {
                 "DGame", "Settings", "UI", "Generator", "代码生成",
@@ -68,315 +81,149 @@ public static class DGameUIGeneratorSettingsProvider
         };
     }
 
-    private static void DrawHeader()
+    private static void DrawBasicSettings()
     {
-        GUILayout.Space(10);
-
-        EditorGUILayout.BeginHorizontal();
-        GUILayout.FlexibleSpace();
-
-        var titleStyle = new GUIStyle(EditorStyles.largeLabel)
+        var uiRootProperty = m_serializedObject.FindProperty("uiRoot");
+        EditorGUILayout.PropertyField(uiRootProperty, new GUIContent("UI 根预制体", "创建 UIRoot 时使用的预制体"));
+        if (uiRootProperty.objectReferenceValue == null)
         {
-            fontSize = 18,
-            fontStyle = FontStyle.Bold,
-            alignment = TextAnchor.MiddleCenter
-        };
-
-        EditorGUILayout.LabelField(new GUIContent("DGame UI代码生成器", "UI Script Generator Configuration"),
-            titleStyle, GUILayout.Height(30));
-
-        GUILayout.FlexibleSpace();
-        EditorGUILayout.EndHorizontal();
-
-        // 副标题
-        var subtitleStyle = new GUIStyle(EditorStyles.miniLabel)
-        {
-            alignment = TextAnchor.MiddleCenter,
-            normal = { textColor = new Color(0.6f, 0.6f, 0.6f, 1f) }
-        };
-
-        EditorGUILayout.LabelField("自动化UI脚本生成和组件绑定配置", subtitleStyle);
-
-        GUILayout.Space(10);
-        EditorGUILayout.LabelField("", GUI.skin.horizontalSlider);
-        GUILayout.Space(10);
-    }
-
-    private static void DrawBasicSettings(SerializedObject serializedObject)
-    {
-        m_showBasicSettings = EditorGUILayout.BeginFoldoutHeaderGroup(m_showBasicSettings,
-            new GUIContent("基础设置", "UI根路径和基本配置"));
-
-        if (m_showBasicSettings)
-        {
-            EditorGUILayout.BeginVertical("HelpBox");
-            {
-                // UI根路径
-                EditorGUILayout.LabelField("UI根路径设置", EditorStyles.boldLabel);
-                var uiRootProperty = serializedObject.FindProperty("uiRoot");
-                EditorGUILayout.PropertyField(uiRootProperty,
-                    new GUIContent("UI根目录", "UI预制体所在的根目录路径"));
-
-                EditorGUILayout.Space(5);
-
-                // 组件绑定设置
-                EditorGUILayout.LabelField("组件绑定设置", EditorStyles.boldLabel);
-                // var useBindComponentProperty = serializedObject.FindProperty("useBindComponent");
-                EditorGUILayout.PropertyField(m_useBindComponentProperty,
-                    new GUIContent("启用组件绑定", "是否自动生成组件绑定代码"));
-
-                EditorGUILayout.Space(3);
-
-                if (m_usePathObjectPickerProperty != null)
-                {
-                    using (new EditorGUI.DisabledScope(!m_useBindComponentProperty.boolValue))
-                    {
-                        EditorGUILayout.PropertyField(m_usePathObjectPickerProperty,
-                            new GUIContent("拖曳选择路径", "勾选后，代码生成路径改为可拖曳的项目内文件夹"));
-                    }
-                }
-
-                if (m_useBindComponentProperty.boolValue)
-                {
-                    EditorGUILayout.HelpBox("已启用自动组件绑定功能", MessageType.Info);
-                }
-                else
-                {
-                    EditorGUILayout.HelpBox("组件绑定功能已禁用", MessageType.Warning);
-                }
-            }
-            EditorGUILayout.EndVertical();
+            DGameEditorGUI.Note("创建 UIRoot 前需要指定根预制体。", MessageType.Warning);
         }
-        EditorGUILayout.EndFoldoutHeaderGroup();
-        GUILayout.Space(8);
-    }
 
-    private static void DrawCodeSettings(SerializedObject serializedObject)
-    {
-        m_showCodeSettings = EditorGUILayout.BeginFoldoutHeaderGroup(m_showCodeSettings,
-            new GUIContent("代码设置", "代码生成路径和命名规范"));
-        if (m_showCodeSettings)
+        EditorGUILayout.PropertyField(m_useBindComponentProperty,
+            new GUIContent("启用组件绑定", "是否自动生成组件绑定代码"));
+        if (m_usePathObjectPickerProperty != null)
         {
-            EditorGUILayout.BeginVertical("HelpBox");
+            using (new EditorGUI.DisabledScope(!m_useBindComponentProperty.boolValue))
             {
-                // var useBindComponentProperty = serializedObject.FindProperty("useBindComponent");
-
-                if (m_useBindComponentProperty.boolValue)
-                {
-                    // 代码生成路径
-                    EditorGUILayout.LabelField("自动代码生成路径", EditorStyles.boldLabel);
-                    bool useObjectPicker = m_usePathObjectPickerProperty != null && m_usePathObjectPickerProperty.boolValue;
-
-                    var genCodePathProperty = serializedObject.FindProperty("genCodePath");
-                    genCodePathProperty.stringValue = useObjectPicker
-                        ? DrawAssetFolderField("组件代码文件生成路径", "组件代码将生成到此目录", genCodePathProperty.stringValue)
-                        : DrawEnhancedFolderField("组件代码文件生成路径", "组件代码将生成到此目录", genCodePathProperty.stringValue);
-
-                    var impCodePathProperty = serializedObject.FindProperty("impCodePath");
-                    impCodePathProperty.stringValue = useObjectPicker
-                        ? DrawAssetFolderField("实现类代码文件生成路径", "实现类代码将生成到此目录", impCodePathProperty.stringValue)
-                        : DrawEnhancedFolderField("实现类代码文件生成路径", "实现类代码将生成到此目录", impCodePathProperty.stringValue);
-
-                    EditorGUILayout.Space(10);
-                }
-
-                EditorGUILayout.Space(5);
-
-                // 命名空间和代码风格
-                EditorGUILayout.LabelField("代码结构设置", EditorStyles.boldLabel);
-
-                var nameSpaceProperty = serializedObject.FindProperty("nameSpace");
-                EditorGUILayout.PropertyField(nameSpaceProperty,
-                    new GUIContent("命名空间", "生成代码的命名空间"));
-
-                var widgetNameProperty = serializedObject.FindProperty("widgetName");
-                EditorGUILayout.PropertyField(widgetNameProperty,
-                    new GUIContent("Widget基类名", "UI组件的基类名称"));
-
-                var codeStyleProperty = serializedObject.FindProperty("codeStyle");
-                EditorGUILayout.PropertyField(codeStyleProperty,
-                    new GUIContent("代码风格", "生成的代码风格模板"));
-
-                EditorGUILayout.Space(3);
-                EditorGUILayout.HelpBox("配置代码的命名空间和基础结构", MessageType.Info);
+                EditorGUILayout.PropertyField(m_usePathObjectPickerProperty,
+                    new GUIContent("拖曳选择路径", "勾选后，代码生成路径改为可拖曳的项目内文件夹"));
             }
-            EditorGUILayout.EndVertical();
         }
-        EditorGUILayout.EndFoldoutHeaderGroup();
-        GUILayout.Space(8);
     }
 
-    private static void DrawUIGenTypesSettings(SerializedObject serializedObject)
+    private static void DrawCodeSettings()
     {
         if (m_useBindComponentProperty.boolValue)
         {
-            m_showuiGenTypeList = EditorGUILayout.BeginFoldoutHeaderGroup(m_showuiGenTypeList,
-                new GUIContent("UI类型"));
+            bool useObjectPicker = m_usePathObjectPickerProperty != null && m_usePathObjectPickerProperty.boolValue;
+            var genCodePathProperty = m_serializedObject.FindProperty("genCodePath");
+            genCodePathProperty.stringValue = useObjectPicker
+                ? DrawAssetFolderField("组件代码目录", "组件代码将生成到此目录", genCodePathProperty.stringValue)
+                : DrawEnhancedFolderField("组件代码目录", "组件代码将生成到此目录", genCodePathProperty.stringValue);
 
-            if (m_showuiGenTypeList)
+            var impCodePathProperty = m_serializedObject.FindProperty("impCodePath");
+            impCodePathProperty.stringValue = useObjectPicker
+                ? DrawAssetFolderField("实现类目录", "实现类代码将生成到此目录", impCodePathProperty.stringValue)
+                : DrawEnhancedFolderField("实现类目录", "实现类代码将生成到此目录", impCodePathProperty.stringValue);
+            EditorGUILayout.Space(4);
+        }
+
+        EditorGUILayout.PropertyField(m_serializedObject.FindProperty("nameSpace"),
+            new GUIContent("命名空间", "生成代码的命名空间"));
+        EditorGUILayout.PropertyField(m_serializedObject.FindProperty("widgetName"),
+            new GUIContent("Widget 标记", "与代码风格前缀组合，匹配的节点作为独立 Widget 处理"));
+        EditorGUILayout.PropertyField(m_serializedObject.FindProperty("codeStyle"),
+            new GUIContent("代码风格", "生成的代码风格模板"));
+    }
+
+    private static void DrawRuleSettings(List<UIScriptGenerateRuler> rules)
+    {
+        bool previousChanged = GUI.changed;
+        s_nodeName = DGameEditorGUI.Search(s_nodeName, "输入节点名预览匹配结果，如 m_btnClose");
+        GUI.changed = previousChanged;
+        if (rules == null || rules.Count == 0)
+        {
+            DGameEditorGUI.Note("生成规则为空，无法生成 UI 脚本。", MessageType.Warning);
+        }
+        else
+        {
+            if (!string.IsNullOrEmpty(s_nodeName))
             {
-                EditorGUILayout.BeginVertical("HelpBox");
+                int index = rules.FindIndex(rule => s_nodeName.StartsWith(rule.uiElementRegex ?? string.Empty));
+                if (index >= 0)
                 {
-                    // 规则说明
-                    EditorGUILayout.HelpBox(
-                        "• 非泛型: public class TestWindow : UIWindow\n" +
-                        "• 泛型: public class TestEventItem : UIEventItem<TestEventItem>\n" +
-                        "• 双泛型: public class TestLoopListWidget : UILoopListWidget<TestEventItem, TestConfig>",
-                        MessageType.Info);
-
-                    EditorGUILayout.Space(5);
-
-                    DrawUIGenTypesReorderableList(serializedObject);
-
-                    EditorGUILayout.Space(3);
+                    var match = rules[index];
+                    DGameEditorGUI.KeyValue("首条匹配", $"#{index + 1}  {match.uiElementRegex} → {match.componentName}");
                 }
-                EditorGUILayout.EndVertical();
+                else
+                {
+                    DGameEditorGUI.Note("没有匹配的节点前缀。", MessageType.Warning);
+                }
             }
-            EditorGUILayout.EndFoldoutHeaderGroup();
-            GUILayout.Space(8);
+
+            DrawRuleWarning(rules);
+        }
+
+        DrawEnhancedReorderableList(m_serializedObject);
+    }
+
+    // 与 GenerationRules.TryMatchRule 一样，按列表顺序取首个匹配的前缀。
+    private static void DrawRuleWarning(List<UIScriptGenerateRuler> rules)
+    {
+        for (int i = 0; i < rules.Count; i++)
+        {
+            string prefix = rules[i].uiElementRegex;
+            if (string.IsNullOrEmpty(prefix))
+            {
+                DGameEditorGUI.Note($"第 {i + 1} 条前缀为空，会匹配所有剩余节点。", MessageType.Warning);
+                return;
+            }
+
+            for (int j = 0; j < i; j++)
+            {
+                string earlier = rules[j].uiElementRegex;
+                if (prefix.StartsWith(earlier))
+                {
+                    DGameEditorGUI.Note(prefix == earlier
+                        ? $"第 {i + 1} 条与第 {j + 1} 条的前缀「{prefix}」重复。"
+                        : $"第 {i + 1} 条「{prefix}」会先匹配第 {j + 1} 条「{earlier}」，请将长前缀移到前面。",
+                        MessageType.Warning);
+                    return;
+                }
+            }
         }
     }
 
-    private static void DrawRuleSettings(SerializedObject serializedObject)
+    private static void DrawStatistics(UIScriptGeneratorSettings settings)
     {
-        m_showRuleSettings = EditorGUILayout.BeginFoldoutHeaderGroup(m_showRuleSettings,
-            new GUIContent("生成规则", "UI元素到代码的映射规则"));
-
-        if (m_showRuleSettings)
-        {
-            EditorGUILayout.BeginVertical("HelpBox");
-            {
-                EditorGUILayout.LabelField("脚本生成规则配置", EditorStyles.boldLabel);
-                EditorGUILayout.HelpBox("配置UI元素名称与组件类型的映射规则", MessageType.Info);
-
-                EditorGUILayout.Space(5);
-
-                DrawEnhancedReorderableList(serializedObject);
-
-                EditorGUILayout.Space(3);
-
-                // 规则说明
-                EditorGUILayout.HelpBox(
-                    // "规则匹配优先级: 从上到下依次匹配\n" +
-                    "• 命名前缀: UI元素名称前缀\n" +
-                    "• 组件类型: 生成的组件类型\n" +
-                    "• 是否Widget: 标记是否为独立Widget组件",
-                    MessageType.Info);
-            }
-            EditorGUILayout.EndVertical();
-        }
-        EditorGUILayout.EndFoldoutHeaderGroup();
-        GUILayout.Space(8);
-    }
-
-    private static void DrawStatistics(SerializedObject serializedObject)
-    {
-        EditorGUILayout.BeginVertical("Box");
-        {
-            EditorGUILayout.LabelField("配置概览", EditorStyles.boldLabel);
-
-            var uiScriptGeneratorSettings = serializedObject.targetObject as UIScriptGeneratorSettings;
-            if (uiScriptGeneratorSettings != null)
-            {
-                EditorGUILayout.BeginHorizontal();
-                {
-                    EditorGUILayout.LabelField("UI根路径:", GUILayout.Width(80));
-
-                    string tips = "未设置";
-                    if (uiScriptGeneratorSettings.UIRoot != null)
-                    {
-                        tips = AssetDatabase.GetAssetPath(uiScriptGeneratorSettings.UIRoot).Replace("\\", "/");
-                    }
-                    EditorGUILayout.LabelField(tips, EditorStyles.miniLabel);
-                }
-                EditorGUILayout.EndHorizontal();
-
-                EditorGUILayout.BeginHorizontal();
-                {
-                    EditorGUILayout.LabelField("组件绑定:", GUILayout.Width(80));
-                    string bindStatus = uiScriptGeneratorSettings.UseBindComponent ? "启用" : "禁用";
-                    EditorGUILayout.LabelField(bindStatus, EditorStyles.miniLabel);
-                }
-                EditorGUILayout.EndHorizontal();
-
-                EditorGUILayout.BeginHorizontal();
-                {
-                    EditorGUILayout.LabelField("命名空间:", GUILayout.Width(80));
-                    EditorGUILayout.LabelField(uiScriptGeneratorSettings.NameSpace ?? "未设置", EditorStyles.miniLabel);
-                }
-                EditorGUILayout.EndHorizontal();
-
-                EditorGUILayout.BeginHorizontal();
-                {
-                    EditorGUILayout.LabelField("生成规则:", GUILayout.Width(80));
-                    int ruleCount = uiScriptGeneratorSettings.ScriptGenerateRulers?.Count ?? 0;
-                    EditorGUILayout.LabelField($"{ruleCount} 条", EditorStyles.miniLabel);
-                }
-                EditorGUILayout.EndHorizontal();
-
-                EditorGUILayout.BeginHorizontal();
-                {
-                    EditorGUILayout.LabelField("组件代码路径:", GUILayout.Width(80));
-                    string genCodePath = string.IsNullOrEmpty(uiScriptGeneratorSettings.GenCodePath) ?
-                        "未设置" : uiScriptGeneratorSettings.GenCodePath;
-                    EditorGUILayout.LabelField(genCodePath, EditorStyles.miniLabel);
-
-                }
-                EditorGUILayout.EndHorizontal();
-
-                EditorGUILayout.BeginHorizontal();
-                {
-                    EditorGUILayout.LabelField("实现类代码路径:", GUILayout.Width(80));
-                    string impCodePath = string.IsNullOrEmpty(uiScriptGeneratorSettings.ImpCodePath) ?
-                        "未设置" : uiScriptGeneratorSettings.ImpCodePath;
-                    EditorGUILayout.LabelField(impCodePath, EditorStyles.miniLabel);
-
-                }
-                EditorGUILayout.EndHorizontal();
-            }
-        }
-        EditorGUILayout.EndVertical();
+        using var panel = DGameEditorGUI.Panel("配置概览");
+        string root = settings.UIRoot == null ? string.Empty : AssetDatabase.GetAssetPath(settings.UIRoot).Replace('\\', '/');
+        string prefix = UIScriptGeneratorSettings.GetPrefixNameByCodeStyle(settings.CodeStyle);
+        DGameEditorGUI.Metrics(("组件绑定", settings.UseBindComponent ? "启用" : "禁用"),
+            ("生成规则", $"{settings.ScriptGenerateRulers?.Count ?? 0} 条"), ("Widget 前缀", prefix + settings.WidgetName));
+        DGameEditorGUI.KeyValue("命名空间", settings.NameSpace);
+        DGameEditorGUI.KeyValue("UI 根预制体", root, true);
+        DGameEditorGUI.KeyValue("组件代码目录", settings.GenCodePath, true);
+        DGameEditorGUI.KeyValue("实现类目录", settings.ImpCodePath, true);
     }
 
     private static string DrawEnhancedFolderField(string label, string tooltip, string path)
     {
-        EditorGUILayout.BeginVertical();
+        GUILayout.Label(new GUIContent(label, tooltip), DGameEditorGUI.MutedLabel);
+        using (new EditorGUILayout.HorizontalScope())
         {
-            EditorGUILayout.BeginHorizontal();
+            path = EditorGUILayout.TextField(path, GUILayout.ExpandWidth(true));
+            var buttonGUIContent = new GUIContent("选择", EditorGUIUtility.IconContent("Folder Icon").image);
+            if (GUILayout.Button(buttonGUIContent, DGameEditorGUI.Button,
+                    GUILayout.Width(66f), GUILayout.Height(EditorGUIUtility.singleLineHeight)))
             {
-                // 标签
-                EditorGUILayout.LabelField(new GUIContent(label, tooltip), GUILayout.Width(140));
-
-                // 路径字段
-                path = EditorGUILayout.TextField(path, GUILayout.ExpandWidth(true));
-                var buttonGUIContent = new GUIContent("选择", EditorGUIUtility.IconContent("Folder Icon").image);
-                // 选择按钮
-                if (GUILayout.Button(buttonGUIContent, GUILayout.Width(60), GUILayout.Height(18)))
+                string newPath = EditorUtility.OpenFolderPanel(label, Application.dataPath, string.Empty);
+                if (!string.IsNullOrEmpty(newPath))
                 {
-                    string newPath = EditorUtility.OpenFolderPanel(label, Application.dataPath, string.Empty);
-                    if (string.IsNullOrEmpty(newPath))
+                    if (newPath.StartsWith(Application.dataPath))
                     {
-                        return path;
+                        newPath = newPath.Replace(Application.dataPath, "Assets");
                     }
-                    else
-                    {
-                        if (newPath.StartsWith(Application.dataPath))
-                        {
-                            newPath = newPath.Replace(Application.dataPath, "Assets");
-                        }
-                        path = newPath;
-                    }
+                    path = newPath;
                 }
             }
-            EditorGUILayout.EndHorizontal();
-
-            // 路径验证
-            if (string.IsNullOrEmpty(path))
-            {
-                EditorGUILayout.HelpBox("路径不能为空", MessageType.Warning);
-            }
         }
-        EditorGUILayout.EndVertical();
+
+        if (string.IsNullOrEmpty(path))
+        {
+            DGameEditorGUI.Note($"{label}为空。", MessageType.Warning);
+        }
 
         return path;
     }
@@ -410,10 +257,55 @@ public static class DGameUIGeneratorSettingsProvider
 
         if (string.IsNullOrEmpty(path))
         {
-            EditorGUILayout.HelpBox("路径不能为空", MessageType.Warning);
+            DGameEditorGUI.Note($"{label}为空。", MessageType.Warning);
         }
 
         return path;
+    }
+
+    private static (Rect preview, Rect name, Rect option, Rect flag) GetColumns(Rect rect, bool types, bool header)
+    {
+        if (header)
+        {
+            rect.xMin += 14f; // 表头不带拖动手柄
+        }
+        else
+        {
+            rect.y += 2f;
+            rect.height = EditorGUIUtility.singleLineHeight;
+        }
+
+        const float gap = 4f;
+        float previewWidth = rect.width < 420f ? 28f : rect.width * (types ? 0.42f : 0.30f);
+        var preview = new Rect(rect.x, rect.y, previewWidth, rect.height);
+        var flag = new Rect(rect.xMax - 52f, rect.y, 52f, rect.height);
+        float remaining = flag.x - preview.xMax - 3 * gap;
+        float optionWidth = types ? 42f : remaining * 0.56f;
+        var option = new Rect(flag.x - gap - optionWidth, rect.y, optionWidth, rect.height);
+        var name = new Rect(preview.xMax + gap, rect.y, remaining - optionWidth, rect.height);
+        return (preview, name, option, flag);
+    }
+
+    private static void DrawListHeader(Rect rect, bool types)
+    {
+        var (preview, name, option, flag) = GetColumns(rect, types, true);
+        GUI.Label(preview, preview.width < 30f ? "#" : types ? "继承示例" : "规则名称", DGameEditorGUI.MutedLabel);
+        GUI.Label(name, types ? "UI 基类名" : "节点前缀", DGameEditorGUI.MutedLabel);
+        GUI.Label(option, types ? "泛型" : "组件类型", DGameEditorGUI.MutedLabel);
+        GUI.Label(flag, types ? "双泛型" : "Widget", DGameEditorGUI.MutedLabel);
+    }
+
+    private static void DrawPreview(Rect rect, int index, string text)
+    {
+        string label = rect.width < 30f ? $"{index + 1}" : $"{index + 1}  {text}";
+        if (rect.width < 30f)
+        {
+            GUI.Label(rect, new GUIContent(label, text), DGameEditorGUI.MutedLabel);
+        }
+        else
+        {
+            DGameEditorGUI.Caption(rect, label, DGameEditorGUI.MutedLabel);
+        }
     }
 
     private static void DrawEnhancedReorderableList(SerializedObject serializedObject)
@@ -425,46 +317,18 @@ public static class DGameUIGeneratorSettingsProvider
         {
             m_reorderableList = new ReorderableList(serializedObject, ruleListProperty, true, true, true, true)
             {
-                drawHeaderCallback = (Rect rect) =>
-                {
-                    float padding = 5f;
-                    float columnWidth = (rect.width - padding * 3) / 4f;
-
-                    GUI.Label(new Rect(rect.x, rect.y, columnWidth, rect.height), "规则名称", EditorStyles.boldLabel);
-                    GUI.Label(new Rect(rect.x + columnWidth + padding + 20, rect.y, columnWidth, rect.height), "UI元素名称前缀", EditorStyles.boldLabel);
-                    GUI.Label(new Rect(rect.x + (columnWidth + padding) * 2 + 20, rect.y, columnWidth, rect.height), "组件类型", EditorStyles.boldLabel);
-                    GUI.Label(new Rect(rect.x + (columnWidth + padding) * 3, rect.y, columnWidth, rect.height), "是否Widget", EditorStyles.boldLabel);
-                },
-
+                drawHeaderCallback = rect => DrawListHeader(rect, false),
                 drawElementCallback = (Rect rect, int index, bool isActive, bool isFocused) =>
                 {
                     EditorGUI.BeginChangeCheck();
                     SerializedProperty element = ruleListProperty.GetArrayElementAtIndex(index);
-                    rect.y += 2;
+                    var (preview, name, option, flag) = GetColumns(rect, false, false);
+                    SerializedProperty prefix = element.FindPropertyRelative("uiElementRegex");
+                    DrawPreview(preview, index, GetRuleDisplayName(prefix.stringValue));
+                    EditorGUI.PropertyField(name, prefix, GUIContent.none);
+                    EditorGUI.PropertyField(option, element.FindPropertyRelative("componentName"), GUIContent.none);
+                    EditorGUI.PropertyField(flag, element.FindPropertyRelative("isUIWidget"), GUIContent.none);
 
-                    float padding = 5f;
-                    float fieldHeight = EditorGUIUtility.singleLineHeight;
-                    float columnWidth = (rect.width - padding * 3) / 4f;
-
-                    // 规则名称（显示匹配示例）
-                    SerializedProperty regexProperty = element.FindPropertyRelative("uiElementRegex");
-                    string ruleName = GetRuleDisplayName(regexProperty.stringValue);
-                    Rect nameRect = new Rect(rect.x, rect.y, columnWidth, fieldHeight);
-                    EditorGUI.LabelField(nameRect, ruleName);
-
-                    // 正则表达式
-                    Rect regexRect = new Rect(rect.x + columnWidth + padding, rect.y, columnWidth, fieldHeight);
-                    EditorGUI.PropertyField(regexRect, regexProperty, GUIContent.none);
-
-                    // 组件类型
-                    Rect componentRect = new Rect(rect.x + (columnWidth + padding) * 2, rect.y, columnWidth, fieldHeight);
-                    SerializedProperty componentProperty = element.FindPropertyRelative("componentName");
-                    EditorGUI.PropertyField(componentRect, componentProperty, GUIContent.none);
-
-                    // 是否Widget
-                    Rect widgetRect = new Rect(rect.x + (columnWidth + padding) * 3 + 10, rect.y, columnWidth, fieldHeight);
-                    SerializedProperty widgetProperty = element.FindPropertyRelative("isUIWidget");
-                    EditorGUI.PropertyField(widgetRect, widgetProperty, GUIContent.none);
                     if (EditorGUI.EndChangeCheck())
                     {
                         serializedObject.ApplyModifiedProperties();
@@ -524,45 +388,20 @@ public static class DGameUIGeneratorSettingsProvider
         {
             m_uiGenTypeRecoedList = new ReorderableList(serializedObject, ruleListProperty, true, true, true, true)
             {
-                drawHeaderCallback = (Rect rect) =>
-                {
-                    float padding = 5f;
-                    float columnWidth = (rect.width - padding * 3) / 4f;
-
-                    GUI.Label(new Rect(rect.x, rect.y, columnWidth, rect.height), "UI类型名称", EditorStyles.boldLabel);
-                    GUI.Label(new Rect(rect.x + columnWidth + padding + 20, rect.y, columnWidth, rect.height), "自动生成的UI类继承的类名", EditorStyles.boldLabel);
-                    GUI.Label(new Rect(rect.x + (columnWidth + padding) * 2 + 80, rect.y, columnWidth, rect.height), "是否是泛型", EditorStyles.boldLabel);
-                    GUI.Label(new Rect(rect.x + (columnWidth + padding) * 3, rect.y, columnWidth, rect.height), "是否是双泛型", EditorStyles.boldLabel);
-                },
-
+                drawHeaderCallback = rect => DrawListHeader(rect, true),
                 drawElementCallback = (Rect rect, int index, bool isActive, bool isFocused) =>
                 {
                     EditorGUI.BeginChangeCheck();
                     SerializedProperty element = ruleListProperty.GetArrayElementAtIndex(index);
-                    rect.y += 2;
-
-                    float padding = 5f;
-                    float fieldHeight = EditorGUIUtility.singleLineHeight;
-                    float columnWidth = (rect.width - padding * 3) / 4f;
-
-                    // UI类型名称
-                    SerializedProperty regexProperty = element.FindPropertyRelative("uiTypeName");
-                    string ruleName = GetRuleDisplayName(regexProperty.stringValue);
-                    Rect nameRect = new Rect(rect.x, rect.y, columnWidth, fieldHeight);
-                    EditorGUI.LabelField(nameRect, ruleName);
-
-                    Rect regexRect = new Rect(rect.x + columnWidth + padding, rect.y, columnWidth, fieldHeight);
-                    EditorGUI.PropertyField(regexRect, regexProperty, GUIContent.none);
-
-                    // 是否Widget
-                    Rect widgetRect = new Rect(rect.x + (columnWidth + padding) * 2 + 100, rect.y, columnWidth, fieldHeight);
-                    SerializedProperty widgetProperty = element.FindPropertyRelative("isGeneric");
-                    EditorGUI.PropertyField(widgetRect, widgetProperty, GUIContent.none);
-
-                    // 是否双泛型
-                    Rect bothGenericRect = new Rect(rect.x + (columnWidth + padding) * 3 + 25, rect.y, columnWidth, fieldHeight);
-                    SerializedProperty bothGenericProperty = element.FindPropertyRelative("bothGeneric");
-                    EditorGUI.PropertyField(bothGenericRect, bothGenericProperty, GUIContent.none);
+                    var (preview, name, option, flag) = GetColumns(rect, true, false);
+                    SerializedProperty typeName = element.FindPropertyRelative("uiTypeName");
+                    SerializedProperty generic = element.FindPropertyRelative("isGeneric");
+                    SerializedProperty both = element.FindPropertyRelative("bothGeneric");
+                    string suffix = both.boolValue ? "<TItem, TData>" : generic.boolValue ? "<TSelf>" : string.Empty;
+                    DrawPreview(preview, index, typeName.stringValue + suffix);
+                    EditorGUI.PropertyField(name, typeName, GUIContent.none);
+                    EditorGUI.PropertyField(option, generic, GUIContent.none);
+                    EditorGUI.PropertyField(flag, both, GUIContent.none);
 
                     if (EditorGUI.EndChangeCheck())
                     {
@@ -618,13 +457,14 @@ public static class DGameUIGeneratorSettingsProvider
     {
         if (string.IsNullOrEmpty(regex)) return "新规则";
 
-        // 将常见的正则表达式转换为可读的名称
-        if (regex.Contains("Btn")) return "按钮规则";
-        if (regex.Contains("Text") || regex.Contains("Label")) return "文本规则";
-        if (regex.Contains("Img") || regex.Contains("Image")) return "图片规则";
-        if (regex.Contains("Slider")) return "滑动条规则";
-        if (regex.Contains("Toggle")) return "开关规则";
-        if (regex.Contains("Input")) return "输入框规则";
+        // 显示名称不参与生成器的前缀匹配。
+        bool Contains(string part) => regex.IndexOf(part, System.StringComparison.OrdinalIgnoreCase) >= 0;
+        if (Contains("Btn")) return "按钮规则";
+        if (Contains("Text") || Contains("Label")) return "文本规则";
+        if (Contains("Img") || Contains("Image")) return "图片规则";
+        if (Contains("Slider")) return "滑动条规则";
+        if (Contains("Toggle")) return "开关规则";
+        if (Contains("Input")) return "输入框规则";
 
         return regex.Length > 10 ? regex.Substring(0, 10) + "..." : regex;
     }

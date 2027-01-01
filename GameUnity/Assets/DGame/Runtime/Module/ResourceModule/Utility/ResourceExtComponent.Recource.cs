@@ -235,7 +235,7 @@ namespace DGame
         {
             var resources = m_resourceModule;
             var location = load.Location;
-            var lifetime = destroyCancellationToken;
+            var lifetime = this.GetCancellationTokenOnDestroy();
             T asset = null;
             try
             {

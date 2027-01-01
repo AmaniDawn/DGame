@@ -6,7 +6,7 @@ namespace DGame
     [System.Serializable]
     public struct AssetRefInfo
     {
-#if UNITY_6000_1_OR_NEWER
+#if UNITY_6000_2_OR_NEWER
         public readonly EntityId instanceID;
 #else
         public readonly int instanceID;
@@ -16,7 +16,7 @@ namespace DGame
         public AssetRefInfo(Object asset)
         {
             refAsset = asset;
-#if UNITY_6000_1_OR_NEWER
+#if UNITY_6000_2_OR_NEWER
             instanceID = refAsset.GetEntityId();
 #else
             instanceID = refAsset.GetInstanceID();

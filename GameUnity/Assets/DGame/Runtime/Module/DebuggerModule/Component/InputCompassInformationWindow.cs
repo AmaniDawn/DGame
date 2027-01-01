@@ -8,6 +8,25 @@ namespace DGame
         {
             protected override void OnDrawScrollableWindow()
             {
+#if ENABLE_INPUT_SYSTEM && !ENABLE_LEGACY_INPUT_MANAGER
+                // 真北与磁北朝向由手持设备的 Compass 服务提供，磁场传感器只给出原始向量。
+                if (!Application.isMobilePlatform)
+                {
+                    DrawSectionTitle("Raw Magnetic Field");
+                    var sensor = UnityEngine.InputSystem.MagneticFieldSensor.current;
+                    if (sensor == null)
+                    {
+                        DrawInfoMessage("No compass available.");
+                    }
+                    else if (DrawSensorSwitch(sensor, "Magnetic Field Sensor"))
+                    {
+                        BeginPanel();
+                        DrawMagneticField(sensor.magneticField.ReadValue());
+                        EndPanel();
+                    }
+                    return;
+                }
+#endif
                 DrawSectionTitle("Compass Control");
                 BeginPanel();
                 {
@@ -54,11 +73,7 @@ namespace DGame
                     BeginPanel();
                     {
                         ResetRowIndex();
-                        Vector3 rawVector = Input.compass.rawVector;
-                        DrawItem("Raw Vector X", Utility.StringUtil.Format("{0:F4} μT", rawVector.x), "磁场X分量");
-                        DrawItem("Raw Vector Y", Utility.StringUtil.Format("{0:F4} μT", rawVector.y), "磁场Y分量");
-                        DrawItem("Raw Vector Z", Utility.StringUtil.Format("{0:F4} μT", rawVector.z), "磁场Z分量");
-                        DrawItem("Magnitude", Utility.StringUtil.Format("{0:F4} μT", rawVector.magnitude), "磁场强度");
+                        DrawMagneticField(Input.compass.rawVector);
                         DrawItem("Timestamp", Input.compass.timestamp.ToString("F2"), "时间戳");
                     }
                     EndPanel();
@@ -72,6 +87,14 @@ namespace DGame
                     }
                     EndPanel();
                 }
+            }
+
+            private void DrawMagneticField(Vector3 rawVector)
+            {
+                DrawItem("Raw Vector X", Utility.StringUtil.Format("{0:F4} μT", rawVector.x), "磁场X分量");
+                DrawItem("Raw Vector Y", Utility.StringUtil.Format("{0:F4} μT", rawVector.y), "磁场Y分量");
+                DrawItem("Raw Vector Z", Utility.StringUtil.Format("{0:F4} μT", rawVector.z), "磁场Z分量");
+                DrawItem("Magnitude", Utility.StringUtil.Format("{0:F4} μT", rawVector.magnitude), "磁场强度");
             }
         }
     }

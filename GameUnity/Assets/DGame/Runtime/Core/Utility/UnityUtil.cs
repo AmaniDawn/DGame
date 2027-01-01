@@ -286,7 +286,9 @@ namespace DGame
 
             public static T FindObjectOfType<T>() where T : UnityEngine.Object
                 =>
-#if UNITY_6000_1_OR_NEWER
+#if UNITY_6000_4_OR_NEWER
+                UnityEngine.Object.FindAnyObjectByType<T>();
+#elif UNITY_2022_3_OR_NEWER
                 UnityEngine.Object.FindFirstObjectByType<T>();
 #else
                 UnityEngine.Object.FindObjectOfType<T>();
