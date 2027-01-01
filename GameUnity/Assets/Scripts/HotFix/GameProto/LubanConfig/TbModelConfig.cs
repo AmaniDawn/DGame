@@ -38,6 +38,7 @@ public partial class TbModelConfig
 
     private static TbModelConfig m_instance;
     public static TbModelConfig Instance => m_instance == null ? m_instance = ConfigSystem.Instance.Tables.TbModelConfig : m_instance;
+    public static void ResetCache() => m_instance = null;
     public static bool ContainsKey(int key) => Instance._dataMap.ContainsKey(key);
     public static bool TryGetValue(int key, out ModelConfig v) => Instance._dataMap.TryGetValue(key, out v);
     public static ModelConfig GetOrDefault(int key) => Instance._dataMap.TryGetValue(key, out var v) ? v : null;

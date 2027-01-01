@@ -16,10 +16,10 @@ namespace DGame
     internal sealed class AssetTreeView : TreeView
     {
         private const float K_ICON_WIDTH = 18f;
-        private const float K_ICON_HEIGHT = 20f;
+        private const float K_ICON_HEIGHT = 24f;
 
-        private readonly GUIStyle m_stateGuiStyle = new GUIStyle()
-            { richText = true, alignment = TextAnchor.MiddleCenter };
+        private readonly GUIStyle m_stateGuiStyle = new GUIStyle(EditorStyles.label)
+            { alignment = TextAnchor.MiddleCenter };
 
         public AssetViewItem assetRoot;
 
@@ -27,6 +27,7 @@ namespace DGame
         {
             // 设置行高
             rowHeight = K_ICON_HEIGHT;
+            multiColumnHeader.height = 26f;
             // 树形折叠箭头在第0列
             columnIndexForTreeFoldouts = 0;
             // 显示交替行背景色
@@ -41,18 +42,41 @@ namespace DGame
 
         protected override TreeViewItem BuildRoot() => assetRoot;
 
+        protected override bool DoesItemMatchSearch(TreeViewItem item, string search)
+        {
+            var data = (item as AssetViewItem)?.data;
+            return data != null && (data.name.Contains(search, StringComparison.OrdinalIgnoreCase)
+                                    || data.path.Contains(search, StringComparison.OrdinalIgnoreCase));
+        }
+
         protected override void DoubleClickedItem(int id)
         {
-            // 双击资源
-            AssetViewItem item = (AssetViewItem)FindItem(id, rootItem);
+            var item = FindItem(id, rootItem) as AssetViewItem;
+            if (string.IsNullOrEmpty(item?.data?.path))
+                return;
 
-            if (item != null)
-            {
-                Object assetObject = AssetDatabase.LoadAssetAtPath(item.data.path, typeof(Object));
-                EditorUtility.FocusProjectWindow();
-                Selection.activeObject = assetObject;
-                EditorGUIUtility.PingObject(assetObject);
-            }
+            var asset = AssetDatabase.LoadAssetAtPath<Object>(item.data.path);
+            if (asset == null)
+                return;
+
+            EditorUtility.FocusProjectWindow();
+            Selection.activeObject = asset;
+            EditorGUIUtility.PingObject(asset);
+        }
+
+        protected override void ContextClickedItem(int id)
+        {
+            var item = FindItem(id, rootItem) as AssetViewItem;
+            var path = item?.data?.path;
+            if (string.IsNullOrEmpty(path))
+                return;
+
+            var menu = new GenericMenu();
+            menu.AddItem(new GUIContent("复制路径"), false, () => EditorGUIUtility.systemCopyBuffer = path);
+            var guid = AssetDatabase.AssetPathToGUID(path);
+            if (!string.IsNullOrEmpty(guid))
+                menu.AddItem(new GUIContent("复制 GUID"), false, () => EditorGUIUtility.systemCopyBuffer = guid);
+            menu.ShowAsContext();
         }
 
         // 展开状态变化
@@ -73,7 +97,7 @@ namespace DGame
             foreach (var i in expandItemList)
             {
                 var item = (AssetViewItem)FindItem(i, rootItem);
-                SortHelper.SortChild(item.data);
+                SortHelper.SortChild(item?.data);
             }
             // 标记需要更新树视图
             var curWindow = EditorWindow.GetWindow<ResourceReferenceInfo>();
@@ -82,43 +106,43 @@ namespace DGame
 
         public static MultiColumnHeaderState CreateDefaultMultiColumnHeaderState(float treeViewWidth, bool isDepend)
         {
+            const float stateWidth = 88f;
+            const float countWidth = 78f;
+            // 为页边距和滚动条留出空间。窄窗时保留最小列宽，由树表横向滚动。
+            float available = treeViewWidth - 44f - stateWidth - (isDepend ? 0f : countWidth);
+            float nameWidth = Mathf.Clamp(available * 0.38f, 132f, 380f);
             List<MultiColumnHeaderState.Column> columns = new List<MultiColumnHeaderState.Column>()
             {
                 new MultiColumnHeaderState.Column
                 {
-                    headerContent = new GUIContent("名称"),
-                    headerTextAlignment = TextAlignment.Center,
-                    // 列的初始排序方向
+                    headerContent = new GUIContent("名称", "双击定位资源，右键复制路径或 GUID"),
+                    headerTextAlignment = TextAlignment.Left,
                     sortedAscending = false,
-                    width = 200,
-                    minWidth = 60,
-                    // 自动调整大小
+                    width = nameWidth,
+                    minWidth = 100f,
                     autoResize = false,
-                    // 不可隐藏
                     allowToggleVisibility = false,
-                    // 可排序
                     canSort = true,
-                    sortingArrowAlignment = TextAlignment.Center
+                    sortingArrowAlignment = TextAlignment.Right
                 },
                 new MultiColumnHeaderState.Column
                 {
                     headerContent = new GUIContent("路径"),
-                    headerTextAlignment = TextAlignment.Center,
+                    headerTextAlignment = TextAlignment.Left,
                     sortedAscending = false,
-                    width = 360,
-                    minWidth = 60,
-                    autoResize = false,
+                    width = Mathf.Max(140f, available - nameWidth),
+                    minWidth = 110f,
+                    autoResize = true,
                     allowToggleVisibility = false,
                     canSort = true,
-                    sortingArrowAlignment = TextAlignment.Center
+                    sortingArrowAlignment = TextAlignment.Right
                 },
                 new MultiColumnHeaderState.Column
                 {
-                    headerContent = new GUIContent("状态"),
+                    headerContent = new GUIContent("缓存状态"),
                     headerTextAlignment = TextAlignment.Center,
-                    sortedAscending = false,
-                    width = 60,
-                    minWidth = 60,
+                    width = stateWidth,
+                    minWidth = 74f,
                     autoResize = false,
                     allowToggleVisibility = true,
                     canSort = false
@@ -130,11 +154,9 @@ namespace DGame
                 {
                     headerContent = new GUIContent("引用数量"),
                     headerTextAlignment = TextAlignment.Center,
-                    sortedAscending = false,
-                    width = 60,
-                    minWidth = 60,
-                    // 自动调整大小
-                    autoResize = true,
+                    width = countWidth,
+                    minWidth = 64f,
+                    autoResize = false,
                     allowToggleVisibility = true,
                     canSort = false
                 });
@@ -166,9 +188,9 @@ namespace DGame
                     // 根据层级缩进
                     iconRect.x += GetContentIndent(item);
                     iconRect.width = K_ICON_WIDTH;
-                    if (iconRect.x < cellRect.xMax)
+                    if (Event.current.type == EventType.Repaint && iconRect.xMax <= cellRect.xMax && !string.IsNullOrEmpty(item.data.path))
                     {
-                        Texture2D icon = GetIcon(item.data.path);
+                        var icon = AssetDatabase.GetCachedIcon(item.data.path);
                         if (icon != null)
                             GUI.DrawTexture(iconRect, icon, ScaleMode.ScaleToFit);
                     }
@@ -179,36 +201,34 @@ namespace DGame
                     break;
 
                 case MyColumns.Path:
-                    GUI.Label(cellRect, item.data.path);
+                    DGameEditorGUI.Caption(cellRect, item.data.path, DGameEditorGUI.MutedLabel);
                     break;
 
                 case MyColumns.State:
-                    GUI.Label(cellRect, ReferenceFinderData.GetInfoByState(item.data.state), m_stateGuiStyle);
+                    DrawState(cellRect, item.data.state);
                     break;
 
                 case MyColumns.RefCount:
-                    GUI.Label(cellRect, ResourceReferenceInfo.Data.GetRefCount(item.data, (item.parent as AssetViewItem)?.data), m_stateGuiStyle);
+                    if (Event.current.type == EventType.Repaint)
+                    {
+                        m_stateGuiStyle.normal.textColor = DGameEditorGUI.Text;
+                        GUI.Label(cellRect, ResourceReferenceInfo.Data.GetRefCount(item.data, (item.parent as AssetViewItem)?.data), m_stateGuiStyle);
+                    }
                     break;
             }
         }
 
-        private Texture2D GetIcon(string path)
+        private void DrawState(Rect cell, ReferenceFinderData.AssetState state)
         {
-            Object obj = AssetDatabase.LoadAssetAtPath(path, typeof(Object));
-
-            if (obj)
+            var (text, color) = state switch
             {
-                // 获取迷你缩略图
-                Texture2D icon = AssetPreview.GetMiniThumbnail(obj);
-
-                if (!icon)
-                {
-                    // 获取类型图标
-                    icon = AssetPreview.GetMiniTypeThumbnail(obj.GetType());
-                }
-                return icon;
-            }
-            return null;
+                ReferenceFinderData.AssetState.Changed => ("已变更", DGameEditorGUI.Warning),
+                ReferenceFinderData.AssetState.Missing => ("资源丢失", DGameEditorGUI.Error),
+                ReferenceFinderData.AssetState.Invalid => ("无效", DGameEditorGUI.Warning),
+                _ => ("正常", DGameEditorGUI.Accent)
+            };
+            m_stateGuiStyle.normal.textColor = color;
+            GUI.Label(cell, text, m_stateGuiStyle);
         }
 
         private enum MyColumns

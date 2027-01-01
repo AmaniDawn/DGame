@@ -115,6 +115,8 @@ namespace DGame
             public ShowType ShowType;
             public object Data;
             public Vector2 LastScrollPos;
+            public string Search = string.Empty;
+            public bool UnreferencedOnly;
 
             public RefStackData(ShowType showType, object data, Vector2 lastScrollPos)
             {
@@ -142,26 +144,20 @@ namespace DGame
             SceneGameObject,
         }
 
-        private List<RefStackData> m_stackData = new List<RefStackData>();
+        private static readonly string[] INSPECT_TOOLBAR_LABELS = { "Sprite", "Prefab", "图集", "场景物体" };
+        private static readonly ShowType[] ROOT_TYPES = { ShowType.Sprite, ShowType.Prefab, ShowType.Atlas, ShowType.SceneGameObject };
+
+        private readonly List<RefStackData> m_stackData = new List<RefStackData>();
+        private readonly string[] m_tabSearch = new string[INSPECT_TOOLBAR_LABELS.Length];
+        private readonly List<(object data, string folder)> m_rows = new List<(object, string)>();
+        private int m_activeTab;
+        private int m_totalRows;
+        private bool m_rowsDirty = true;
+        private static bool s_scanIncomplete;
         private object m_lastSelect;
-
-        private string m_searchSpriteName;
-        private string m_searchPrefabName;
-        private string m_searchAtlasName;
-
         private Vector2 m_scrollPosition;
-
-        private static readonly string[] INSPECT_TOOLBAR_LABELS =
-            { "查看Sprite引用", "查看Prefab引用", "查看Atlas引用", "查看选中场景物体引用" };
-
-        enum InspectType
-        {
-            Sprite,
-            Prefab,
-            Atlas,
-            SceneGameObject,
-        }
-        private InspectType m_activeInspectType;
+        private static string s_scannedPrefabFolder;
+        private static string s_scannedAtlasFolder;
 
         private static readonly List<SpriteRefData> s_spriteRefDataList = new List<SpriteRefData>();
         private static readonly Dictionary<Sprite, SpriteRefData> s_spriteRefDataBySprite = new Dictionary<Sprite, SpriteRefData>();
@@ -179,15 +175,6 @@ namespace DGame
         private static string AtlasFolderPath => NormalizeAssetFolderPath(AtlasConfig.Instance.outputAtlasDir, string.Empty);
         private string UIPrefabPath => GetFullAssetFolderPath(AtlasRefWindowSettings.Instance?.UIPrefabFolderPath ?? DEFAULT_UI_PREFAB_FOLDER_PATH, DEFAULT_UI_PREFAB_FOLDER_PATH);
 
-        private static Texture2D s_selectBackground;
-        private GUIStyle m_selectStyle;
-        private GUIStyle m_panelStyle;
-        private GUIStyle m_titleStyle;
-        private GUIStyle m_subtitleStyle;
-        private GUIStyle m_tableHeaderStyle;
-        private GUIStyle m_primaryButtonStyle;
-        private GUIStyle m_metricValueStyle;
-        private GUIStyle m_metricLabelStyle;
         private static readonly StringBuilder s_hierarchyPathBuilder = new StringBuilder();
         private bool m_showSettings;
         private Vector2 m_settingsScrollPos;
@@ -220,23 +207,26 @@ namespace DGame
         {
             AtlasRefWindow window = GetWindow<AtlasRefWindow>();
             window.Init();
-            window.titleContent = new GUIContent("Atlas 引用分析",
-                EditorGUIUtility.IconContent("SpriteAtlas Icon").image);
-            window.minSize = new Vector2(1200, 600);
         }
 
         private void OnEnable()
         {
             titleContent = new GUIContent("Atlas 引用分析",
                 EditorGUIUtility.IconContent("SpriteAtlas Icon").image);
-            minSize = new Vector2(1200, 600);
+            minSize = new Vector2(520f, 380f);
         }
 
         private void Init()
         {
+            ShowTab(0);
+        }
+
+        private void ShowTab(int index)
+        {
             m_stackData.Clear();
-            PushStackData(new RefStackData(ShowType.Sprite, null, Vector2.zero));
-            m_activeInspectType = InspectType.Sprite;
+            m_activeTab = index;
+            m_lastSelect = null;
+            PushStackData(new RefStackData(ROOT_TYPES[index], null, Vector2.zero) { Search = m_tabSearch[index] ?? string.Empty });
         }
 
         private static string NormalizeAssetFolderPath(string path, string defaultPath)
@@ -316,6 +306,7 @@ namespace DGame
                 return;
             }
 
+            s_scanIncomplete = false;
             s_spriteRefDataList.Clear();
             s_spriteRefDataBySprite.Clear();
             s_prefabRefDataList.Clear();
@@ -333,6 +324,7 @@ namespace DGame
                 var cancel = EditorUtility.DisplayCancelableProgressBar("分析图集", $"分析预制体：{index}/{count}", (float)index / count);
                 if (cancel)
                 {
+                    s_scanIncomplete = true;
                     break;
                 }
                 string path = file.FullName;
@@ -411,6 +403,7 @@ namespace DGame
                 var cancel = EditorUtility.DisplayCancelableProgressBar("分析图集", $"分析图集：{atlasIndex}/{atlasCount}", (float)atlasIndex / atlasCount);
                 if (cancel)
                 {
+                    s_scanIncomplete = true;
                     break;
                 }
                 var spriteFolderPath = atlasRefData.SpriteFolderPath;
@@ -447,7 +440,7 @@ namespace DGame
             s_prefabRefDataList.Sort((x, y) => -x.AtlasInfoList.Count.CompareTo(y.AtlasInfoList.Count));
             s_atlasRefDataList.Sort((x, y) => -x.PrefabInfoList.Count.CompareTo(y.PrefabInfoList.Count));
 
-            Debug.Log("AtlasRefWindow 引用分析完成");
+            Debug.Log(s_scanIncomplete ? "AtlasRefWindow 引用分析已取消，结果不完整" : "AtlasRefWindow 引用分析完成");
         }
 
         private void AnalyzeSelectedSceneObject()
@@ -510,199 +503,177 @@ namespace DGame
             return s_hierarchyPathBuilder.ToString();
         }
 
-        private static Texture2D CreateSolidTexture(int r, int g, int b, int a)
-        {
-            Color color = new Color(r / 255f, g / 255f, b / 255f, a / 255f);
-            Texture2D tex = new Texture2D(1, 1)
-            {
-                hideFlags = HideFlags.HideAndDontSave,
-                filterMode = FilterMode.Point,
-            };
-            tex.SetPixel(0, 0, color);
-            tex.Apply();
-            return tex;
-        }
-
-        private void EnsureStyles()
-        {
-            if (s_selectBackground == null)
-            {
-                s_selectBackground = CreateSolidTexture(52, 120, 210, EditorGUIUtility.isProSkin ? 72 : 45);
-            }
-
-            m_selectStyle ??= new GUIStyle(EditorStyles.helpBox)
-            {
-                padding = new RectOffset(6, 6, 3, 3),
-                margin = new RectOffset(0, 0, 1, 1),
-            };
-            m_selectStyle.normal.background = s_selectBackground;
-
-            m_panelStyle ??= new GUIStyle(EditorStyles.helpBox)
-            {
-                padding = new RectOffset(12, 12, 10, 10),
-                margin = new RectOffset(6, 6, 6, 6),
-            };
-            m_titleStyle ??= new GUIStyle(EditorStyles.boldLabel)
-            {
-                fontSize = 17,
-            };
-            m_subtitleStyle ??= new GUIStyle(EditorStyles.miniLabel)
-            {
-                wordWrap = true,
-                normal = { textColor = EditorGUIUtility.isProSkin
-                    ? new Color(0.72f, 0.72f, 0.72f)
-                    : new Color(0.35f, 0.35f, 0.35f) },
-            };
-            m_tableHeaderStyle ??= new GUIStyle(EditorStyles.toolbar)
-            {
-                fixedHeight = 24f,
-                padding = new RectOffset(6, 6, 3, 3),
-                fontStyle = FontStyle.Bold,
-            };
-            m_primaryButtonStyle ??= new GUIStyle(GUI.skin.button)
-            {
-                fontStyle = FontStyle.Bold,
-                fixedHeight = 28f,
-            };
-            m_metricValueStyle ??= new GUIStyle(EditorStyles.largeLabel)
-            {
-                alignment = TextAnchor.MiddleCenter,
-                fontSize = 18,
-                fontStyle = FontStyle.Bold,
-                normal = { textColor = EditorGUIUtility.isProSkin
-                    ? new Color(0.42f, 0.72f, 1f)
-                    : new Color(0.08f, 0.4f, 0.75f) },
-            };
-            m_metricLabelStyle ??= new GUIStyle(EditorStyles.centeredGreyMiniLabel)
-            {
-                alignment = TextAnchor.MiddleCenter,
-            };
-        }
-        private static void DrawObjectField(UnityEngine.Object obj, Type objType, bool allowSceneObjects, params GUILayoutOption[] options)
-        {
-            var rect = EditorGUILayout.GetControlRect(false, 18f, options);
-            EditorGUI.ObjectField(rect, obj, objType, allowSceneObjects);
-
-            EventType eventType = Event.current.type;
-            // ObjectField 会消费鼠标按下事件，因此这里通过 Used 判断对象字段是否被点击。
-            if (eventType == EventType.Used)
-            {
-                if (rect.Contains(Event.current.mousePosition))
-                {
-                    Selection.activeObject = obj;
-                }
-            }
-        }
-
-        private static string FormatSpriteSize(Sprite sprite)
-        {
-            return sprite.texture.width + " x " + sprite.texture.height;
-        }
-
-        private RefStackData PopStackData()
-        {
-            var data = m_stackData[m_stackData.Count - 1];
-            m_stackData.RemoveAt(m_stackData.Count - 1);
-
-            m_lastSelect = data.Data;
-            m_scrollPosition = data.LastScrollPos;
-            return data;
-        }
-
-        private RefStackData PeekStackData()
-        {
-            return m_stackData[m_stackData.Count - 1];
-        }
+        private RefStackData Current => m_stackData[m_stackData.Count - 1];
 
         private void PushStackData(RefStackData data)
         {
             m_stackData.Add(data);
             m_scrollPosition = Vector2.zero;
+            m_rowsDirty = true;
         }
 
-        private void ShowMainToolbar()
+        private void PopStackData()
         {
-            GUILayout.BeginHorizontal(EditorStyles.toolbar, GUILayout.Height(26f));
-            GUILayout.FlexibleSpace();
-            if (GUILayout.Button(m_showSettings ? "返回结果" : "设置", EditorStyles.toolbarButton,
-                    GUILayout.Width(80f), GUILayout.Height(22f)))
-            {
-                m_showSettings = !m_showSettings;
-            }
-            GUILayout.EndHorizontal();
+            var data = Current;
+            m_stackData.RemoveAt(m_stackData.Count - 1);
+            m_lastSelect = data.Data;
+            m_scrollPosition = data.LastScrollPos;
+            m_rowsDirty = true;
         }
-        private void ShowSettings()
+
+        private void OnSelectionChange()
         {
-            var settings = AtlasRefWindowSettings.Instance;
-            if (settings == null)
-            {
-                EditorGUILayout.HelpBox("AtlasRefWindow设置加载失败，请重新打开窗口后重试。", MessageType.Error);
-                return;
-            }
+            if (m_stackData.Count > 0 && Current.ShowType == ShowType.SceneGameObject)
+                Repaint();
+        }
 
-            m_settingsScrollPos = EditorGUILayout.BeginScrollView(m_settingsScrollPos);
-            using (new EditorGUILayout.VerticalScope(m_panelStyle))
+        private void OnGUI()
+        {
+            using (DGameEditorGUI.Page())
             {
-                GUILayout.Label("Atlas 引用分析设置", m_titleStyle);
-                GUILayout.Label("设置参与扫描的 UI Prefab 根目录；图集目录和命名规则统一读取图集配置。",
-                    m_subtitleStyle);
-            }
+                if (m_stackData.Count == 0)
+                    Init();
 
-            using (new EditorGUILayout.VerticalScope(m_panelStyle))
-            {
-                GUILayout.Label("扫描目录", EditorStyles.boldLabel);
-                EditorGUILayout.Space(3f);
-
-                var uiPrefabFolderPath = DrawFolderField("UI Prefab 目录", settings.UIPrefabFolderPath,
-                    DEFAULT_UI_PREFAB_FOLDER_PATH);
-                if (uiPrefabFolderPath != settings.UIPrefabFolderPath)
+                if (m_showSettings)
                 {
-                    settings.SetUIPrefabFolderPath(uiPrefabFolderPath);
-                }
-            }
-
-            using (new EditorGUILayout.VerticalScope(m_panelStyle))
-            {
-                GUILayout.Label("图集格式", EditorStyles.boldLabel);
-                EditorGUILayout.LabelField("图集输出目录", AtlasFolderPath);
-                EditorGUILayout.LabelField("当前扩展名", AtlasExtension);
-                EditorGUILayout.HelpBox(
-                    "扩展名来源：图集配置窗口中的“启用V2打包”设置。启用时使用 .spriteatlasv2，未启用时使用 .spriteatlas。",
-                    MessageType.Info);
-                EditorGUILayout.HelpBox(
-                    "图集资源目录与命名规则来自图集配置窗口中的收集目录、根目录子级图集和单张图集目录。",
-                    MessageType.Info);
-                if (GUILayout.Button("打开图集配置窗口", GUILayout.Width(140f)))
-                {
-                    AtlasConfigWindow.ShowWindow();
+                    ShowSettings();
+                    return;
                 }
 
-                if (!IsValidAssetFolder(AtlasFolderPath))
+                if (m_stackData.Count == 1)
                 {
-                    EditorGUILayout.HelpBox($"图集目录无效：{AtlasFolderPath}", MessageType.Error);
+                    DrawOverview();
+                    if (s_spriteRefDataList.Count == 0)
+                        return;
+                    if (Current.ShowType == ShowType.SceneGameObject)
+                    {
+                        DrawSceneSelection();
+                        return;
+                    }
+                }
+                else
+                {
+                    DrawNavigation();
                 }
 
-                if (!IsValidAssetFolder(settings.UIPrefabFolderPath))
+                DrawResults();
+            }
+        }
+
+        private void DrawOverview()
+        {
+            var folder = AtlasRefWindowSettings.Instance?.UIPrefabFolderPath ?? DEFAULT_UI_PREFAB_FOLDER_PATH;
+            bool scanned = s_scannedPrefabFolder != null;
+            bool changed = scanned && (s_scannedPrefabFolder != folder || s_scannedAtlasFolder != AtlasFolderPath);
+            var status = s_scanIncomplete ? "结果不完整" : changed ? "目录已变更" : scanned ? "当前索引" : "待分析";
+            DGameEditorGUI.Header("图集引用分析", status, changed || s_scanIncomplete ? MessageType.Warning : MessageType.None, "SpriteAtlas Icon");
+            if (s_spriteRefDataList.Count > 0)
+            {
+                DGameEditorGUI.Metrics(("Sprite", s_spriteRefDataList.Count.ToString()),
+                    ("引用 Sprite 的 Prefab", s_prefabRefDataList.Count.ToString()), ("图集分组", s_atlasRefDataList.Count.ToString()));
+            }
+
+            int index = DGameEditorGUI.Tabs(m_activeTab, INSPECT_TOOLBAR_LABELS);
+            if (index != m_activeTab)
+                ShowTab(index);
+
+            if (s_spriteRefDataList.Count == 0)
+            {
+                using (DGameEditorGUI.Panel("扫描范围", AtlasExtension))
                 {
-                    EditorGUILayout.HelpBox($"UI Prefab 目录无效：{settings.UIPrefabFolderPath}", MessageType.Error);
+                    DGameEditorGUI.KeyValue("UI Prefab 目录", folder, true);
+                    DGameEditorGUI.KeyValue("图集输出目录", AtlasFolderPath, true);
                 }
             }
 
             using (new EditorGUILayout.HorizontalScope())
             {
-                GUILayout.FlexibleSpace();
-                if (GUILayout.Button("恢复默认", GUILayout.Width(120f), GUILayout.Height(28f)))
+                if (s_spriteRefDataList.Count > 0)
                 {
-                    settings.ResetToDefault();
+                    GUILayout.Label(new GUIContent(s_scannedPrefabFolder, s_scannedPrefabFolder),
+                        DGameEditorGUI.MutedLabel, GUILayout.MinWidth(40f), GUILayout.Height(26f));
+                }
+                else
+                {
+                    GUILayout.FlexibleSpace();
                 }
 
-                if (GUILayout.Button("返回分析结果", m_primaryButtonStyle, GUILayout.Width(140f)))
+                if (GUILayout.Button("扫描设置", DGameEditorGUI.Button, GUILayout.Width(92f)))
                 {
-                    m_showSettings = false;
+                    m_showSettings = true;
+                    GUIUtility.ExitGUI();
+                }
+
+                var action = Current.ShowType == ShowType.SceneGameObject
+                    ? scanned ? "刷新引用索引" : "生成引用索引"
+                    : scanned ? "重新分析" : "开始分析";
+                if (GUILayout.Button(action, DGameEditorGUI.PrimaryButton, GUILayout.Width(116f)))
+                {
+                    AnalyzeReferences();
+                    if (!m_showSettings)
+                    {
+                        s_scannedPrefabFolder = folder;
+                        s_scannedAtlasFolder = AtlasFolderPath;
+                        m_lastSelect = null;
+                        m_rows.Clear();
+                        m_rowsDirty = true;
+                        m_scrollPosition = Vector2.zero;
+                    }
+                    GUIUtility.ExitGUI();
                 }
             }
 
-            EditorGUILayout.EndScrollView();
+            if (s_scanIncomplete)
+                DGameEditorGUI.Note("扫描已取消，引用数量可能不完整。请重新分析后再判断零引用。", MessageType.Warning);
+            else if (changed)
+                DGameEditorGUI.Note("结果来自上次扫描，重新分析后会使用新目录。", MessageType.Warning);
+            else if (scanned && s_spriteRefDataList.Count == 0)
+                DGameEditorGUI.Note("当前扫描结果中没有 Image 引用的 Sprite。");
+            else if (!scanned && Current.ShowType == ShowType.SceneGameObject)
+                DGameEditorGUI.Note("生成引用索引后，可分析 Hierarchy 中选中的物体。");
+        }
+
+        private void ShowSettings()
+        {
+            DGameEditorGUI.Header("图集引用分析", "扫描设置", icon: "SpriteAtlas Icon");
+            var settings = AtlasRefWindowSettings.Instance;
+            if (settings == null)
+            {
+                DGameEditorGUI.Note("无法加载扫描设置，请重新打开窗口。", MessageType.Error);
+                return;
+            }
+
+            using (var scroll = new EditorGUILayout.ScrollViewScope(m_settingsScrollPos))
+            {
+                m_settingsScrollPos = scroll.scrollPosition;
+                using (DGameEditorGUI.Panel("扫描目录"))
+                {
+                    var folder = DrawFolderField("UI Prefab 目录", settings.UIPrefabFolderPath, DEFAULT_UI_PREFAB_FOLDER_PATH);
+                    if (folder != settings.UIPrefabFolderPath)
+                        settings.SetUIPrefabFolderPath(folder);
+
+                    DGameEditorGUI.KeyValue("扫描路径", folder, true);
+                    if (!IsValidAssetFolder(folder))
+                        DGameEditorGUI.Note($"UI Prefab 目录无效：{folder}", MessageType.Error);
+
+                    if (GUILayout.Button("恢复默认目录", DGameEditorGUI.Button, GUILayout.Width(116f)))
+                        settings.ResetToDefault();
+                }
+
+                using (DGameEditorGUI.Panel("图集配置", AtlasExtension))
+                {
+                    DGameEditorGUI.KeyValue("图集输出目录", AtlasFolderPath, true);
+                    if (!IsValidAssetFolder(AtlasFolderPath))
+                        DGameEditorGUI.Note($"图集目录无效：{AtlasFolderPath}", MessageType.Error);
+
+                    if (GUILayout.Button(new GUIContent("打开图集配置", "图集目录、命名规则和 V2 打包设置来自图集配置"),
+                        DGameEditorGUI.Button, GUILayout.Width(116f)))
+                        AtlasConfigWindow.ShowWindow();
+                }
+            }
+
+            if (GUILayout.Button("返回分析结果", DGameEditorGUI.PrimaryButton))
+                m_showSettings = false;
         }
 
         private string DrawFolderField(string label, string folderPath, string defaultPath)
@@ -731,853 +702,432 @@ namespace DGame
                 }
             }
 
-            EditorGUI.BeginDisabledGroup(true);
-            EditorGUILayout.TextField("路径", result);
-            EditorGUI.EndDisabledGroup();
             return result;
         }
 
-        void OnGUI()
+        private void DrawSceneSelection()
         {
-            EnsureStyles();
-
-            if (m_stackData.Count == 0)
-            {
-                Init();
-            }
-
-            ShowMainToolbar();
-            if (m_showSettings)
-            {
-                ShowSettings();
-                return;
-            }
-
-            ShowSummaryHeader();
-            if (m_stackData.Count > 1)
-            {
-                using (new EditorGUILayout.HorizontalScope(m_panelStyle))
-                {
-                    GUILayout.FlexibleSpace();
-                    GUILayout.Label($"引用路径 · {m_stackData.Count - 1} 层",
-                        EditorStyles.centeredGreyMiniLabel, GUILayout.Width(110f), GUILayout.Height(28f));
-                    GUILayout.Space(8f);
-
-                    Color oldBackgroundColor = GUI.backgroundColor;
-                    GUI.backgroundColor = new Color(0.35f, 0.65f, 1f);
-                    if (GUILayout.Button("←  返回上一级", m_primaryButtonStyle, GUILayout.Width(135f)))
-                    {
-                        PopStackData();
-                    }
-                    GUI.backgroundColor = oldBackgroundColor;
-                }
-
-                foreach (var data in m_stackData)
-                {
-                    switch (data.ShowType)
-                    {
-                        case ShowType.SpritePrefab:
-                            var spriteData = data.Data as SpriteRefData;
-                            if (spriteData != null)
-                            {
-                                ShowSpriteTitle();
-                                GUILayout.BeginHorizontal(m_selectStyle);
-                                ShowSpriteItem(spriteData);
-                                GUILayout.EndHorizontal();
-                            }
-                            break;
-                        case ShowType.SpritePrefabReason:
-                            var spritePrefabData = data.Data as SpriteRefPrefabInfo;
-                            if (spritePrefabData != null)
-                            {
-                                ShowSpritePrefabTitle();
-                                GUILayout.BeginHorizontal(m_selectStyle);
-                                ShowSpritePrefabItem(spritePrefabData);
-                                GUILayout.EndHorizontal();
-                            }
-                            break;
-                        case ShowType.PrefabAtlas:
-                            var prefabData = data.Data as PrefabRefData;
-                            if (prefabData != null)
-                            {
-                                ShowPrefabTitle();
-                                GUILayout.BeginHorizontal(m_selectStyle);
-                                ShowPrefabItem(prefabData);
-                                GUILayout.EndHorizontal();
-                            }
-                            break;
-                        case ShowType.PrefabAtlasReason:
-                            var prefabAtlasData = data.Data as PrefabRefAtlasInfo;
-                            if (prefabAtlasData != null)
-                            {
-                                ShowPrefabAtlasTitle();
-                                GUILayout.BeginHorizontal(m_selectStyle);
-                                ShowPrefabAtlasItem(prefabAtlasData);
-                                GUILayout.EndHorizontal();
-                            }
-                            break;
-                        case ShowType.AtlasSprite:
-                        case ShowType.AtlasPrefab:
-                            var atlasData = data.Data as AtlasRefData;
-                            if (atlasData != null)
-                            {
-                                ShowAtlasTitle();
-                                GUILayout.BeginHorizontal(m_selectStyle);
-                                ShowAtlasItem(atlasData);
-                                GUILayout.EndHorizontal();
-                            }
-                            break;
-                        case ShowType.AtlasPrefabReason:
-                            var atlasPrefabData = data.Data as PrefabRefAtlasInfo;
-                            if (atlasPrefabData != null)
-                            {
-                                ShowAtlasPrefabTitle();
-                                GUILayout.BeginHorizontal(m_selectStyle);
-                                ShowAtlasPrefabItem(atlasPrefabData);
-                                GUILayout.EndHorizontal();
-                            }
-                            break;
-                    }
-                }
-
-                EditorGUILayout.LabelField(string.Empty, GUI.skin.horizontalSlider);
-                GUILayout.Space(6f);
-            }
-
-            var showType = PeekStackData().ShowType;
-            switch (showType)
-            {
-                case ShowType.Sprite:
-                    ShowSprite();
-                    break;
-                case ShowType.SpritePrefab:
-                    ShowSpritePrefab();
-                    break;
-                case ShowType.SpritePrefabReason:
-                    ShowSpritePrefabReason();
-                    break;
-                case ShowType.Prefab:
-                    ShowPrefab();
-                    break;
-                case ShowType.PrefabAtlas:
-                    ShowPrefabAtlas();
-                    break;
-                case ShowType.PrefabAtlasReason:
-                case ShowType.AtlasPrefabReason:
-                    ShowPrefabAtlasReason();
-                    break;
-                case ShowType.Atlas:
-                    ShowAtlas();
-                    break;
-                case ShowType.AtlasSprite:
-                    ShowAtlasSprite();
-                    break;
-                case ShowType.AtlasPrefab:
-                    ShowAtlasPrefab();
-                    break;
-                case ShowType.SceneGameObject:
-                    ShowSceneGameObject();
-                    break;
-            }
-        }
-
-        private void ShowSummaryHeader()
-        {
-            using (new EditorGUILayout.VerticalScope(m_panelStyle))
+            var selection = Selection.activeGameObject;
+            using (DGameEditorGUI.Panel("场景选择"))
             {
                 using (new EditorGUILayout.HorizontalScope())
                 {
-                    GUILayout.Label("图集资源引用概览", m_titleStyle);
-                    GUILayout.FlexibleSpace();
-                    DrawMetric("Sprite", s_spriteRefDataList.Count);
-                    DrawMetricSeparator();
-                    DrawMetric("Prefab", s_prefabRefDataList.Count);
-                    DrawMetricSeparator();
-                    DrawMetric("Atlas", s_atlasRefDataList.Count);
-                }
-
-                GUILayout.Label("分析 UI Prefab、Sprite 与 SpriteAtlas 之间的引用关系，点击对象字段可在 Project 中定位资源。",
-                    m_subtitleStyle);
-            }
-        }
-
-        private void DrawMetric(string label, int value, float width = 72f)
-        {
-            using (new EditorGUILayout.VerticalScope(GUILayout.Width(width)))
-            {
-                GUILayout.Label(value.ToString(), m_metricValueStyle, GUILayout.Height(22f));
-                GUILayout.Label(label, m_metricLabelStyle, GUILayout.Height(16f));
-            }
-        }
-
-        private static void DrawMetricSeparator()
-        {
-            Rect separatorRect = GUILayoutUtility.GetRect(1f, 34f, GUILayout.Width(1f), GUILayout.Height(34f));
-            EditorGUI.DrawRect(separatorRect, EditorGUIUtility.isProSkin
-                ? new Color(1f, 1f, 1f, 0.15f)
-                : new Color(0f, 0f, 0f, 0.15f));
-        }
-
-        private void ShowTypeToolbar()
-        {
-            InspectType type;
-            using (new EditorGUILayout.HorizontalScope())
-            {
-                GUILayout.Space(6f);
-                type = (InspectType)GUILayout.Toolbar((int)m_activeInspectType, INSPECT_TOOLBAR_LABELS,
-                    GUILayout.Height(30f));
-                GUILayout.Space(6f);
-            }
-
-            if (type == m_activeInspectType)
-            {
-                return;
-            }
-
-            m_activeInspectType = type;
-            switch (m_activeInspectType)
-            {
-                case InspectType.Sprite:
-                    PopStackData();
-                    PushStackData(new RefStackData(ShowType.Sprite, null, Vector2.zero));
-                    break;
-                case InspectType.Prefab:
-                    PopStackData();
-                    PushStackData(new RefStackData(ShowType.Prefab, null, Vector2.zero));
-                    break;
-                case InspectType.Atlas:
-                    PopStackData();
-                    PushStackData(new RefStackData(ShowType.Atlas, null, Vector2.zero));
-                    break;
-                case InspectType.SceneGameObject:
-                    PopStackData();
-                    PushStackData(new RefStackData(ShowType.SceneGameObject, null, Vector2.zero));
-                    break;
-            }
-        }
-
-        private void DrawAnalysisPanel(string title, string description, int resultCount, Action analysisAction,
-            string buttonText = "重新分析")
-        {
-            using (new EditorGUILayout.VerticalScope(m_panelStyle))
-            {
-                using (new EditorGUILayout.HorizontalScope())
-                {
-                    GUILayout.Label(title, EditorStyles.boldLabel);
-                    GUILayout.FlexibleSpace();
-                    DrawMetric("结果", resultCount, 64f);
-                    GUILayout.Space(8f);
-                    if (GUILayout.Button(new GUIContent(buttonText,
-                            EditorGUIUtility.IconContent("Refresh").image), m_primaryButtonStyle,
-                        GUILayout.Width(140f)))
-                    {
-                        analysisAction?.Invoke();
-                    }
-                }
-
-                GUILayout.Label(description, m_subtitleStyle);
-            }
-        }
-
-        private string DrawSearchToolbar(string searchText, string placeholder)
-        {
-            using (new EditorGUILayout.HorizontalScope(EditorStyles.toolbar))
-            {
-                GUILayout.Label(EditorGUIUtility.IconContent("Search Icon"), GUILayout.Width(22f));
-                GUIStyle searchStyle = GUI.skin.FindStyle("ToolbarSearchTextField")
-                                       ?? EditorStyles.toolbarTextField;
-                searchText = GUILayout.TextField(searchText ?? string.Empty, searchStyle,
-                    GUILayout.ExpandWidth(true));
-                if (string.IsNullOrEmpty(searchText))
-                {
-                    GUILayout.Label(placeholder, EditorStyles.centeredGreyMiniLabel, GUILayout.Width(160f));
-                }
-
-                if (GUILayout.Button("清空", EditorStyles.toolbarButton, GUILayout.Width(50f)))
-                {
-                    GUI.FocusControl(null);
-                    searchText = string.Empty;
-                }
-            }
-
-            return searchText;
-        }
-
-        private void DrawEmptyState(string message)
-        {
-            using (new EditorGUILayout.VerticalScope(m_panelStyle, GUILayout.MinHeight(90f)))
-            {
-                GUILayout.FlexibleSpace();
-                GUILayout.Label(EditorGUIUtility.IconContent("console.infoicon"),
-                    new GUIStyle(EditorStyles.label) { alignment = TextAnchor.MiddleCenter },
-                    GUILayout.Height(24f));
-                GUILayout.Label(message, new GUIStyle(EditorStyles.centeredGreyMiniLabel)
-                {
-                    fontSize = 12,
-                    wordWrap = true,
-                });
-                GUILayout.FlexibleSpace();
-            }
-        }
-
-        #region 查看Sprite引用
-
-        #region Sprite引用数据
-
-        private void ShowSprite()
-        {
-            ShowTypeToolbar();
-            DrawAnalysisPanel("Sprite 引用", "查看每个 Sprite 所属图集及被 UI Prefab 引用的数量。",
-                s_spriteRefDataList.Count, AnalyzeReferences, s_spriteRefDataList.Count > 0 ? "重新分析" : "开始分析");
-
-            if (s_spriteRefDataList.Count == 0)
-            {
-                DrawEmptyState("暂无 Sprite 引用数据，点击“开始分析”扫描当前配置目录。");
-                return;
-            }
-
-            m_searchSpriteName = DrawSearchToolbar(m_searchSpriteName, "按 Sprite 名称筛选");
-
-            ShowSpriteTitle();
-            m_scrollPosition = EditorGUILayout.BeginScrollView(m_scrollPosition);
-            for (var index = 0; index < s_spriteRefDataList.Count; index++)
-            {
-                var data = s_spriteRefDataList[index];
-                if (!string.IsNullOrEmpty(m_searchSpriteName) && !data.Sprite.name.Contains(m_searchSpriteName, StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
-                if (data == m_lastSelect)
-                {
-                    GUILayout.BeginHorizontal(m_selectStyle);
-                }
-                else
-                {
-                    GUILayout.BeginHorizontal();
-                }
-                ShowSpriteItem(data);
-                if (GUILayout.Button("查看引用原因", GUILayout.Width(150)))
-                {
-                    PushStackData(new RefStackData(ShowType.SpritePrefab, data, m_scrollPosition));
-                }
-                GUILayout.EndHorizontal();
-            }
-            EditorGUILayout.EndScrollView();
-        }
-
-        private void ShowSpriteTitle()
-        {
-            GUILayout.BeginHorizontal(m_tableHeaderStyle);
-            GUILayout.Label("Sprite", GUILayout.Width(200));
-            GUILayout.Label("所属图集", GUILayout.Width(200));
-            GUILayout.Label("引用Prefab数量", GUILayout.Width(100));
-            GUILayout.Label("Size", GUILayout.Width(100));
-            GUILayout.EndHorizontal();
-        }
-
-        private void ShowSpriteItem(SpriteRefData data)
-        {
-            EditorGUI.BeginDisabledGroup(true);
-            DrawObjectField(data.Sprite, typeof(Sprite), false, GUILayout.Width(200));
-            DrawObjectField(data.Atlas, typeof(SpriteAtlas), false, GUILayout.Width(200));
-            EditorGUI.EndDisabledGroup();
-
-            GUILayout.Label(data.PrefabInfoList.Count.ToString(), GUILayout.Width(100));
-            GUILayout.Label(FormatSpriteSize(data.Sprite), GUILayout.Width(100));
-        }
-
-        #endregion
-
-        #region Sprite引用Prefab数据
-
-        private void ShowSpritePrefab()
-        {
-            var curData = PeekStackData().Data as SpriteRefData;
-            if (curData != null)
-            {
-                ShowSpritePrefabTitle();
-                m_scrollPosition = EditorGUILayout.BeginScrollView(m_scrollPosition);
-                foreach (var iter in curData.PrefabInfoList)
-                {
-                    var data = iter.Value;
-                    if (data == m_lastSelect)
-                    {
-                        GUILayout.BeginHorizontal(m_selectStyle);
-                    }
-                    else
-                    {
-                        GUILayout.BeginHorizontal();
-                    }
-                    ShowSpritePrefabItem(data);
-                    if (GUILayout.Button("查看引用原因", GUILayout.Width(150)))
-                    {
-                        PushStackData(new RefStackData(ShowType.SpritePrefabReason, data, m_scrollPosition));
-                    }
-                    GUILayout.EndHorizontal();
-                }
-
-                EditorGUILayout.EndScrollView();
-            }
-        }
-
-        private void ShowSpritePrefabTitle()
-        {
-            GUILayout.BeginHorizontal(m_tableHeaderStyle);
-            GUILayout.Label("Prefab", GUILayout.Width(200));
-            GUILayout.Label("引用数量", GUILayout.Width(100));
-            GUILayout.EndHorizontal();
-        }
-
-        private void ShowSpritePrefabItem(SpriteRefPrefabInfo data)
-        {
-            EditorGUI.BeginDisabledGroup(true);
-            DrawObjectField(data.Prefab, typeof(GameObject), false, GUILayout.Width(200));
-            EditorGUI.EndDisabledGroup();
-            GUILayout.Label(data.RefList.Count.ToString(), GUILayout.Width(100));
-        }
-
-        #endregion
-
-        #region Sprite引用Prefab原因
-
-        private void ShowSpritePrefabReason()
-        {
-            var curData = PeekStackData().Data as SpriteRefPrefabInfo;
-            if (curData != null)
-            {
-                ShowSpritePrefabReasonTitle();
-                m_scrollPosition = EditorGUILayout.BeginScrollView(m_scrollPosition);
-                foreach (var data in curData.RefList)
-                {
-                    GUILayout.BeginHorizontal();
-                    ShowSpritePrefabReasonItem(data);
-                    GUILayout.EndHorizontal();
-                }
-                EditorGUILayout.EndScrollView();
-            }
-        }
-
-        private void ShowSpritePrefabReasonTitle()
-        {
-            GUILayout.BeginHorizontal(m_tableHeaderStyle);
-            GUILayout.Label("Prefab", GUILayout.Width(200));
-            GUILayout.Label("图集", GUILayout.Width(200));
-            GUILayout.Label("Sprite", GUILayout.Width(200));
-            GUILayout.Label("引用数量", GUILayout.Width(100));
-            GUILayout.Label("HierarchyPath");
-            GUILayout.EndHorizontal();
-        }
-
-        private void ShowSpritePrefabReasonItem(SpriteRefInfo data)
-        {
-            EditorGUI.BeginDisabledGroup(true);
-            DrawObjectField(data.Prefab, typeof(GameObject), false, GUILayout.Width(200));
-            DrawObjectField(data.Atlas, typeof(SpriteAtlas), false, GUILayout.Width(200));
-            DrawObjectField(data.Sprite, typeof(Sprite), false, GUILayout.Width(200));
-            EditorGUI.EndDisabledGroup();
-            int spriteRefPrefabCnt = 0;
-            if (s_spriteRefDataBySprite.TryGetValue(data.Sprite, out var spriteRefData))
-            {
-                spriteRefPrefabCnt = spriteRefData.PrefabInfoList.Count;
-            }
-            GUILayout.Label(spriteRefPrefabCnt.ToString(), GUILayout.Width(100));
-            EditorGUILayout.TextField(data.HierarchyPath);
-
-            if (GUILayout.Button("查看引用原因", GUILayout.Width(150)))
-            {
-                if (m_stackData[0].ShowType == ShowType.SceneGameObject)
-                {
-                    Transform targetChild = m_selectedObjectReference.Prefab.transform.Find(data.HierarchyPath);
-                    if (targetChild != null)
-                    {
-                        EditorGUIUtility.PingObject(targetChild.gameObject);
-                        Selection.activeGameObject = targetChild.gameObject;
-                    }
-                }
-                else
-                {
-                    var prefabPath = AssetDatabase.GetAssetPath(data.Prefab);
-                    PrefabStageUtility.OpenPrefab(prefabPath);
-
-                    GameObject prefabRoot = PrefabStageUtility.GetCurrentPrefabStage().prefabContentsRoot;
-                    Transform targetChild = prefabRoot.transform.Find(data.HierarchyPath);
-                    if (targetChild != null)
-                    {
-                        EditorGUIUtility.PingObject(targetChild.gameObject);
-                        Selection.activeGameObject = targetChild.gameObject;
-                    }
-                }
-            }
-        }
-
-        #endregion
-
-        #endregion
-
-        #region 查看Prefab引用
-
-        #region Prefab引用数据
-
-        private void ShowPrefab()
-        {
-            ShowTypeToolbar();
-            DrawAnalysisPanel("Prefab 引用", "查看每个 UI Prefab 使用的 SpriteAtlas 及引用详情。",
-                s_prefabRefDataList.Count, AnalyzeReferences, s_prefabRefDataList.Count > 0 ? "重新分析" : "开始分析");
-
-            if (s_prefabRefDataList.Count == 0)
-            {
-                DrawEmptyState("暂无 Prefab 引用数据，点击“开始分析”扫描当前配置目录。");
-                return;
-            }
-
-            m_searchPrefabName = DrawSearchToolbar(m_searchPrefabName, "按 Prefab 名称筛选");
-
-            ShowPrefabTitle();
-            m_scrollPosition = EditorGUILayout.BeginScrollView(m_scrollPosition);
-            for (var index = 0; index < s_prefabRefDataList.Count; index++)
-            {
-                var data = s_prefabRefDataList[index];
-                if (!string.IsNullOrEmpty(m_searchPrefabName) && !data.Prefab.name.Contains(m_searchPrefabName, StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
-                if (data == m_lastSelect)
-                {
-                    GUILayout.BeginHorizontal(m_selectStyle);
-                }
-                else
-                {
-                    GUILayout.BeginHorizontal();
-                }
-                ShowPrefabItem(data);
-                if (GUILayout.Button("查看引用原因", GUILayout.Width(150)))
-                {
-                    PushStackData(new RefStackData(ShowType.PrefabAtlas, data, m_scrollPosition));
-                }
-                GUILayout.EndHorizontal();
-            }
-            EditorGUILayout.EndScrollView();
-        }
-
-        private void ShowPrefabTitle()
-        {
-            GUILayout.BeginHorizontal(m_tableHeaderStyle);
-            GUILayout.Label("Prefab", GUILayout.Width(200));
-            GUILayout.Label("引用图集数量", GUILayout.Width(200));
-            GUILayout.EndHorizontal();
-        }
-
-        private void ShowPrefabItem(PrefabRefData data)
-        {
-            EditorGUI.BeginDisabledGroup(true);
-            DrawObjectField(data.Prefab, typeof(GameObject), false, GUILayout.Width(200));
-            EditorGUI.EndDisabledGroup();
-            GUILayout.Label(data.AtlasInfoList.Count.ToString(), GUILayout.Width(100));
-        }
-
-        #endregion
-
-        #region Prefab引用图集数据
-
-        private void ShowPrefabAtlas()
-        {
-            var curData = PeekStackData().Data as PrefabRefData;
-            if (curData != null)
-            {
-                ShowPrefabAtlasTitle();
-                m_scrollPosition = EditorGUILayout.BeginScrollView(m_scrollPosition);
-                foreach (var iter in curData.AtlasInfoList)
-                {
-                    var data = iter.Value;
-                    if (data == m_lastSelect)
-                    {
-                        GUILayout.BeginHorizontal(m_selectStyle);
-                    }
-                    else
-                    {
-                        GUILayout.BeginHorizontal();
-                    }
-                    ShowPrefabAtlasItem(data);
-                    if (GUILayout.Button("查看引用原因", GUILayout.Width(150)))
-                    {
-                        PushStackData(new RefStackData(ShowType.PrefabAtlasReason, data, m_scrollPosition));
-                    }
-                    GUILayout.EndHorizontal();
-                }
-
-                EditorGUILayout.EndScrollView();
-            }
-        }
-
-        private void ShowPrefabAtlasTitle()
-        {
-            GUILayout.BeginHorizontal(m_tableHeaderStyle);
-            GUILayout.Label("图集", GUILayout.Width(200));
-            GUILayout.Label("引用数量", GUILayout.Width(200));
-            GUILayout.EndHorizontal();
-        }
-
-        private void ShowPrefabAtlasItem(PrefabRefAtlasInfo data)
-        {
-            EditorGUI.BeginDisabledGroup(true);
-            DrawObjectField(data.Atlas, typeof(SpriteAtlas), false, GUILayout.Width(200));
-            EditorGUI.EndDisabledGroup();
-
-            GUILayout.Label(data.RefList.Count.ToString(), GUILayout.Width(100));
-        }
-
-        #endregion
-
-        #region Prefab引用Sprite原因
-
-        private void ShowPrefabAtlasReason()
-        {
-            var curData = PeekStackData().Data as PrefabRefAtlasInfo;
-            if (curData != null)
-            {
-                ShowSpritePrefabReasonTitle();
-                m_scrollPosition = EditorGUILayout.BeginScrollView(m_scrollPosition);
-                foreach (var data in curData.RefList)
-                {
-                    GUILayout.BeginHorizontal();
-                    ShowSpritePrefabReasonItem(data);
-                    if (GUILayout.Button("查看Sprite引用", GUILayout.Width(150)))
-                    {
-                        if (s_spriteRefDataBySprite.TryGetValue(data.Sprite, out var spriteData))
-                        {
-                            PushStackData(new RefStackData(ShowType.SpritePrefab, spriteData, m_scrollPosition));
-                        }
-                    }
-                    GUILayout.EndHorizontal();
-                }
-                EditorGUILayout.EndScrollView();
-            }
-        }
-
-        #endregion
-
-        #endregion
-
-        #region 查看Atlas引用
-
-        #region Atlas引用数据
-
-        private void ShowAtlas()
-        {
-            ShowTypeToolbar();
-            DrawAnalysisPanel("Atlas 引用", "查看每个 SpriteAtlas 包含的 Sprite 与引用它的 UI Prefab。",
-                s_atlasRefDataList.Count, AnalyzeReferences, s_atlasRefDataList.Count > 0 ? "重新分析" : "开始分析");
-
-            if (s_atlasRefDataList.Count == 0)
-            {
-                DrawEmptyState("暂无 Atlas 引用数据，点击“开始分析”扫描当前配置目录。");
-                return;
-            }
-
-            m_searchAtlasName = DrawSearchToolbar(m_searchAtlasName, "按 Atlas 路径筛选");
-
-            ShowAtlasTitle();
-            m_scrollPosition = EditorGUILayout.BeginScrollView(m_scrollPosition);
-            for (var index = 0; index < s_atlasRefDataList.Count; index++)
-            {
-                var data = s_atlasRefDataList[index];
-                if (!string.IsNullOrEmpty(m_searchAtlasName) && !data.SpriteFolderPath.Contains(m_searchAtlasName, StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
-                if (data == m_lastSelect)
-                {
-                    GUILayout.BeginHorizontal(m_selectStyle);
-                }
-                else
-                {
-                    GUILayout.BeginHorizontal();
-                }
-                ShowAtlasItem(data);
-                if (GUILayout.Button("查看包含Sprite", GUILayout.Width(150)))
-                {
-                    PushStackData(new RefStackData(ShowType.AtlasSprite, data, m_scrollPosition));
-                }
-                if (GUILayout.Button("查看引用Prefab", GUILayout.Width(150)))
-                {
-                    PushStackData(new RefStackData(ShowType.AtlasPrefab, data, m_scrollPosition));
-                }
-                GUILayout.EndHorizontal();
-            }
-            EditorGUILayout.EndScrollView();
-        }
-
-        private void ShowAtlasTitle()
-        {
-            GUILayout.BeginHorizontal(m_tableHeaderStyle);
-            GUILayout.Label("图集", GUILayout.Width(200));
-            GUILayout.Label("包含Sprite数量", GUILayout.Width(100));
-            GUILayout.Label("引用Prefab数量", GUILayout.Width(100));
-            GUILayout.EndHorizontal();
-        }
-
-        private void ShowAtlasItem(AtlasRefData data)
-        {
-            EditorGUI.BeginDisabledGroup(true);
-            DrawObjectField(data.Atlas, typeof(SpriteAtlas), false, GUILayout.Width(200));
-            EditorGUI.EndDisabledGroup();
-            GUILayout.Label(data.SpriteList.Count.ToString(), GUILayout.Width(100));
-            GUILayout.Label(data.PrefabInfoList.Count.ToString(), GUILayout.Width(100));
-        }
-
-        #endregion
-
-        #region Atlas包含Sprite
-
-        private void ShowAtlasSprite()
-        {
-            var curData = PeekStackData().Data as AtlasRefData;
-            if (curData != null)
-            {
-                ShowSpriteTitle();
-                m_scrollPosition = EditorGUILayout.BeginScrollView(m_scrollPosition);
-                foreach (var data in curData.SpriteList)
-                {
-                    if (data == m_lastSelect)
-                    {
-                        GUILayout.BeginHorizontal(m_selectStyle);
-                    }
-                    else
-                    {
-                        GUILayout.BeginHorizontal();
-                    }
-                    ShowSpriteItem(data);
-                    if (GUILayout.Button("查看引用原因", GUILayout.Width(150)))
-                    {
-                        PushStackData(new RefStackData(ShowType.SpritePrefab, data, m_scrollPosition));
-                    }
-                    GUILayout.EndHorizontal();
-                }
-                EditorGUILayout.EndScrollView();
-            }
-        }
-
-        #endregion
-
-
-        #region Atlas引用Prefab
-
-        private void ShowAtlasPrefab()
-        {
-            var curData = PeekStackData().Data as AtlasRefData;
-            if (curData != null)
-            {
-                ShowAtlasPrefabTitle();
-                m_scrollPosition = EditorGUILayout.BeginScrollView(m_scrollPosition);
-                foreach (var iter in curData.PrefabInfoList)
-                {
-                    var data = iter.Value;
-                    if (data == m_lastSelect)
-                    {
-                        GUILayout.BeginHorizontal(m_selectStyle);
-                    }
-                    else
-                    {
-                        GUILayout.BeginHorizontal();
-                    }
-                    ShowAtlasPrefabItem(data);
-                    if (GUILayout.Button("查看引用原因", GUILayout.Width(150)))
-                    {
-                        PushStackData(new RefStackData(ShowType.AtlasPrefabReason, data, m_scrollPosition));
-                    }
-                    GUILayout.EndHorizontal();
-                }
-                EditorGUILayout.EndScrollView();
-            }
-        }
-
-        private void ShowAtlasPrefabTitle()
-        {
-            GUILayout.BeginHorizontal(m_tableHeaderStyle);
-            GUILayout.Label("Prefab", GUILayout.Width(200));
-            GUILayout.Label("引用数量", GUILayout.Width(200));
-            GUILayout.EndHorizontal();
-        }
-
-        private void ShowAtlasPrefabItem(PrefabRefAtlasInfo data)
-        {
-            EditorGUI.BeginDisabledGroup(true);
-            DrawObjectField(data.Prefab, typeof(SpriteAtlas), false, GUILayout.Width(200));
-            EditorGUI.EndDisabledGroup();
-
-            GUILayout.Label(data.RefList.Count.ToString(), GUILayout.Width(100));
-        }
-
-        #endregion
-
-        #endregion
-
-        #region 查看场景选中界面引用
-
-        private void ShowSceneGameObject()
-        {
-            ShowTypeToolbar();
-            DrawAnalysisPanel("场景物体引用", "先刷新 Atlas 引用索引，再分析 Hierarchy 中当前选中的场景物体。",
-                m_selectedObjectReference?.AtlasInfoList.Count ?? 0, AnalyzeReferences,
-                s_prefabRefDataList.Count > 0 ? "刷新引用索引" : "生成引用索引");
-
-            if (s_prefabRefDataList.Count == 0)
-            {
-                DrawEmptyState("尚未生成引用索引，请先点击“生成引用索引”。");
-                return;
-            }
-
-            using (new EditorGUILayout.VerticalScope(m_panelStyle))
-            {
-                using (new EditorGUILayout.HorizontalScope())
-                {
-                    GUILayout.Label("当前选择", EditorStyles.boldLabel);
-                    GUILayout.FlexibleSpace();
-                    if (GUILayout.Button(new GUIContent("分析选中场景物体",
-                            EditorGUIUtility.IconContent("d_SceneViewOrtho").image), m_primaryButtonStyle,
-                        GUILayout.Width(170f)))
+                    DrawObject(GUILayoutUtility.GetRect(80f, 26f, GUILayout.ExpandWidth(true)), selection, "在 Hierarchy 中选择物体");
+                    if (GUILayout.Button(selection == null && m_selectedObjectReference != null ? "清除分析结果" : "分析选中物体",
+                            DGameEditorGUI.PrimaryButton, GUILayout.Width(116f)))
                     {
                         AnalyzeSelectedSceneObject();
                     }
                 }
-
-                if (Selection.activeGameObject == null)
-                {
-                    EditorGUILayout.HelpBox("请先在 Hierarchy 中选择一个场景物体。", MessageType.Info);
-                }
             }
 
-            ShowSceneGameObjectTitle();
-            GUILayout.BeginHorizontal();
-            ShowSceneGameObjectItem(m_selectedObjectReference);
-            if (m_selectedObjectReference != null)
+            if (m_selectedObjectReference?.Prefab == null)
+                return;
+
+            var result = m_selectedObjectReference;
+            using (DGameEditorGUI.Panel("分析结果", $"{result.AtlasInfoList.Count} 个图集分组"))
+            using (new EditorGUILayout.HorizontalScope())
             {
-                if (GUILayout.Button("查看引用原因", GUILayout.Width(150)))
+                DrawObject(GUILayoutUtility.GetRect(80f, 26f, GUILayout.ExpandWidth(true)), result.Prefab);
+                if (GUILayout.Button("查看引用", DGameEditorGUI.Button, GUILayout.Width(116f)))
+                    PushStackData(new RefStackData(ShowType.PrefabAtlas, result, m_scrollPosition));
+            }
+        }
+
+        private void DrawNavigation()
+        {
+            string title = Current.ShowType switch
+            {
+                ShowType.SpritePrefab or ShowType.AtlasPrefab => "引用此资源的 Prefab",
+                ShowType.PrefabAtlas => "引用的图集分组",
+                ShowType.AtlasSprite => "目录中的 Sprite",
+                _ => "Image 引用位置"
+            };
+            DGameEditorGUI.Header(title, $"第 {m_stackData.Count - 1} 层", icon: "SpriteAtlas Icon");
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                if (GUILayout.Button("返回上一级", DGameEditorGUI.PrimaryButton, GUILayout.Width(100f)))
                 {
-                    PushStackData(new RefStackData(ShowType.PrefabAtlas, m_selectedObjectReference, m_scrollPosition));
+                    PopStackData();
+                    GUIUtility.ExitGUI();
+                }
+                if (m_stackData.Count > 2 && GUILayout.Button("返回列表", DGameEditorGUI.Button, GUILayout.Width(88f)))
+                {
+                    while (m_stackData.Count > 1)
+                        PopStackData();
+                    GUIUtility.ExitGUI();
+                }
+                GUILayout.FlexibleSpace();
+                if (GUILayout.Button("扫描设置", DGameEditorGUI.Button, GUILayout.Width(88f)))
+                {
+                    m_showSettings = true;
+                    GUIUtility.ExitGUI();
                 }
             }
-            GUILayout.EndHorizontal();
+
+            using (DGameEditorGUI.Panel())
+            {
+                for (int i = 1; i < m_stackData.Count; i++)
+                {
+                    var page = m_stackData[i];
+                    var rect = GUILayoutUtility.GetRect(1f, 23f, GUILayout.ExpandWidth(true));
+                    var item = page.Data switch
+                    {
+                        SpriteRefData sprite => (UnityEngine.Object)sprite.Sprite,
+                        SpriteRefPrefabInfo reference => reference.Prefab,
+                        PrefabRefData prefab => prefab.Prefab,
+                        PrefabRefAtlasInfo atlas when page.ShowType == ShowType.AtlasPrefabReason => atlas.Prefab,
+                        PrefabRefAtlasInfo atlas => atlas.Atlas,
+                        AtlasRefData group => group.Atlas,
+                        _ => null
+                    };
+                    GUI.Label(new Rect(rect.x, rect.y, 34f, rect.height), $"{i:00}", DGameEditorGUI.MutedLabel);
+                    rect.xMin += 34f;
+                    DrawObject(rect, item, page.Data is AtlasRefData data ? data.SpriteFolderPath : "未匹配图集");
+                }
+            }
         }
 
-        private void ShowSceneGameObjectTitle()
+        private void DrawResults()
         {
-            GUILayout.BeginHorizontal(m_tableHeaderStyle);
-            GUILayout.Label("当前选中场景物体", GUILayout.Width(200));
-            GUILayout.Label("引用图集数量", GUILayout.Width(200));
-            GUILayout.EndHorizontal();
+            var page = Current;
+            bool sprites = page.ShowType is ShowType.Sprite or ShowType.AtlasSprite;
+            string placeholder = page.ShowType switch
+            {
+                ShowType.Sprite or ShowType.AtlasSprite => "按 Sprite 名称筛选",
+                ShowType.Atlas => "按 Sprite 目录筛选",
+                ShowType.PrefabAtlas => "按图集名称或 Sprite 目录筛选",
+                ShowType.SpritePrefabReason or ShowType.PrefabAtlasReason or ShowType.AtlasPrefabReason => "按层级路径、Sprite 或 Prefab 筛选",
+                _ => "按 Prefab 名称筛选"
+            };
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                string search = DGameEditorGUI.Search(page.Search, placeholder);
+                bool unreferenced = sprites
+                    ? GUILayout.Toggle(page.UnreferencedOnly, "仅零引用", GUILayout.Width(80f))
+                    : page.UnreferencedOnly;
+                if (page.Search != search || page.UnreferencedOnly != unreferenced)
+                {
+                    page.Search = search;
+                    if (m_stackData.Count == 1)
+                        m_tabSearch[m_activeTab] = search;
+                    page.UnreferencedOnly = unreferenced;
+                    m_scrollPosition = Vector2.zero;
+                    m_rowsDirty = true;
+                }
+
+                if (m_rowsDirty)
+                    RebuildRows(page);
+
+                GUILayout.Label($"{m_rows.Count} / {m_totalRows} 项", DGameEditorGUI.MutedLabel,
+                    GUILayout.ExpandWidth(false), GUILayout.Height(24f));
+            }
+
+            if (m_rows.Count == 0)
+            {
+                DGameEditorGUI.Note(m_totalRows == 0 ? "没有关联记录。" : "没有符合筛选条件的记录。");
+                return;
+            }
+
+            DrawTable(page.ShowType);
         }
 
-        private void ShowSceneGameObjectItem(PrefabRefData data)
+        // 仅在导航、筛选或重新分析时更新可见列表。目录是分析器已有的分组键，可能没有匹配的图集资源。
+        private void RebuildRows(RefStackData page)
         {
-            EditorGUI.BeginDisabledGroup(true);
-            DrawObjectField(data != null ? data.Prefab : null, typeof(GameObject), true, GUILayout.Width(200));
-            EditorGUI.EndDisabledGroup();
-            int count = data != null ? data.AtlasInfoList.Count : 0;
-            GUILayout.Label(count.ToString(), GUILayout.Width(100));
+            m_rows.Clear();
+            m_totalRows = 0;
+            m_rowsDirty = false;
+
+            void Add(object data, string folder = null)
+            {
+                m_totalRows++;
+                if (page.UnreferencedOnly && data is SpriteRefData sprite && sprite.PrefabInfoList.Count > 0)
+                    return;
+                if (string.IsNullOrEmpty(page.Search) || Matches(data, folder, page.Search))
+                    m_rows.Add((data, folder));
+            }
+
+            switch (page.ShowType)
+            {
+                case ShowType.Sprite:
+                    foreach (var data in s_spriteRefDataList)
+                        Add(data);
+                    break;
+                case ShowType.Prefab:
+                    foreach (var data in s_prefabRefDataList)
+                        Add(data);
+                    break;
+                case ShowType.Atlas:
+                    foreach (var data in s_atlasRefDataList)
+                        Add(data, data.SpriteFolderPath);
+                    break;
+                case ShowType.SpritePrefab:
+                    foreach (var data in ((SpriteRefData)page.Data).PrefabInfoList.Values)
+                        Add(data);
+                    break;
+                case ShowType.PrefabAtlas:
+                    foreach (var pair in ((PrefabRefData)page.Data).AtlasInfoList)
+                        Add(pair.Value, pair.Key);
+                    break;
+                case ShowType.AtlasSprite:
+                    foreach (var data in ((AtlasRefData)page.Data).SpriteList)
+                        Add(data);
+                    break;
+                case ShowType.AtlasPrefab:
+                    foreach (var data in ((AtlasRefData)page.Data).PrefabInfoList.Values)
+                        Add(data);
+                    break;
+                case ShowType.SpritePrefabReason:
+                    foreach (var data in ((SpriteRefPrefabInfo)page.Data).RefList)
+                        Add(data);
+                    break;
+                case ShowType.PrefabAtlasReason:
+                case ShowType.AtlasPrefabReason:
+                    foreach (var data in ((PrefabRefAtlasInfo)page.Data).RefList)
+                        Add(data);
+                    break;
+            }
         }
 
-        #endregion
+        private static bool Matches(object data, string folder, string search)
+        {
+            bool Contains(string text) => text != null && text.Contains(search, StringComparison.OrdinalIgnoreCase);
+            bool Named(UnityEngine.Object target) => target != null && Contains(target.name);
 
+            return Contains(folder) || (data switch
+            {
+                SpriteRefData sprite => Named(sprite.Sprite),
+                PrefabRefData prefab => Named(prefab.Prefab),
+                SpriteRefPrefabInfo reference => Named(reference.Prefab),
+                PrefabRefAtlasInfo atlas => folder != null ? Named(atlas.Atlas) : Named(atlas.Prefab),
+                SpriteRefInfo image => Contains(image.HierarchyPath) || Named(image.Sprite) || Named(image.Prefab),
+                _ => false
+            });
+        }
+
+        // 每列先保留最小宽度，剩余空间按比例分给名称和路径。宽度不足时整表横向滚动。
+        private static readonly (string title, float width, float share)[] SPRITE_COLUMNS =
+        {
+            ("Sprite", 122, 0.55f), ("所属图集", 112, 0.45f), ("引用 Prefab", 84, 0), ("纹理尺寸", 96, 0), ("", 98, 0)
+        };
+        private static readonly (string title, float width, float share)[] PREFAB_COLUMNS =
+        {
+            ("Prefab", 168, 1), ("图集分组", 100, 0), ("", 98, 0)
+        };
+        private static readonly (string title, float width, float share)[] ATLAS_COLUMNS =
+        {
+            ("图集", 124, 0.4f), ("Sprite 目录", 150, 0.6f), ("Sprite", 64, 0), ("Prefab", 64, 0), ("", 94, 0), ("", 98, 0)
+        };
+        private static readonly (string title, float width, float share)[] ATLAS_USAGE_COLUMNS =
+        {
+            ("图集", 130, 0.4f), ("Sprite 目录", 150, 0.6f), ("引用位置", 86, 0), ("", 94, 0)
+        };
+        private static readonly (string title, float width, float share)[] PREFAB_USAGE_COLUMNS =
+        {
+            ("Prefab", 168, 1), ("引用位置", 86, 0), ("", 94, 0)
+        };
+        private static readonly (string title, float width, float share)[] IMAGE_COLUMNS =
+        {
+            ("Prefab / 物体", 116, 0.2f), ("图集", 106, 0.16f), ("Sprite", 106, 0.18f), ("引用 Prefab", 86, 0),
+            ("层级路径", 158, 0.46f), ("", 58, 0), ("", 58, 0), ("", 94, 0)
+        };
+        private readonly Rect[] m_cells = new Rect[IMAGE_COLUMNS.Length];
+        private const float ROW_HEIGHT = 32f;
+
+        private void DrawTable(ShowType type)
+        {
+            var columns = type switch
+            {
+                ShowType.Sprite or ShowType.AtlasSprite => SPRITE_COLUMNS,
+                ShowType.Prefab => PREFAB_COLUMNS,
+                ShowType.Atlas => ATLAS_COLUMNS,
+                ShowType.PrefabAtlas => ATLAS_USAGE_COLUMNS,
+                ShowType.AtlasPrefab or ShowType.SpritePrefab => PREFAB_USAGE_COLUMNS,
+                _ => IMAGE_COLUMNS
+            };
+            var area = GUILayoutUtility.GetRect(0f, 0f, GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true));
+            if (area.height <= 28f)
+                return;
+
+            var header = new Rect(area.x, area.y, area.width, 28f);
+            area.yMin = header.yMax;
+            int count = type == ShowType.SpritePrefabReason ? columns.Length - 1 : columns.Length;
+            float minimum = 0f;
+            for (int i = 0; i < count; i++)
+                minimum += columns[i].width;
+
+            float extra = Mathf.Max(0f, area.width - 16f - minimum);
+            var content = new Rect(0, 0, minimum + extra, m_rows.Count * ROW_HEIGHT);
+            float x = 0f;
+            for (int i = 0; i < count; i++)
+            {
+                var width = columns[i].width + extra * columns[i].share;
+                m_cells[i] = new Rect(x + 5f, 0f, width - 10f, 26f);
+                x += width;
+            }
+
+            m_scrollPosition = GUI.BeginScrollView(area, m_scrollPosition, content, false, true);
+            var scroll = m_scrollPosition;
+            int first = Mathf.Max(0, Mathf.FloorToInt(scroll.y / ROW_HEIGHT));
+            int end = Mathf.Min(m_rows.Count, Mathf.CeilToInt((scroll.y + area.height) / ROW_HEIGHT));
+            for (int index = first; index < end; index++)
+            {
+                var row = m_rows[index];
+                float top = index * ROW_HEIGHT;
+                bool selected = row.data == m_lastSelect;
+                if (Event.current.type == EventType.Repaint && (selected || index % 2 != 0))
+                {
+                    var color = selected ? DGameEditorGUI.Accent : DGameEditorGUI.Text;
+                    color.a = selected ? 0.14f : 0.035f;
+                    EditorGUI.DrawRect(new Rect(0f, top, content.width, ROW_HEIGHT), color);
+                }
+                for (int i = 0; i < count; i++)
+                    m_cells[i].y = top + 3f;
+
+                DrawRow(type, row.data, row.folder);
+            }
+            GUI.EndScrollView();
+
+            GUI.BeginGroup(header);
+            if (Event.current.type == EventType.Repaint)
+                EditorGUI.DrawRect(new Rect(0f, header.height - 1f, header.width, 1f), DGameEditorGUI.Line);
+            for (int i = 0; i < count; i++)
+            {
+                var rect = m_cells[i];
+                rect.x -= scroll.x;
+                rect.y = 0f;
+                GUI.Label(rect, columns[i].title, DGameEditorGUI.Heading);
+            }
+            GUI.EndGroup();
+        }
+
+        private void DrawRow(ShowType type, object data, string folder)
+        {
+            var cells = m_cells;
+            switch (data)
+            {
+                case SpriteRefData sprite:
+                    DrawObject(cells[0], sprite.Sprite);
+                    DrawObject(cells[1], sprite.Atlas, "未匹配图集");
+                    GUI.Label(cells[2], sprite.PrefabInfoList.Count.ToString());
+                    var texture = sprite.Sprite != null ? sprite.Sprite.texture : null;
+                    GUI.Label(cells[3], texture != null ? $"{texture.width} × {texture.height}" : "—", DGameEditorGUI.MutedLabel);
+                    DrillDown(cells[4], "查看 Prefab", ShowType.SpritePrefab, sprite);
+                    break;
+
+                case PrefabRefData prefab:
+                    DrawObject(cells[0], prefab.Prefab);
+                    GUI.Label(cells[1], prefab.AtlasInfoList.Count.ToString());
+                    DrillDown(cells[2], "查看图集", ShowType.PrefabAtlas, prefab);
+                    break;
+
+                case AtlasRefData atlas:
+                    DrawObject(cells[0], atlas.Atlas, "未匹配图集");
+                    GUI.Label(cells[1], new GUIContent(folder, folder), DGameEditorGUI.MutedLabel);
+                    GUI.Label(cells[2], atlas.SpriteList.Count.ToString());
+                    GUI.Label(cells[3], atlas.PrefabInfoList.Count.ToString());
+                    DrillDown(cells[4], "查看 Sprite", ShowType.AtlasSprite, atlas);
+                    DrillDown(cells[5], "查看 Prefab", ShowType.AtlasPrefab, atlas);
+                    break;
+
+                case SpriteRefPrefabInfo reference:
+                    DrawObject(cells[0], reference.Prefab);
+                    GUI.Label(cells[1], reference.RefList.Count.ToString());
+                    DrillDown(cells[2], "查看位置", ShowType.SpritePrefabReason, reference);
+                    break;
+
+                case PrefabRefAtlasInfo usage when type == ShowType.PrefabAtlas:
+                    DrawObject(cells[0], usage.Atlas, "未匹配图集");
+                    GUI.Label(cells[1], new GUIContent(folder, folder), DGameEditorGUI.MutedLabel);
+                    GUI.Label(cells[2], usage.RefList.Count.ToString());
+                    DrillDown(cells[3], "查看位置", ShowType.PrefabAtlasReason, usage);
+                    break;
+
+                case PrefabRefAtlasInfo usage:
+                    DrawObject(cells[0], usage.Prefab);
+                    GUI.Label(cells[1], usage.RefList.Count.ToString());
+                    DrillDown(cells[2], "查看位置", ShowType.AtlasPrefabReason, usage);
+                    break;
+
+                case SpriteRefInfo image:
+                    DrawObject(cells[0], image.Prefab);
+                    DrawObject(cells[1], image.Atlas, "未匹配图集");
+                    DrawObject(cells[2], image.Sprite);
+                    s_spriteRefDataBySprite.TryGetValue(image.Sprite, out var spriteData);
+                    GUI.Label(cells[3], spriteData?.PrefabInfoList.Count.ToString() ?? "—");
+                    GUI.Label(cells[4], new GUIContent(image.HierarchyPath, image.HierarchyPath));
+                    if (GUI.Button(cells[5], new GUIContent("复制", "复制层级路径"), DGameEditorGUI.Button))
+                        EditorGUIUtility.systemCopyBuffer = image.HierarchyPath;
+                    using (new EditorGUI.DisabledScope(image.Prefab == null))
+                    {
+                        if (GUI.Button(cells[6], "定位", DGameEditorGUI.Button))
+                            LocateImage(image);
+                    }
+                    if (type != ShowType.SpritePrefabReason)
+                    {
+                        using (new EditorGUI.DisabledScope(spriteData == null))
+                            DrillDown(cells[7], "查看 Sprite", ShowType.SpritePrefab, spriteData);
+                    }
+                    break;
+            }
+        }
+
+        private void DrillDown(Rect rect, string text, ShowType next, object data)
+        {
+            if (GUI.Button(rect, text, DGameEditorGUI.Button))
+                PushStackData(new RefStackData(next, data, m_scrollPosition));
+        }
+
+        private static void DrawObject(Rect rect, UnityEngine.Object target, string missing = "资源丢失")
+        {
+            if (target == null)
+            {
+                GUI.Label(rect, missing, DGameEditorGUI.MutedLabel);
+                return;
+            }
+
+            EditorGUIUtility.AddCursorRect(rect, MouseCursor.Link);
+            if (GUI.Button(rect, GUIContent.none, GUIStyle.none))
+            {
+                Selection.activeObject = target;
+                EditorGUIUtility.PingObject(target);
+            }
+
+            if (Event.current.type == EventType.Repaint)
+            {
+                var icon = EditorGUIUtility.ObjectContent(target, target.GetType()).image;
+                if (icon != null)
+                {
+                    GUI.DrawTexture(new Rect(rect.x, rect.center.y - 8f, 16f, 16f), icon, ScaleMode.ScaleToFit);
+                    rect.xMin += 19f;
+                }
+                var name = target.name;
+                GUI.Label(rect, new GUIContent(name, name), EditorStyles.label);
+            }
+        }
+
+        private void LocateImage(SpriteRefInfo image)
+        {
+            bool scene = m_stackData[0].ShowType == ShowType.SceneGameObject;
+            var root = scene ? m_selectedObjectReference?.Prefab : image.Prefab;
+            if (!scene && EditorUtility.IsPersistent(root))
+            {
+                var path = AssetDatabase.GetAssetPath(root);
+                root = PrefabStageUtility.OpenPrefab(path)?.prefabContentsRoot;
+            }
+
+            if (root == null)
+                return;
+
+            var target = root.transform.Find(image.HierarchyPath);
+            if (target == null && image.HierarchyPath == BuildHierarchyPath(root.transform, root.transform))
+                target = root.transform;
+            if (target != null)
+            {
+                EditorGUIUtility.PingObject(target.gameObject);
+                Selection.activeGameObject = target.gameObject;
+            }
+        }
     }
 }

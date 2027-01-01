@@ -1,5 +1,4 @@
 using System;
-using System.Collections;
 using System.Collections.Generic;
 using UnityEditor;
 using UnityEngine;
@@ -19,10 +18,10 @@ namespace DGame
 
         private static readonly string[] m_playModeNames = new string[]
         {
-            "EditorSimulateMode (编辑器下的模拟模式)",
-            "OfflinePlayMode (单机模式)",
-            "HostPlayMode (联机运行模式)",
-            "WebGLPlayMode (WebGL运行模式)"
+            "编辑器模拟",
+            "单机离线",
+            "联机运行",
+            "WebGL"
         };
 
         private static readonly string[] m_encryptionNames = new string[]
@@ -47,12 +46,11 @@ namespace DGame
         private SerializedProperty m_failedTryAgain;
         private SerializedProperty m_packageName;
         private SerializedProperty m_downloadingMaxNum;
-        private int m_packageNameIndex;
         private int m_encryptionNameIndex;
-        private string[] m_packageNames;
+        private AssetBundleCollectorSetting m_collector;
+        private string m_collectorIssue;
 
         // UI状态
-        private Vector2 m_scrollPosition;
         private bool m_showBasicSettings = true;
         private bool m_showResourcePoolSettings = true;
         private bool m_showDownloadSettings = true;
@@ -60,36 +58,38 @@ namespace DGame
         private bool m_showRuntimeInfo = true;
         private bool m_showOverview = true;
 
-        // 颜色定义
-        private Color m_headerColor = new Color(0.1f, 0.5f, 0.8f, 1f);
-        private Color m_warningColor = new Color(1f, 0.6f, 0.2f, 1f);
-        private Color m_successColor = new Color(0.2f, 0.8f, 0.3f, 1f);
+        private (bool, bool, bool, bool, bool, bool) PanelStates =>
+            (m_showBasicSettings, m_showResourcePoolSettings, m_showDownloadSettings, m_showAdvancedSettings,
+                m_showRuntimeInfo, m_showOverview);
 
         public override void OnInspectorGUI()
         {
             base.OnInspectorGUI();
             serializedObject.Update();
+            var t = (ResourceModuleDriver)target;
 
-            ResourceModuleDriver t = (ResourceModuleDriver)target;
-
-            // 绘制标题区域
-            DrawInspectorHeader();
-
-            EditorGUI.BeginDisabledGroup(EditorApplication.isPlayingOrWillChangePlaymode);
+            var panels = PanelStates;
+            using (DGameEditorGUI.Page(true))
             {
-                DrawBasicSettings(t);
-                DrawResourcePoolSettings(t);
-                DrawDownloadSettings(t);
-                DrawAdvancedSettings(t);
-            }
-            EditorGUI.EndDisabledGroup();
+                bool readOnly = EditorApplication.isPlayingOrWillChangePlaymode;
+                int mode = m_playMode.enumValueIndex;
+                string modeName = mode >= 0 && mode < m_playModeNames.Length ? m_playModeNames[mode] : "未知模式";
+                DGameEditorGUI.Header("资源模块", readOnly ? "只读" : "YooAsset");
+                DGameEditorGUI.Foldout(() => DrawStatistics(t), "配置概览", ref m_showOverview, modeName);
+                DrawRuntimeInfo(t);
 
-            DrawRuntimeInfo(t);
-            DrawStatistics(t);
+                using (new EditorGUI.DisabledScope(readOnly))
+                {
+                    DGameEditorGUI.Foldout(() => DrawBasicSettings(t), "资源包设置", ref m_showBasicSettings);
+                    DGameEditorGUI.Foldout(() => DrawResourcePoolSettings(t), "回收与对象池", ref m_showResourcePoolSettings);
+                    DGameEditorGUI.Foldout(() => DrawDownloadSettings(t), "下载设置", ref m_showDownloadSettings,
+                        $"并发 {m_downloadingMaxNum.intValue} · 重试 {m_failedTryAgain.intValue}");
+                    DGameEditorGUI.Foldout(() => DrawAdvancedSettings(t), "异步加载", ref m_showAdvancedSettings);
+                }
+            }
 
             serializedObject.ApplyModifiedProperties();
-
-            if (GUI.changed)
+            if (GUI.changed || panels != PanelStates)
             {
                 SavePanelStates();
             }
@@ -100,437 +100,322 @@ namespace DGame
             return EditorApplication.isPlaying;
         }
 
-        private void DrawInspectorHeader()
+        private void DrawStatistics(ResourceModuleDriver t)
         {
-            GUILayout.Space(5);
-
-            var titleStyle = new GUIStyle(EditorStyles.largeLabel)
+            DGameEditorGUI.Metrics(("边玩边下", m_updatableWhilePlaying.boolValue ? "开启" : "关闭"),
+                ("模块回收", m_useSystemUnloadUnusedAssets.boolValue ? "开启" : "关闭"),
+                ("池容量", m_assetPoolCapacity.intValue.ToString()));
+            DGameEditorGUI.KeyValue("资源包", m_packageName.stringValue, true);
+            if ((int)t.PlayMode != m_playMode.intValue)
             {
-                fontSize = 14,
-                fontStyle = FontStyle.Bold,
-                alignment = TextAnchor.MiddleCenter
-            };
+                DGameEditorGUI.Note($"工具栏覆盖了运行模式，编辑器使用 {t.PlayMode}。", MessageType.Warning);
+            }
 
-            var icon = EditorGUIUtility.IconContent("Prefab Icon").image;
-            EditorGUILayout.LabelField(new GUIContent(" DGame资源模块配置", icon, "Resource Module Configuration"),
-                titleStyle);
-
-            var subtitleStyle = new GUIStyle(EditorStyles.centeredGreyMiniLabel)
+            using (new EditorGUI.DisabledScope(EditorApplication.isPlayingOrWillChangePlaymode))
+            using (new EditorGUILayout.HorizontalScope())
             {
-                alignment = TextAnchor.MiddleCenter
-            };
-
-            EditorGUILayout.LabelField("配置 YooAsset 资源管理系统", subtitleStyle);
-            EditorGUILayout.Space(6);
-        }
-
-        private void DrawBasicSettings(ResourceModuleDriver t)
-        {
-            UnityEditorUtil.LayoutFoldoutBox(() =>
-            {
-                EditorGUILayout.BeginVertical("HelpBox");
+                if (GUILayout.Button("刷新配置", DGameEditorGUI.Button))
                 {
-                    // 资源运行模式
-                    EditorGUILayout.LabelField("资源运行模式", EditorStyles.boldLabel);
-                    if (EditorApplication.isPlaying && IsPrefabInHierarchy(t.gameObject))
-                    {
-                        EditorGUILayout.EnumPopup("当前模式", t.PlayMode);
-                    }
-                    else
-                    {
-                        int currentIndex = m_playMode.enumValueIndex;
-                        int selectedIndex = EditorGUILayout.Popup("运行模式", currentIndex, m_playModeNames);
-                        if (selectedIndex != currentIndex)
-                        {
-                            m_playMode.enumValueIndex = selectedIndex;
-                        }
-                    }
-
-                    EditorGUILayout.Space(5);
-
-                    // 资源加密模式
-                    EditorGUILayout.LabelField("资源加密模式", EditorStyles.boldLabel);
-                    if (EditorApplication.isPlaying && IsPrefabInHierarchy(t.gameObject))
-                    {
-                        EditorGUILayout.EnumPopup("当前加密", t.EncryptionType);
-                    }
-                    else
-                    {
-                        int selectedIndex = EditorGUILayout.Popup("加密方式", m_encryptionNameIndex, m_encryptionNames);
-                        if (selectedIndex != m_encryptionNameIndex)
-                        {
-                            m_encryptionNameIndex = selectedIndex;
-                            m_encryptionType.enumValueIndex = selectedIndex;
-                        }
-                    }
-
-                    EditorGUILayout.Space(5);
-
-                    // 资源包名
-                    EditorGUILayout.LabelField("资源包配置", EditorStyles.boldLabel);
-                    m_packageNames = GetBuildPackageNames().ToArray();
-                    m_packageNameIndex = Array.IndexOf(m_packageNames, m_packageName.stringValue);
-
-                    if (m_packageNameIndex < 0)
-                    {
-                        m_packageNameIndex = 0;
-                    }
-                    m_packageNameIndex = EditorGUILayout.Popup("资源包名", m_packageNameIndex, m_packageNames);
-                    if (m_packageName.stringValue != m_packageNames[m_packageNameIndex])
-                    {
-                        m_packageName.stringValue = m_packageNames[m_packageNameIndex];
-                    }
-
-                    EditorGUILayout.Space(3);
-                    EditorGUILayout.HelpBox(GetPlayModeDescription(m_playMode.enumValueIndex), MessageType.Info);
+                    RefreshTypeNames();
+                    RefreshEncryptionIndex();
                 }
-                EditorGUILayout.EndVertical();
-            }, "基础设置", ref m_showBasicSettings, true);
 
-            EditorGUILayout.Space(5);
-        }
-
-        private void DrawResourcePoolSettings(ResourceModuleDriver t)
-        {
-            UnityEditorUtil.LayoutFoldoutBox(() =>
-            {
-                EditorGUILayout.BeginVertical("HelpBox");
+                if (GUILayout.Button("保存配置", DGameEditorGUI.PrimaryButton))
                 {
-                    // 资源回收设置
-                    EditorGUILayout.LabelField("资源回收设置", EditorStyles.boldLabel);
-
-                    bool useSystemUnloadUnusedAssets = EditorGUILayout.ToggleLeft(
-                        new GUIContent("使用资源模块卸载回收资源", "启用自动资源回收"),
-                        m_useSystemUnloadUnusedAssets.boolValue);
-
-                    if (useSystemUnloadUnusedAssets != m_useSystemUnloadUnusedAssets.boolValue)
-                    {
-                        if (EditorApplication.isPlaying)
-                        {
-                            t.UseSystemUnloadUnusedAssets = useSystemUnloadUnusedAssets;
-                        }
-                        else
-                        {
-                            m_useSystemUnloadUnusedAssets.boolValue = useSystemUnloadUnusedAssets;
-                        }
-                    }
-
-                    if (useSystemUnloadUnusedAssets)
-                    {
-                        float minUnloadUnusedAssetsInterval = EditorGUILayout.Slider(
-                            new GUIContent("最小回收间隔(秒)", "资源回收的最小时间间隔"),
-                            m_minUnloadUnusedAssetsInterval.floatValue, 0f, 3600f);
-
-                        if (Mathf.Abs(minUnloadUnusedAssetsInterval - m_minUnloadUnusedAssetsInterval.floatValue) > 0.01f)
-                        {
-                            if (EditorApplication.isPlaying)
-                            {
-                                t.MinUnloadUnusedAssetsInterval = minUnloadUnusedAssetsInterval;
-                            }
-                            else
-                            {
-                                m_minUnloadUnusedAssetsInterval.floatValue = minUnloadUnusedAssetsInterval;
-                            }
-                        }
-
-                        float maxUnloadUnusedAssetsInterval = EditorGUILayout.Slider(
-                            new GUIContent("最大回收间隔(秒)", "资源回收的最大时间间隔"),
-                            m_maxUnloadUnusedAssetsInterval.floatValue, 0f, 3600f);
-
-                        if (Mathf.Abs(maxUnloadUnusedAssetsInterval - m_maxUnloadUnusedAssetsInterval.floatValue) > 0.01f)
-                        {
-                            if (EditorApplication.isPlaying)
-                            {
-                                t.MaxUnloadUnusedAssetsInterval = maxUnloadUnusedAssetsInterval;
-                            }
-                            else
-                            {
-                                m_maxUnloadUnusedAssetsInterval.floatValue = maxUnloadUnusedAssetsInterval;
-                            }
-                        }
-                    }
-
-                    EditorGUILayout.Space(5);
-
-                    // 对象池设置
-                    EditorGUILayout.LabelField("对象池设置", EditorStyles.boldLabel);
-
-                    float assetAutoReleaseInterval = EditorGUILayout.FloatField(
-                        new GUIContent("自动释放间隔(秒)", "资源对象池自动释放对象的时间间隔"),
-                        m_assetAutoReleaseInterval.floatValue);
-
-                    if (Mathf.Abs(assetAutoReleaseInterval - m_assetAutoReleaseInterval.floatValue) > 0.01f)
-                    {
-                        if (EditorApplication.isPlaying)
-                        {
-                            t.AssetAutoReleaseInterval = assetAutoReleaseInterval;
-                        }
-                        else
-                        {
-                            m_assetAutoReleaseInterval.floatValue = assetAutoReleaseInterval;
-                        }
-                    }
-
-                    int assetCapacity = EditorGUILayout.IntField(
-                        new GUIContent("对象池容量", "资源对象池的最大容量"),
-                        m_assetPoolCapacity.intValue);
-
-                    if (assetCapacity != m_assetPoolCapacity.intValue)
-                    {
-                        if (EditorApplication.isPlaying)
-                        {
-                            t.AssetCapacity = assetCapacity;
-                        }
-                        else
-                        {
-                            m_assetPoolCapacity.intValue = assetCapacity;
-                        }
-                    }
-
-                    float assetExpireTime = EditorGUILayout.FloatField(
-                        new GUIContent("资源过期时间(秒)", "资源在对象池中的过期时间"),
-                        m_assetExpireTime.floatValue);
-
-                    if (Mathf.Abs(assetExpireTime - m_assetExpireTime.floatValue) > 0.01f)
-                    {
-                        if (EditorApplication.isPlaying)
-                        {
-                            t.AssetExpireTime = assetExpireTime;
-                        }
-                        else
-                        {
-                            m_assetExpireTime.floatValue = assetExpireTime;
-                        }
-                    }
-
-                    int assetPoolPriority = EditorGUILayout.IntField(
-                        new GUIContent("对象池优先级", "资源对象池的优先级"),
-                        m_assetPoolPriority.intValue);
-
-                    if (assetPoolPriority != m_assetPoolPriority.intValue)
-                    {
-                        if (EditorApplication.isPlaying)
-                        {
-                            t.AssetPriority = assetPoolPriority;
-                        }
-                        else
-                        {
-                            m_assetPoolPriority.intValue = assetPoolPriority;
-                        }
-                    }
-
-                    EditorGUILayout.Space(3);
-                    EditorGUILayout.HelpBox("合理配置资源池参数可以有效管理内存使用", MessageType.Info);
+                    serializedObject.ApplyModifiedProperties();
+                    Debug.Log("资源模块配置已保存");
                 }
-                EditorGUILayout.EndVertical();
-            }, "资源池设置", ref m_showResourcePoolSettings, true);
-
-            EditorGUILayout.Space(5);
-        }
-
-        private void DrawDownloadSettings(ResourceModuleDriver t)
-        {
-            UnityEditorUtil.LayoutFoldoutBox(() =>
-            {
-                EditorGUILayout.BeginVertical("HelpBox");
-                {
-                    // 边玩边下
-                    bool updatableWhilePlaying = EditorGUILayout.ToggleLeft(
-                        new GUIContent("允许边玩边下", "游戏运行时允许下载资源"),
-                        m_updatableWhilePlaying.boolValue);
-
-                    if (updatableWhilePlaying != m_updatableWhilePlaying.boolValue)
-                    {
-                        if (EditorApplication.isPlaying)
-                        {
-                            t.updatableWhilePlaying = updatableWhilePlaying;
-                        }
-                        else
-                        {
-                            m_updatableWhilePlaying.boolValue = updatableWhilePlaying;
-                        }
-                    }
-
-                    EditorGUILayout.Space(5);
-
-                    // 下载限制
-                    int downloadingMaxNum = EditorGUILayout.IntSlider(
-                        new GUIContent("最大下载数量", "同时进行的最大下载任务数"),
-                        m_downloadingMaxNum.intValue, 1, 48);
-
-                    if (downloadingMaxNum != m_downloadingMaxNum.intValue)
-                    {
-                        if (EditorApplication.isPlaying)
-                        {
-                            t.DownloadingMaxNum = downloadingMaxNum;
-                        }
-                        else
-                        {
-                            m_downloadingMaxNum.intValue = downloadingMaxNum;
-                        }
-                    }
-
-                    // 重试设置
-                    int failedTryAgain = EditorGUILayout.IntSlider(
-                        new GUIContent("失败重试次数", "下载失败时的重试次数"),
-                        m_failedTryAgain.intValue, 1, 48);
-
-                    if (failedTryAgain != m_failedTryAgain.intValue)
-                    {
-                        if (EditorApplication.isPlaying)
-                        {
-                            t.FailedTryAgain = failedTryAgain;
-                        }
-                        else
-                        {
-                            m_failedTryAgain.intValue = failedTryAgain;
-                        }
-                    }
-
-                    EditorGUILayout.Space(3);
-                    EditorGUILayout.HelpBox("下载设置影响网络资源加载的效率和稳定性", MessageType.Info);
-                }
-                EditorGUILayout.EndVertical();
-            }, "下载设置", ref m_showDownloadSettings, true);
-
-            EditorGUILayout.Space(5);
-        }
-
-        private void DrawAdvancedSettings(ResourceModuleDriver t)
-        {
-            UnityEditorUtil.LayoutFoldoutBox(() =>
-            {
-                EditorGUILayout.BeginVertical("HelpBox");
-                {
-                    int milliseconds = EditorGUILayout.IntSlider(
-                        new GUIContent("异步帧时间限制(毫秒)", "每帧异步处理资源操作的最大时间"),
-                        m_milliseconds.intValue, 1, 100);
-
-                    if (milliseconds != m_milliseconds.intValue)
-                    {
-                        if (EditorApplication.isPlaying)
-                        {
-                            t.milliseconds = milliseconds;
-                        }
-                        else
-                        {
-                            m_milliseconds.intValue = milliseconds;
-                        }
-                    }
-
-                    bool autoUnloadBundleWhenUnused = EditorGUILayout.ToggleLeft(
-                        new GUIContent("自动释放资源引用计数为0的资源包", "自动释放资源引用计数为0的资源包"),
-                        m_autoUnloadBundleWhenUnused.boolValue);
-
-                    if (autoUnloadBundleWhenUnused != m_autoUnloadBundleWhenUnused.boolValue)
-                    {
-                        if (EditorApplication.isPlaying)
-                        {
-                            t.autoUnloadBundleWhenUnused = autoUnloadBundleWhenUnused;
-                        }
-                        else
-                        {
-                            m_autoUnloadBundleWhenUnused.boolValue = autoUnloadBundleWhenUnused;
-                        }
-                    }
-
-                    EditorGUILayout.Space(3);
-                    string tips = $"异步操作每帧最多处理 {milliseconds}ms 的资源操作，避免卡顿\n" +
-                                  $"自动释放资源引用计数为0的资源包: {(m_autoUnloadBundleWhenUnused.boolValue ? "启用" : "禁用")}";
-                    EditorGUILayout.HelpBox(tips, MessageType.Info);
-                }
-                EditorGUILayout.EndVertical();
-            }, "高级设置", ref m_showAdvancedSettings, true);
-
-            EditorGUILayout.Space(5);
+            }
         }
 
         private void DrawRuntimeInfo(ResourceModuleDriver t)
         {
             if (EditorApplication.isPlaying && IsPrefabInHierarchy(t.gameObject))
             {
-                UnityEditorUtil.LayoutFoldoutBox(() =>
+                DGameEditorGUI.Foldout(() =>
                 {
-                    EditorGUILayout.BeginVertical("HelpBox");
+                    DGameEditorGUI.KeyValue("实际模式", t.PlayMode.ToString());
+                    DGameEditorGUI.KeyValue("回收计时",
+                        $"{t.LastUnloadUnusedAssetsOperationElapsedSeconds:F2} / {t.MaxUnloadUnusedAssetsInterval:F2} 秒");
+                    DGameEditorGUI.KeyValue("适用游戏版本",
+                        string.IsNullOrEmpty(t.ApplicableGameVersion) ? "未提供" : t.ApplicableGameVersion);
+                    if (!string.IsNullOrEmpty(t.PackageVersion))
                     {
-                        EditorGUILayout.BeginHorizontal();
-                        {
-                            EditorGUILayout.LabelField("资源回收状态:", GUILayout.Width(100));
-                            EditorGUILayout.LabelField(
-                                Utility.StringUtil.Format("{0:F2} / {1:F2}",
-                                    t.LastUnloadUnusedAssetsOperationElapsedSeconds,
-                                    t.MaxUnloadUnusedAssetsInterval),
-                                EditorStyles.miniLabel);
-                        }
-                        EditorGUILayout.EndHorizontal();
-
-                        EditorGUILayout.BeginHorizontal();
-                        {
-                            EditorGUILayout.LabelField("游戏版本:", GUILayout.Width(100));
-                            EditorGUILayout.LabelField(
-                                !string.IsNullOrEmpty(t.ApplicableGameVersion) ? t.ApplicableGameVersion : "<Unknown>",
-                                EditorStyles.miniLabel);
-                        }
-                        EditorGUILayout.EndHorizontal();
-
-                        EditorGUILayout.Space(3);
-                        EditorGUILayout.HelpBox("实时监控资源使用状态", MessageType.Info);
+                        DGameEditorGUI.KeyValue("资源包版本", t.PackageVersion, true);
                     }
-                    EditorGUILayout.EndVertical();
-                }, "运行时信息", ref m_showRuntimeInfo, true);
-
-                EditorGUILayout.Space(5);
+                }, "运行状态", ref m_showRuntimeInfo);
             }
         }
 
-        private void DrawStatistics(ResourceModuleDriver t)
+        private void DrawBasicSettings(ResourceModuleDriver t)
         {
-            UnityEditorUtil.LayoutFoldoutBox(() =>
+            if (EditorApplication.isPlaying && IsPrefabInHierarchy(t.gameObject))
             {
-                EditorGUILayout.BeginVertical("HelpBox");
+                EditorGUILayout.EnumPopup("当前模式", t.PlayMode);
+                EditorGUILayout.EnumPopup("当前加密", t.EncryptionType);
+            }
+            else
+            {
+                int currentIndex = m_playMode.enumValueIndex;
+                int selectedIndex = EditorGUILayout.Popup(new GUIContent("运行模式", GetPlayModeDescription(currentIndex)),
+                    currentIndex, m_playModeNames);
+                if (selectedIndex != currentIndex)
                 {
-                    int modeIndex = m_playMode.enumValueIndex;
-                    DrawSummaryRow("运行模式", modeIndex >= 0 && modeIndex < m_playModeNames.Length
-                        ? m_playModeNames[modeIndex].Split(' ')[0]
-                        : "未知");
-
-                    DrawSummaryRow("资源包", m_packageName.stringValue);
-                    DrawSummaryRow("边玩边下", m_updatableWhilePlaying.boolValue ? "启用" : "禁用");
-                    DrawSummaryRow("自动回收", m_useSystemUnloadUnusedAssets.boolValue ? "启用" : "禁用");
-
-                    EditorGUILayout.Space(5);
-                    EditorGUI.BeginDisabledGroup(EditorApplication.isPlayingOrWillChangePlaymode);
-                    {
-                        EditorGUILayout.BeginHorizontal();
-                        {
-                            if (GUILayout.Button("刷新配置", GUILayout.Height(24)))
-                            {
-                                RefreshTypeNames();
-                                RefreshEncryptionIndex();
-                            }
-
-                            if (GUILayout.Button("保存配置", GUILayout.Height(24)))
-                            {
-                                serializedObject.ApplyModifiedProperties();
-                                Debug.Log("资源模块配置已保存");
-                            }
-                        }
-                        EditorGUILayout.EndHorizontal();
-                    }
-                    EditorGUI.EndDisabledGroup();
+                    m_playMode.enumValueIndex = selectedIndex;
                 }
-                EditorGUILayout.EndVertical();
-            }, "配置概览", ref m_showOverview, true);
+
+                RefreshEncryptionIndex();
+                selectedIndex = EditorGUILayout.Popup("加密方式", m_encryptionNameIndex, m_encryptionNames);
+                if (selectedIndex != m_encryptionNameIndex)
+                {
+                    m_encryptionNameIndex = selectedIndex;
+                    m_encryptionType.enumValueIndex = selectedIndex;
+                }
+            }
+
+            if (m_collector == null)
+            {
+                DGameEditorGUI.Note(m_collectorIssue ?? "资源收集配置已失效，请刷新配置。", MessageType.Warning);
+                return;
+            }
+
+            string[] names = GetBuildPackageNames().ToArray();
+            if (names.Length == 0)
+            {
+                DGameEditorGUI.Note("YooAsset 收集配置中没有资源包。", MessageType.Warning);
+                return;
+            }
+
+            int packageIndex = Array.IndexOf(names, m_packageName.stringValue);
+            int selected = EditorGUILayout.Popup("资源包名", packageIndex, names);
+            if (selected >= 0 && selected < names.Length && selected != packageIndex)
+            {
+                m_packageName.stringValue = names[selected];
+            }
+            else if (packageIndex < 0)
+            {
+                DGameEditorGUI.Note("当前包名在收集配置中不存在，请从列表重新选择。", MessageType.Warning);
+            }
         }
 
-        private void DrawSummaryRow(string label, string value)
+        private void DrawResourcePoolSettings(ResourceModuleDriver t)
         {
-            EditorGUILayout.BeginHorizontal();
+            bool useSystemUnloadUnusedAssets = EditorGUILayout.ToggleLeft(
+                new GUIContent("使用资源模块自动回收", "按最小间隔检查失效引用，完整扫描时同步释放未使用的资源。"),
+                m_useSystemUnloadUnusedAssets.boolValue);
+
+            if (useSystemUnloadUnusedAssets != m_useSystemUnloadUnusedAssets.boolValue)
             {
-                EditorGUILayout.LabelField(label, GUILayout.Width(90));
-                EditorGUILayout.LabelField(value, EditorStyles.miniLabel);
+                if (EditorApplication.isPlaying)
+                {
+                    t.UseSystemUnloadUnusedAssets = useSystemUnloadUnusedAssets;
+                }
+                else
+                {
+                    m_useSystemUnloadUnusedAssets.boolValue = useSystemUnloadUnusedAssets;
+                }
             }
-            EditorGUILayout.EndHorizontal();
+
+            if (useSystemUnloadUnusedAssets)
+            {
+                float minUnloadUnusedAssetsInterval = EditorGUILayout.Slider(
+                    new GUIContent("最小间隔（秒）", "检查失效引用的最小间隔，设置为 0 时跳过检查。"),
+                    m_minUnloadUnusedAssetsInterval.floatValue, 0f, 3600f);
+
+                if (Mathf.Abs(minUnloadUnusedAssetsInterval - m_minUnloadUnusedAssetsInterval.floatValue) > 0.01f)
+                {
+                    if (EditorApplication.isPlaying)
+                    {
+                        t.MinUnloadUnusedAssetsInterval = minUnloadUnusedAssetsInterval;
+                    }
+                    else
+                    {
+                        m_minUnloadUnusedAssetsInterval.floatValue = minUnloadUnusedAssetsInterval;
+                    }
+                }
+
+                float maxUnloadUnusedAssetsInterval = EditorGUILayout.Slider(
+                    new GUIContent("最大间隔（秒）", "触发完整卸载扫描的间隔。"),
+                    m_maxUnloadUnusedAssetsInterval.floatValue, 0f, 3600f);
+
+                if (Mathf.Abs(maxUnloadUnusedAssetsInterval - m_maxUnloadUnusedAssetsInterval.floatValue) > 0.01f)
+                {
+                    if (EditorApplication.isPlaying)
+                    {
+                        t.MaxUnloadUnusedAssetsInterval = maxUnloadUnusedAssetsInterval;
+                    }
+                    else
+                    {
+                        m_maxUnloadUnusedAssetsInterval.floatValue = maxUnloadUnusedAssetsInterval;
+                    }
+                }
+            }
+
+            if (m_maxUnloadUnusedAssetsInterval.floatValue <= 0f)
+            {
+                DGameEditorGUI.Note("最大间隔小于或等于 0，上一轮全局扫描完成后会立即触发下一轮。", MessageType.Warning);
+            }
+            else if (useSystemUnloadUnusedAssets &&
+                     m_minUnloadUnusedAssetsInterval.floatValue >= m_maxUnloadUnusedAssetsInterval.floatValue)
+            {
+                DGameEditorGUI.Note("最小间隔达到或超过最大间隔，将先触发完整扫描。", MessageType.Warning);
+            }
+
+            DGameEditorGUI.Subheading("资源对象池");
+            float assetAutoReleaseInterval = EditorGUILayout.FloatField(
+                new GUIContent("释放间隔（秒）", "资源对象池自动释放对象的时间间隔"),
+                m_assetAutoReleaseInterval.floatValue);
+
+            if (Mathf.Abs(assetAutoReleaseInterval - m_assetAutoReleaseInterval.floatValue) > 0.01f)
+            {
+                if (EditorApplication.isPlaying)
+                {
+                    t.AssetAutoReleaseInterval = assetAutoReleaseInterval;
+                }
+                else
+                {
+                    m_assetAutoReleaseInterval.floatValue = assetAutoReleaseInterval;
+                }
+            }
+
+            int assetCapacity = EditorGUILayout.IntField(
+                new GUIContent("对象池容量", "资源对象池的最大容量"),
+                m_assetPoolCapacity.intValue);
+
+            if (assetCapacity != m_assetPoolCapacity.intValue)
+            {
+                if (EditorApplication.isPlaying)
+                {
+                    t.AssetCapacity = assetCapacity;
+                }
+                else
+                {
+                    m_assetPoolCapacity.intValue = assetCapacity;
+                }
+            }
+
+            float assetExpireTime = EditorGUILayout.FloatField(
+                new GUIContent("过期时间（秒）", "资源在对象池中的过期时间"),
+                m_assetExpireTime.floatValue);
+
+            if (Mathf.Abs(assetExpireTime - m_assetExpireTime.floatValue) > 0.01f)
+            {
+                if (EditorApplication.isPlaying)
+                {
+                    t.AssetExpireTime = assetExpireTime;
+                }
+                else
+                {
+                    m_assetExpireTime.floatValue = assetExpireTime;
+                }
+            }
+
+            int assetPoolPriority = EditorGUILayout.IntField(
+                new GUIContent("对象池优先级", "资源对象池的优先级"),
+                m_assetPoolPriority.intValue);
+
+            if (assetPoolPriority != m_assetPoolPriority.intValue)
+            {
+                if (EditorApplication.isPlaying)
+                {
+                    t.AssetPriority = assetPoolPriority;
+                }
+                else
+                {
+                    m_assetPoolPriority.intValue = assetPoolPriority;
+                }
+            }
+
+            if (assetCapacity < 0 || assetExpireTime < 0)
+            {
+                DGameEditorGUI.Note("对象池容量或过期时间为负，运行时无法应用。", MessageType.Error);
+            }
+        }
+
+        private void DrawDownloadSettings(ResourceModuleDriver t)
+        {
+            bool updatableWhilePlaying = EditorGUILayout.ToggleLeft(
+                new GUIContent("允许边玩边下", "游戏运行时允许下载资源"),
+                m_updatableWhilePlaying.boolValue);
+
+            if (updatableWhilePlaying != m_updatableWhilePlaying.boolValue)
+            {
+                if (EditorApplication.isPlaying)
+                {
+                    t.updatableWhilePlaying = updatableWhilePlaying;
+                }
+                else
+                {
+                    m_updatableWhilePlaying.boolValue = updatableWhilePlaying;
+                }
+            }
+
+            int downloadingMaxNum = EditorGUILayout.IntSlider(
+                new GUIContent("并发下载数", "同时进行的最大下载任务数"),
+                m_downloadingMaxNum.intValue, 1, 48);
+
+            if (downloadingMaxNum != m_downloadingMaxNum.intValue)
+            {
+                if (EditorApplication.isPlaying)
+                {
+                    t.DownloadingMaxNum = downloadingMaxNum;
+                }
+                else
+                {
+                    m_downloadingMaxNum.intValue = downloadingMaxNum;
+                }
+            }
+
+            int failedTryAgain = EditorGUILayout.IntSlider(
+                new GUIContent("失败重试次数", "下载失败时的重试次数"),
+                m_failedTryAgain.intValue, 1, 48);
+
+            if (failedTryAgain != m_failedTryAgain.intValue)
+            {
+                if (EditorApplication.isPlaying)
+                {
+                    t.FailedTryAgain = failedTryAgain;
+                }
+                else
+                {
+                    m_failedTryAgain.intValue = failedTryAgain;
+                }
+            }
+        }
+
+        private void DrawAdvancedSettings(ResourceModuleDriver t)
+        {
+            int milliseconds = EditorGUILayout.IntSlider(
+                new GUIContent("每帧预算（ms）", "每帧异步处理资源操作的最大时间"),
+                m_milliseconds.intValue, 1, 100);
+
+            if (milliseconds != m_milliseconds.intValue)
+            {
+                if (EditorApplication.isPlaying)
+                {
+                    t.milliseconds = milliseconds;
+                }
+                else
+                {
+                    m_milliseconds.intValue = milliseconds;
+                }
+            }
+
+            bool autoUnloadBundleWhenUnused = EditorGUILayout.ToggleLeft(
+                new GUIContent("自动释放零引用资源包", "自动释放资源引用计数为0的资源包"),
+                m_autoUnloadBundleWhenUnused.boolValue);
+
+            if (autoUnloadBundleWhenUnused != m_autoUnloadBundleWhenUnused.boolValue)
+            {
+                if (EditorApplication.isPlaying)
+                {
+                    t.autoUnloadBundleWhenUnused = autoUnloadBundleWhenUnused;
+                }
+                else
+                {
+                    m_autoUnloadBundleWhenUnused.boolValue = autoUnloadBundleWhenUnused;
+                }
+            }
         }
 
         private void SavePanelStates()
@@ -547,10 +432,10 @@ namespace DGame
         {
             switch (modeIndex)
             {
-                case 0: return "编辑器模拟模式 - 适合开发调试";
-                case 1: return "单机模式 - 适合离线游戏";
-                case 2: return "联机运行模式 - 适合网络游戏";
-                case 3: return "WebGL运行模式 - 适合网页游戏";
+                case 0: return "EditorSimulateMode · 使用编辑器资源进行调试";
+                case 1: return "OfflinePlayMode · 使用本地资源";
+                case 2: return "HostPlayMode · 支持从远端更新资源";
+                case 3: return "WebPlayMode · 用于 WebGL";
                 default: return "未知运行模式";
             }
         }
@@ -565,9 +450,12 @@ namespace DGame
         {
             List<string> packageNames = new List<string>();
 
-            foreach (var package in AssetBundleCollectorSettingData.Setting.Packages)
+            foreach (var package in m_collector.Packages)
             {
-                packageNames.Add(package.PackageName);
+                if (package != null && !string.IsNullOrEmpty(package.PackageName))
+                {
+                    packageNames.Add(package.PackageName);
+                }
             }
             return packageNames;
         }
@@ -604,6 +492,18 @@ namespace DGame
         private void RefreshTypeNames()
         {
             serializedObject.ApplyModifiedProperties();
+
+            // YooAsset 的 Setting 在配置缺失时会新建资产。Inspector 仅查找和读取已有配置。
+            string[] guids = AssetDatabase.FindAssets($"t:{nameof(AssetBundleCollectorSetting)}");
+            m_collector = guids.Length == 1
+                ? AssetDatabase.LoadAssetAtPath<AssetBundleCollectorSetting>(AssetDatabase.GUIDToAssetPath(guids[0]))
+                : null;
+            m_collectorIssue = guids.Length switch
+            {
+                0 => "找不到 YooAsset 收集配置，请检查后刷新配置。",
+                1 => null,
+                _ => $"发现 {guids.Length} 份 YooAsset 收集配置，请确认唯一配置后刷新。"
+            };
         }
 
         private void RefreshEncryptionIndex()

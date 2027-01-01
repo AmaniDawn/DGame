@@ -132,7 +132,6 @@ namespace DGame
             // Screen.orientation = screenOrientation;
 
             Application.lowMemory += OnLowMemory;
-            GameTime.StartFrame();
         }
 
         private void InitMemoryPoolSetting()
@@ -260,18 +259,7 @@ namespace DGame
 
         private void Update()
         {
-            GameTime.StartFrame();
             ModuleSystem.Update(GameTime.DeltaTime, GameTime.UnscaledDeltaTime);
-        }
-
-        private void FixedUpdate()
-        {
-            GameTime.StartFrame();
-        }
-
-        private void LateUpdate()
-        {
-            GameTime.StartFrame();
         }
 
         private void OnDestroy()

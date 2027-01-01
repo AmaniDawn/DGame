@@ -88,7 +88,8 @@ namespace GameLogic
         /// </summary>
         public Image CacheImage => m_cacheImage == null ? m_cacheImage = GetComponent<Image>() : m_cacheImage;
 
-        private static bool m_init = false;
+        private static Material m_baseMaterial;
+        private static DGame.IResourceModule m_materialOwner;
         private static Dictionary<MatEffectType, Material> m_matDict = new Dictionary<MatEffectType, Material>();
 
         protected override void Awake()
@@ -121,20 +122,27 @@ namespace GameLogic
 
         private static void InitMatDict()
         {
-            if (m_init)
+            if (m_baseMaterial != null)
             {
                 return;
             }
 
-            m_init = true;
-            var mat = GameModule.ResourceModule.LoadAsset<Material>(MATERIAL_LOCATION);
-
-            if (mat != null)
+            // Unity 可能已销毁原材质，但托管引用和旧的变体仍需成对清理。
+            if (m_materialOwner != null)
             {
+                ClearCache();
+            }
+            var resources = GameModule.ResourceModule;
+            m_baseMaterial = resources.LoadAsset<Material>(MATERIAL_LOCATION);
+
+            if (m_baseMaterial != null)
+            {
+                m_materialOwner = resources;
+                resources.DefaultPackageInvalidated += ClearCache;
                 m_matDict.Add(MatEffectType.None, null);
-                AddNewMatToDict(mat, true, true);
-                AddNewMatToDict(mat, false, true);
-                AddNewMatToDict(mat, true, false);
+                AddNewMatToDict(m_baseMaterial, true, true);
+                AddNewMatToDict(m_baseMaterial, false, true);
+                AddNewMatToDict(m_baseMaterial, true, false);
             }
         }
 
@@ -183,7 +191,13 @@ namespace GameLogic
                 }
             }
             m_matDict.Clear();
-            m_init = false;
+            if (m_materialOwner != null)
+            {
+                m_materialOwner.DefaultPackageInvalidated -= ClearCache;
+                m_materialOwner.UnloadAsset(m_baseMaterial);
+                m_materialOwner = null;
+                m_baseMaterial = null;
+            }
         }
 
         /// <summary>

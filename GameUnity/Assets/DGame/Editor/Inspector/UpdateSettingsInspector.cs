@@ -50,7 +50,6 @@ namespace DGame
         private int m_logicMainDllNameIndex;
 
         // UI状态
-        private Vector2 m_scrollPosition;
         private bool m_showBasicSettings = true;
         private bool m_showAssemblySettings = true;
         private bool m_showHotUpdateAssemblies = true;
@@ -61,17 +60,6 @@ namespace DGame
         private bool m_showUpdateProcedureSettings = true;
         private bool m_showStatistics = true;
 
-        // 颜色定义
-        private Color m_warningColor = new Color(1f, 0.6f, 0.2f, 1f);
-        private Color m_successColor = new Color(0.2f, 0.8f, 0.3f, 1f);
-
-        private void OnDestroy()
-        {
-            HotUpdateAssembliesList?.Clear();
-            AotMetaAssembliesList?.Clear();
-            HotUpdateAssembliesList = null;
-            AotMetaAssembliesList = null;
-        }
 
         private void OnEnable()
         {
@@ -85,7 +73,7 @@ namespace DGame
             m_showUpdateProcedureSettings = EditorPrefs.GetBool(UPDATE_PROCEDURE_PANEL_KEY, m_showUpdateProcedureSettings);
             m_showStatistics = EditorPrefs.GetBool(STATISTICS_PANEL_KEY, m_showStatistics);
 
-            ForceUpdateAssemblies2();
+            SyncFromHybridCLR();
             m_projectName = serializedObject.FindProperty("projectName");
             m_hotUpdateAssemblies = serializedObject.FindProperty("HotUpdateAssemblies");
             m_aotMetaAssemblies = serializedObject.FindProperty("AOTMetaAssemblies");
@@ -118,24 +106,30 @@ namespace DGame
 
         public override void OnInspectorGUI()
         {
-            // 绘制标题区域
-            DrawInspectorHeader();
+            using var page = DGameEditorGUI.Page(true);
+            var updateSettings = (UpdateSettings)target;
+            DGameEditorGUI.Header("热更新设置", EditorApplication.isPlayingOrWillChangePlaymode
+                ? "只读" : updateSettings.Enable ? "热更宏已启用" : "热更宏已关闭");
 
             EditorGUI.BeginChangeCheck();
 
             serializedObject.Update();
-            UpdateSettings updateSettings = (UpdateSettings)target;
-
-
             EditorGUI.BeginDisabledGroup(EditorApplication.isPlayingOrWillChangePlaymode);
             {
-                DrawBasicSettings(updateSettings);
-                DrawAssemblySettings(updateSettings);
-                DrawUpdateSettings(updateSettings);
-                DrawResourceSettings(updateSettings);
-                DrawAdvancedSettings(updateSettings);
-                DrawUpdateProcedureSettings(updateSettings);
-                DrawStatistics(updateSettings);
+                DrawSettingsFoldout(() => DrawBasicSettings(updateSettings), "基础设置", ref m_showBasicSettings,
+                    m_logicMainDllName.stringValue);
+                DrawSettingsFoldout(DrawAssemblySettings, "程序集设置", ref m_showAssemblySettings,
+                    $"热更 {m_hotUpdateAssemblies.arraySize}  ·  AOT {m_aotMetaAssemblies.arraySize}");
+                DrawSettingsFoldout(DrawUpdateSettings, "更新策略", ref m_showUpdateSettings,
+                    GetUpdateSummary(m_updateStyle, m_updateNotice));
+                DrawSettingsFoldout(DrawResourceSettings, "资源服务器", ref m_showResourceSettings,
+                    GetServerSummary(m_resDownloadPath, m_fallbackResDownloadPath));
+                DrawSettingsFoldout(DrawAdvancedSettings, "打包设置", ref m_showAdvancedSettings,
+                    updateSettings.GetBuildPackageVersion());
+                DrawSettingsFoldout(DrawUpdateProcedureSettings, "热更流程", ref m_showUpdateProcedureSettings,
+                    m_packageName.stringValue);
+                DrawSettingsFoldout(() => DrawConfigurationSummary(updateSettings, m_projectName.stringValue,
+                    m_resDownloadPath, m_fallbackResDownloadPath), "配置统计", ref m_showStatistics);
             }
             EditorGUI.EndDisabledGroup();
 
@@ -143,7 +137,7 @@ namespace DGame
             EditorGUI.BeginDisabledGroup(EditorApplication.isPlayingOrWillChangePlaymode);
             {
                 // 底部操作按钮
-                DrawActionButtons(updateSettings);
+                DrawActionButtons();
             }
             EditorGUI.EndDisabledGroup();
 
@@ -158,402 +152,205 @@ namespace DGame
             }
         }
 
-        private void DrawInspectorHeader()
+        private void DrawSettingsFoldout(Action draw, string title, ref bool open, string detail = null)
         {
-            GUILayout.Space(5);
-
-            var titleStyle = new GUIStyle(EditorStyles.largeLabel)
+            bool previous = open;
+            DGameEditorGUI.Foldout(draw, title, ref open, detail);
+            if (previous != open)
             {
-                fontSize = 14,
-                fontStyle = FontStyle.Bold,
-                alignment = TextAnchor.MiddleCenter
-            };
-
-            var icon = EditorGUIUtility.IconContent("BuildSettings.Editor.Small").image;
-            EditorGUILayout.LabelField(new GUIContent(" DGame热更新配置系统", icon, "Hot Update Configuration System"),
-                titleStyle);
-
-            var subtitleStyle = new GUIStyle(EditorStyles.centeredGreyMiniLabel)
-            {
-                alignment = TextAnchor.MiddleCenter
-            };
-
-            EditorGUILayout.LabelField("配置 HybridCLR 热更新参数", subtitleStyle);
-            EditorGUILayout.Space(6);
+                SavePanelStates();
+            }
         }
 
         private void DrawBasicSettings(UpdateSettings updateSettings)
         {
-            DrawLayoutFoldoutBox(() =>
+            EditorGUILayout.PropertyField(m_projectName, new GUIContent("项目名称", "项目标识名称"));
+            m_logicMainDllNameIndex =
+                updateSettings.HotUpdateAssemblies.IndexOf(m_logicMainDllName.stringValue);
+
+            if (m_logicMainDllNameIndex < 0 && updateSettings.HotUpdateAssemblies.Count > 0)
             {
-                EditorGUILayout.BeginVertical("HelpBox");
-                {
-                    EditorGUILayout.PropertyField(m_projectName, new GUIContent("项目名称", "项目标识名称"));
-                    EditorGUILayout.Space(5);
-                    // 主业务逻辑DLL选择
-                    m_logicMainDllNameIndex =
-                        updateSettings.HotUpdateAssemblies.IndexOf(m_logicMainDllName.stringValue);
-
-                    if (m_logicMainDllNameIndex < 0 && updateSettings.HotUpdateAssemblies.Count > 0)
-                    {
-                        m_logicMainDllNameIndex = 0;
-                        m_logicMainDllName.stringValue = updateSettings.HotUpdateAssemblies[0];
-                    }
-
-                    if (updateSettings.HotUpdateAssemblies.Count > 0)
-                    {
-                        m_logicMainDllNameIndex = EditorGUILayout.Popup(
-                            new GUIContent("主业务逻辑DLL", "游戏主要逻辑所在的DLL"),
-                            m_logicMainDllNameIndex, updateSettings.HotUpdateAssemblies.ToArray());
-
-                        if (m_logicMainDllName.stringValue !=
-                            updateSettings.HotUpdateAssemblies[m_logicMainDllNameIndex])
-                        {
-                            m_logicMainDllName.stringValue =
-                                updateSettings.HotUpdateAssemblies[m_logicMainDllNameIndex];
-                        }
-
-                        // 显示当前选择的DLL
-                        EditorGUILayout.HelpBox(
-                            $"当前主逻辑: {updateSettings.HotUpdateAssemblies[m_logicMainDllNameIndex]}",
-                            MessageType.Info);
-                    }
-                    else
-                    {
-                        EditorGUILayout.HelpBox("请先配置热更程序集", MessageType.Warning);
-                    }
-                }
-                EditorGUILayout.EndVertical();
-            }, "基础设置", ref m_showBasicSettings, true);
-
-            EditorGUILayout.Space(5);
-        }
-
-        private void DrawAssemblySettings(UpdateSettings updateSettings)
-        {
-            DrawLayoutFoldoutBox(() =>
-            {
-                EditorGUILayout.BeginVertical("HelpBox");
-                {
-                    // 热更程序集
-                    EditorGUILayout.LabelField("热更程序集", EditorStyles.boldLabel);
-                    DrawArrayPropertyFoldout(m_hotUpdateAssemblies,
-                        "热更DLL列表", "需要热更新的程序集文件", ref m_showHotUpdateAssemblies);
-
-                    // AOT程序集
-                    EditorGUILayout.LabelField("AOT程序集", EditorStyles.boldLabel);
-                    DrawArrayPropertyFoldout(m_aotMetaAssemblies,
-                        "AOT元数据DLL", "AOT泛型补充元数据程序集", ref m_showAotMetaAssemblies);
-
-                    EditorGUILayout.Space(5);
-
-                    // DLL资产设置
-                    EditorGUILayout.LabelField("DLL资产设置", EditorStyles.boldLabel);
-                    EditorGUILayout.PropertyField(m_assemblyTextAssetExtension,
-                        new GUIContent("DLL打包后缀", "DLL转换为TextAsset的后缀名"));
-                    EditorGUILayout.PropertyField(m_assemblyTextAssetPath,
-                        new GUIContent("DLL资产路径", "DLL TextAsset资源的存放路径"));
-
-                    EditorGUILayout.Space(3);
-                    EditorGUILayout.HelpBox("热更程序集: 包含需要热更新的业务逻辑\nAOT程序集: 为泛型提供元数据支持",
-                        MessageType.Info);
-                }
-                EditorGUILayout.EndVertical();
-            }, "程序集设置", ref m_showAssemblySettings, true);
-
-            EditorGUILayout.Space(5);
-        }
-
-        private void DrawUpdateSettings(UpdateSettings updateSettings)
-        {
-            DrawLayoutFoldoutBox(() =>
-            {
-                EditorGUILayout.BeginVertical("HelpBox");
-                {
-                    EditorGUILayout.PropertyField(m_updateStyle,
-                        new GUIContent("强制更新类型", "资源更新策略"));
-                    EditorGUILayout.PropertyField(m_updateNotice,
-                        new GUIContent("更新提示", "是否显示更新提示对话框"));
-
-                    EditorGUILayout.Space(3);
-
-                    // 更新策略说明
-                    string updateStyleDescription = GetUpdateStyleDescription((UpdateStyle)m_updateStyle.enumValueIndex);
-                    string noticeDescription = GetUpdateStyleDescription((UpdateNotice)m_updateNotice.enumValueIndex);
-
-                    EditorGUILayout.HelpBox($"更新策略: {updateStyleDescription}\n提示设置: {noticeDescription}",
-                        MessageType.Info);
-                }
-                EditorGUILayout.EndVertical();
-            }, "更新设置", ref m_showUpdateSettings, true);
-
-            EditorGUILayout.Space(5);
-        }
-
-        private void DrawResourceSettings(UpdateSettings updateSettings)
-        {
-            DrawLayoutFoldoutBox(() =>
-            {
-                EditorGUILayout.BeginVertical("HelpBox");
-                {
-                    EditorGUILayout.PropertyField(m_resDownloadPath,
-                        new GUIContent("主资源服务器", "资源下载主服务器地址"));
-                    EditorGUILayout.PropertyField(m_fallbackResDownloadPath,
-                        new GUIContent("备用资源服务器", "主服务器不可用时的备用地址"));
-
-                    EditorGUILayout.Space(5);
-
-                    EditorGUILayout.PropertyField(m_loadResWayWebGL,
-                        new GUIContent("WebGL加载方式", "WebGL平台资源加载方式"));
-
-                    EditorGUILayout.Space(3);
-
-                    // 服务器状态检查
-                    bool hasPrimaryServer = !string.IsNullOrEmpty(m_resDownloadPath.stringValue);
-                    bool hasFallbackServer = !string.IsNullOrEmpty(m_fallbackResDownloadPath.stringValue);
-
-                    string serverStatus = hasPrimaryServer ? (hasFallbackServer ? "主备服务器已配置" : "仅配置了主服务器") : "未配置资源服务器";
-
-                    EditorGUILayout.HelpBox(serverStatus,
-                        hasPrimaryServer ? MessageType.Info : MessageType.Warning);
-                }
-                EditorGUILayout.EndVertical();
-            }, "资源设置", ref m_showResourceSettings, true);
-
-            EditorGUILayout.Space(5);
-        }
-
-        private void DrawAdvancedSettings(UpdateSettings updateSettings)
-        {
-            DrawLayoutFoldoutBox(() =>
-            {
-                EditorGUILayout.BeginVertical("HelpBox");
-                {
-                    GUILayout.Label(new GUIContent("打包设置", "构建和部署相关设置"));
-                    GUILayout.Space(5);
-                    // 自动复制设置
-                    bool isAutoAssetCopyToBuildAddress = EditorGUILayout.ToggleLeft(
-                        new GUIContent("自动复制内嵌资源到存放路径", "构建时自动复制StreamingAssets资源文件"),
-                        m_isAutoAssetCopyToBuildAddress.boolValue);
-
-                    if (isAutoAssetCopyToBuildAddress != m_isAutoAssetCopyToBuildAddress.boolValue)
-                    {
-                        m_isAutoAssetCopyToBuildAddress.boolValue = isAutoAssetCopyToBuildAddress;
-                    }
-
-                    bool replaceAssetPathWithAddress = EditorGUILayout.ToggleLeft(
-                        new GUIContent("是否使用可寻址资源代替资源路径", "说明：开启此项可以节省运行时清单占用的内存！"),
-                        m_replaceAssetPathWithAddress.boolValue);
-
-                    if (replaceAssetPathWithAddress != m_replaceAssetPathWithAddress.boolValue)
-                    {
-                        m_replaceAssetPathWithAddress.boolValue = replaceAssetPathWithAddress;
-                    }
-
-                    bool forceGenerateAtlas = EditorGUILayout.ToggleLeft(
-                        new GUIContent("是否在打AB包前强制刷新图集"),
-                        m_forceGenerateAtlas.boolValue);
-
-                    if (forceGenerateAtlas != m_forceGenerateAtlas.boolValue)
-                    {
-                        m_forceGenerateAtlas.boolValue = forceGenerateAtlas;
-                    }
-
-                    EditorGUILayout.Space(3);
-
-                    EditorGUILayout.PropertyField(m_packageVersionMode,
-                        new GUIContent("AB包版本模式", "自动使用时间戳或手动指定 YooAsset PackageVersion"));
-
-                    if ((PackageVersionMode)m_packageVersionMode.enumValueIndex == PackageVersionMode.Manual)
-                    {
-                        EditorGUILayout.PropertyField(m_manualBuildVersion,
-                            new GUIContent("手动AB包版本", "例如 1.1、1.2、1.2.3"));
-                    }
-
-                    EditorGUILayout.Space(3);
-
-                    // 构建地址
-                    EditorGUILayout.PropertyField(m_buildAddress,
-                        new GUIContent("内嵌资源存放路径", "StreamingAssets资源文件复制目标地址"));
-
-                    EditorGUILayout.Space(3);
-
-                    string tips = string.Empty;
-
-                    if (m_isAutoAssetCopyToBuildAddress.boolValue)
-                    {
-                        tips = "构建时将自动复制StreamingAssets资源到存放路径";
-                    }
-                    else
-                    {
-                        tips = "需要手动处理StreamingAssets资源文件部署";
-                    }
-
-                    if (m_replaceAssetPathWithAddress.boolValue)
-                    {
-                        tips += "\n可寻址资源代替资源路径：启用 (说明：开启此项可以节省运行时清单占用的内存！)";
-                    }
-                    else
-                    {
-                        tips += "\n可寻址资源代替资源路径：禁用";
-                    }
-
-                    if (m_forceGenerateAtlas.boolValue)
-                    {
-                        tips += "\n打AB包前强制刷新所有图集：启用";
-                    }
-                    else
-                    {
-                        tips += "\n打AB包前强制刷新所有图集：禁用";
-                    }
-
-                    if ((PackageVersionMode)m_packageVersionMode.enumValueIndex == PackageVersionMode.Manual)
-                    {
-                        string manualBuildVersion = m_manualBuildVersion.stringValue?.Trim();
-                        if (string.IsNullOrEmpty(manualBuildVersion))
-                        {
-                            tips += "\nAB包版本模式：手动输入，但当前为空，打包时会回退到自动时间戳";
-                        }
-                        else
-                        {
-                            tips += $"\nAB包版本模式：手动输入，当前版本 = {manualBuildVersion}";
-                        }
-                    }
-                    else
-                    {
-                        tips += $"\nAB包版本模式：自动时间戳，本次预期版本 = {updateSettings.GetBuildPackageVersion()}";
-                    }
-
-                    EditorGUILayout.HelpBox(tips, MessageType.Info);
-                }
-                EditorGUILayout.EndVertical();
-            }, "打包设置", ref m_showAdvancedSettings, true);
-
-            EditorGUILayout.Space(5);
-        }
-
-        private void DrawUpdateProcedureSettings(UpdateSettings updateSettings)
-        {
-            DrawLayoutFoldoutBox(() =>
-            {
-                EditorGUILayout.BeginVertical("HelpBox");
-                {
-                    GUILayout.Label(new GUIContent("热更流程文本设置"));
-                    GUILayout.Space(5);
-
-                    // 资源包名
-                    EditorGUILayout.LabelField("资源包配置", EditorStyles.boldLabel);
-                    m_packageNames = GetBuildPackageNames().ToArray();
-                    m_packageNameIndex = Array.IndexOf(m_packageNames, m_packageName.stringValue);
-                    var setting = AssetBundleCollectorSettingData.Setting;
-                    if (m_packageNameIndex < 0)
-                    {
-                        m_packageNameIndex = 0;
-                    }
-                    m_packageNameIndex = EditorGUILayout.Popup("资源包名", m_packageNameIndex, m_packageNames);
-                    if (m_packageName.stringValue != m_packageNames[m_packageNameIndex])
-                    {
-                        m_packageName.stringValue = m_packageNames[m_packageNameIndex];
-
-                        var package = setting.GetPackage(m_packageName.stringValue);
-
-                        if (package != null)
-                        {
-                            m_enableAddressable.boolValue = package.EnableAddressable;
-                        }
-                    }
-
-                    bool enableAddressable = EditorGUILayout.ToggleLeft(
-                        new GUIContent("AB资源是否支持可寻址"), m_enableAddressable.boolValue);
-
-                    if (enableAddressable != m_enableAddressable.boolValue)
-                    {
-                        m_enableAddressable.boolValue = enableAddressable;
-                        var package = setting.GetPackage(m_packageName.stringValue);
-                        if (package != null)
-                        {
-                            package.EnableAddressable = m_enableAddressable.boolValue;
-                        }
-                    }
-
-                    EditorGUILayout.Space(3);
-
-                    // 构建地址
-                    EditorGUILayout.PropertyField(m_updateUIDefineConfigPath,
-                        new GUIContent("热更新流程文本配置路径"));
-
-                    EditorGUILayout.Space(3);
-
-                    string tips = string.Empty;
-
-                    if (m_enableAddressable.boolValue)
-                    {
-                        tips += $"{m_packageName.stringValue}资源包是否支持可寻址：启用";
-                    }
-                    else
-                    {
-                        tips += $"{m_packageName.stringValue}资源包是否支持可寻址：禁用";
-                    }
-
-                    bool isEmptyPath = false;
-                    bool isExit = false;
-                    if (!string.IsNullOrEmpty(m_updateUIDefineConfigPath.stringValue))
-                    {
-                        string path = Application.dataPath +  "/Resources/" + m_updateUIDefineConfigPath.stringValue + ".json";
-                        isExit = System.IO.File.Exists(path);
-                        if (!isExit)
-                        {
-                            tips += $"\n热更新流程文本配置路径: 没有找到相关的配置文件'Resources/{m_updateUIDefineConfigPath.stringValue}.json'";
-                        }
-                        else
-                        {
-                            tips += $"\n热更新流程文本配置路径: Resources/{m_updateUIDefineConfigPath.stringValue}.json";
-                        }
-                    }
-                    else
-                    {
-                        tips += $"\n热更新流程文本配置路径: 未配置";
-                        isEmptyPath = true;
-                    }
-
-                    MessageType type = isEmptyPath || !isExit || !m_enableAddressable.boolValue ? MessageType.Warning : MessageType.Info;
-                    EditorGUILayout.HelpBox(tips, type);
-                }
-                EditorGUILayout.EndVertical();
-            }, "热更流程设置", ref m_showUpdateProcedureSettings, true);
-
-            EditorGUILayout.Space(5);
-        }
-
-        private void DrawStatistics(UpdateSettings updateSettings)
-        {
-            DrawLayoutFoldoutBox(() =>
-            {
-                EditorGUILayout.BeginVertical("HelpBox");
-                {
-                    DrawSummaryRow("热更程序集", updateSettings.HotUpdateAssemblies.Count.ToString());
-                    DrawSummaryRow("AOT程序集", updateSettings.AOTMetaAssemblies.Count.ToString());
-                    string mainDll = string.IsNullOrEmpty(m_logicMainDllName.stringValue)
-                        ? "未设置"
-                        : m_logicMainDllName.stringValue;
-                    DrawSummaryRow("主逻辑DLL", mainDll);
-                    string serverStatus = string.IsNullOrEmpty(m_resDownloadPath.stringValue) ? "未配置" : "已配置";
-                    DrawSummaryRow("资源服务器", serverStatus);
-                }
-                EditorGUILayout.EndVertical();
-            }, "配置统计", ref m_showStatistics, true);
-
-            EditorGUILayout.Space(5);
-        }
-
-        private void DrawSummaryRow(string label, string value)
-        {
-            EditorGUILayout.BeginHorizontal();
-            {
-                EditorGUILayout.LabelField(label, GUILayout.Width(100));
-                EditorGUILayout.LabelField(value, EditorStyles.miniLabel);
+                m_logicMainDllNameIndex = 0;
+                m_logicMainDllName.stringValue = updateSettings.HotUpdateAssemblies[0];
             }
-            EditorGUILayout.EndHorizontal();
+
+            if (updateSettings.HotUpdateAssemblies.Count > 0)
+            {
+                m_logicMainDllNameIndex = EditorGUILayout.Popup(
+                    new GUIContent("主业务逻辑DLL", "游戏主要逻辑所在的DLL"),
+                    m_logicMainDllNameIndex, updateSettings.HotUpdateAssemblies.ToArray());
+
+                if (m_logicMainDllName.stringValue !=
+                    updateSettings.HotUpdateAssemblies[m_logicMainDllNameIndex])
+                {
+                    m_logicMainDllName.stringValue =
+                        updateSettings.HotUpdateAssemblies[m_logicMainDllNameIndex];
+                }
+            }
+            else
+            {
+                DGameEditorGUI.Note("热更程序集列表为空，无法选择主逻辑 DLL。", MessageType.Warning);
+            }
+        }
+
+        private void DrawAssemblySettings()
+        {
+            DrawArrayPropertyFoldout(m_hotUpdateAssemblies,
+                "热更 DLL", "需要热更新的程序集文件", ref m_showHotUpdateAssemblies);
+            DrawArrayPropertyFoldout(m_aotMetaAssemblies,
+                "AOT 元数据 DLL", "AOT 泛型补充元数据程序集", ref m_showAotMetaAssemblies);
+
+            EditorGUILayout.Space(4f);
+            EditorGUILayout.PropertyField(m_assemblyTextAssetExtension,
+                new GUIContent("DLL 打包后缀", "DLL 转换为 TextAsset 的后缀名"));
+            EditorGUILayout.PropertyField(m_assemblyTextAssetPath,
+                new GUIContent("DLL 资源目录", "DLL TextAsset 资源的存放路径"));
+        }
+
+        private static readonly GUIContent[] UpdateModes =
+        {
+            new GUIContent("强制更新", "完成更新后才能进入游戏"),
+            new GUIContent("可选更新", "可以跳过更新进入游戏")
+        };
+
+        private void DrawUpdateSettings() => DrawUpdatePolicy(m_updateStyle, m_updateNotice);
+
+        public static void DrawUpdatePolicy(SerializedProperty style, SerializedProperty notice)
+        {
+            // 完整的 InspectorName 在窄面板下会被下拉箭头截断。
+            var rect = EditorGUILayout.GetControlRect();
+            var label = new GUIContent("更新类型", "强制更新要求下载完成后进入游戏，可选更新允许跳过。");
+            using (new EditorGUI.PropertyScope(rect, label, style))
+            {
+                int selected = EditorGUI.Popup(rect, label, style.enumValueIndex, UpdateModes);
+                if (selected != style.enumValueIndex)
+                    style.enumValueIndex = selected;
+            }
+            EditorGUILayout.PropertyField(notice, new GUIContent("更新提示", "是否显示更新提示对话框"));
+        }
+
+        private void DrawResourceSettings()
+        {
+            EditorGUILayout.PropertyField(m_resDownloadPath, new GUIContent("主地址", "资源下载主服务器地址"));
+            EditorGUILayout.PropertyField(m_fallbackResDownloadPath, new GUIContent("备用地址", "主服务器不可用时的备用地址"));
+            EditorGUILayout.PropertyField(m_loadResWayWebGL, new GUIContent("WebGL 加载方式", "WebGL 平台资源加载方式"));
+            DrawServerWarning(m_resDownloadPath, m_fallbackResDownloadPath);
+        }
+
+        private void DrawAdvancedSettings()
+        {
+            bool isAutoAssetCopyToBuildAddress = EditorGUILayout.ToggleLeft(
+                new GUIContent("自动复制内置资源", "构建时自动复制StreamingAssets资源文件"),
+                m_isAutoAssetCopyToBuildAddress.boolValue);
+
+            if (isAutoAssetCopyToBuildAddress != m_isAutoAssetCopyToBuildAddress.boolValue)
+            {
+                m_isAutoAssetCopyToBuildAddress.boolValue = isAutoAssetCopyToBuildAddress;
+            }
+
+            bool replaceAssetPathWithAddress = EditorGUILayout.ToggleLeft(
+                new GUIContent("用资源地址替代路径", "说明：开启此项可以节省运行时清单占用的内存！"),
+                m_replaceAssetPathWithAddress.boolValue);
+
+            if (replaceAssetPathWithAddress != m_replaceAssetPathWithAddress.boolValue)
+            {
+                m_replaceAssetPathWithAddress.boolValue = replaceAssetPathWithAddress;
+            }
+
+            bool forceGenerateAtlas = EditorGUILayout.ToggleLeft(
+                new GUIContent("构建 AB 前强制刷新图集"),
+                m_forceGenerateAtlas.boolValue);
+
+            if (forceGenerateAtlas != m_forceGenerateAtlas.boolValue)
+            {
+                m_forceGenerateAtlas.boolValue = forceGenerateAtlas;
+            }
+
+            EditorGUILayout.Space(4f);
+            EditorGUILayout.PropertyField(m_packageVersionMode,
+                new GUIContent("AB 版本模式", "自动使用时间戳或手动指定 YooAsset PackageVersion"));
+            if ((PackageVersionMode)m_packageVersionMode.enumValueIndex == PackageVersionMode.Manual)
+            {
+                EditorGUILayout.PropertyField(m_manualBuildVersion,
+                    new GUIContent("手动 AB 版本", "例如 1.1、1.2、1.2.3"));
+                if (string.IsNullOrWhiteSpace(m_manualBuildVersion.stringValue))
+                {
+                    DGameEditorGUI.Note("手动版本为空，打包时会回退到自动时间戳。下载地址仍按手动版本拼接。",
+                        MessageType.Warning);
+                }
+            }
+
+            DrawBuildAddress(m_buildAddress);
+            if (m_isAutoAssetCopyToBuildAddress.boolValue && string.IsNullOrWhiteSpace(m_buildAddress.stringValue))
+            {
+                DGameEditorGUI.Note("已启用自动复制，请填写内置资源路径。", MessageType.Warning);
+            }
+        }
+
+        public static void DrawBuildAddress(SerializedProperty address)
+        {
+            var label = new GUIContent("内置资源路径", $"StreamingAssets 资源文件复制目标地址\n{address.stringValue}");
+            if (EditorGUIUtility.currentViewWidth < 400f)
+            {
+                EditorGUILayout.LabelField(label);
+                EditorGUILayout.PropertyField(address, GUIContent.none);
+            }
+            else
+            {
+                EditorGUILayout.PropertyField(address, label);
+            }
+        }
+
+        private void DrawUpdateProcedureSettings()
+        {
+            m_packageNames = GetBuildPackageNames().ToArray();
+            if (m_packageNames.Length == 0)
+            {
+                DGameEditorGUI.Note("YooAsset 收集器中没有资源包，请先配置资源包。", MessageType.Warning);
+            }
+            else
+            {
+                m_packageNameIndex = Array.IndexOf(m_packageNames, m_packageName.stringValue);
+                var setting = AssetBundleCollectorSettingData.Setting;
+                if (m_packageNameIndex < 0)
+                {
+                    m_packageNameIndex = 0;
+                }
+                m_packageNameIndex = EditorGUILayout.Popup("资源包名", m_packageNameIndex, m_packageNames);
+                if (m_packageName.stringValue != m_packageNames[m_packageNameIndex])
+                {
+                    m_packageName.stringValue = m_packageNames[m_packageNameIndex];
+
+                    var package = setting.GetPackage(m_packageName.stringValue);
+
+                    if (package != null)
+                    {
+                        m_enableAddressable.boolValue = package.EnableAddressable;
+                    }
+                }
+
+                bool enableAddressable = EditorGUILayout.ToggleLeft(
+                    new GUIContent("AB资源是否支持可寻址"), m_enableAddressable.boolValue);
+
+                if (enableAddressable != m_enableAddressable.boolValue)
+                {
+                    m_enableAddressable.boolValue = enableAddressable;
+                    var package = setting.GetPackage(m_packageName.stringValue);
+                    if (package != null)
+                    {
+                        package.EnableAddressable = m_enableAddressable.boolValue;
+                    }
+                }
+
+                if (setting.Packages[m_packageNameIndex].EnableAddressable != m_enableAddressable.boolValue)
+                {
+                    DGameEditorGUI.Note("可寻址开关与当前 YooAsset 资源包的设置不一致。", MessageType.Warning);
+                }
+            }
+
+            EditorGUILayout.PropertyField(m_updateUIDefineConfigPath,
+                new GUIContent("更新文本路径", "相对于 Resources 目录，不含 .json 扩展名"));
+            DrawUpdateTextStatus(m_updateUIDefineConfigPath.stringValue);
         }
 
         private void DrawArrayPropertyFoldout(SerializedProperty property, string label, string tooltip, ref bool isOpen)
@@ -563,112 +360,59 @@ namespace DGame
                 return;
             }
 
-            GUIContent labelContent = new GUIContent($"{label} ({property.arraySize})", tooltip);
-            DrawLayoutFoldoutBox(() =>
+            bool previousChanged = GUI.changed;
+            bool open;
+            using (new EditorGUI.IndentLevelScope())
             {
-                EditorGUILayout.BeginVertical("HelpBox");
-                {
-                    EditorGUILayout.PropertyField(property.FindPropertyRelative("Array.size"), new GUIContent("数量"));
-
-                    EditorGUI.indentLevel++;
-                    for (int i = 0; i < property.arraySize; i++)
-                    {
-                        EditorGUILayout.PropertyField(property.GetArrayElementAtIndex(i), new GUIContent($"Element {i}"));
-                    }
-                    EditorGUI.indentLevel--;
-                }
-                EditorGUILayout.EndVertical();
-            }, labelContent, ref isOpen, true);
-        }
-
-        private void DrawLayoutFoldoutBox(Action action, string label, ref bool isOpen, bool isBox = false)
-        {
-            DrawLayoutFoldoutBox(action, new GUIContent(label), ref isOpen, isBox);
-        }
-
-        private void DrawLayoutFoldoutBox(Action action, GUIContent label, ref bool isOpen, bool isBox = false)
-        {
-            bool open = isOpen;
-
-            UnityEditorUtil.LayoutVertical(() =>
-            {
-                bool previousChanged = GUI.changed;
-                EditorGUI.BeginChangeCheck();
-                open = GUILayout.Toggle(open, label, GUI.skin.GetStyle("foldout"), GUILayout.ExpandWidth(true), GUILayout.Height(18));
-                bool foldoutChanged = EditorGUI.EndChangeCheck();
-
-                if (foldoutChanged)
-                {
-                    GUI.changed = previousChanged;
-                }
-
-                if (open)
-                {
-                    action?.Invoke();
-                }
-            }, isBox);
-
+                open = EditorGUILayout.Foldout(isOpen, new GUIContent($"{label}  ({property.arraySize})", tooltip), true);
+            }
+            GUI.changed = previousChanged;
             if (open != isOpen)
             {
                 isOpen = open;
                 SavePanelStates();
             }
+
+            if (open)
+            {
+                EditorGUILayout.PropertyField(property.FindPropertyRelative("Array.size"), new GUIContent("数量"));
+                for (int i = 0; i < property.arraySize; i++)
+                {
+                    var element = property.GetArrayElementAtIndex(i);
+                    using var row = new EditorGUILayout.HorizontalScope();
+                    GUILayout.Label(new GUIContent($"{i + 1:00}", element.stringValue), DGameEditorGUI.MutedLabel,
+                        GUILayout.Width(26), GUILayout.Height(EditorGUIUtility.singleLineHeight));
+                    EditorGUILayout.PropertyField(element, GUIContent.none);
+                }
+            }
         }
 
-        private void DrawActionButtons(UpdateSettings updateSettings)
+        private void DrawActionButtons()
         {
-            EditorGUILayout.Space(5);
-
-            EditorGUILayout.BeginVertical("HelpBox");
+            using var panel = DGameEditorGUI.Panel();
+            using var row = EditorGUIUtility.currentViewWidth >= 460f ? new EditorGUILayout.HorizontalScope() : null;
+            using (new EditorGUILayout.HorizontalScope())
             {
-                EditorGUILayout.BeginHorizontal();
+                if (GUILayout.Button(new GUIContent("同步到HybridCLR", "强制同步程序集配置到HybridCLR"),
+                        DGameEditorGUI.Button))
                 {
-                    GUILayout.FlexibleSpace();
-
-                    // 同步到HybridCLR按钮
-                    var originalColor = GUI.color;
-                    GUI.color = m_warningColor;
-
-                    if (GUILayout.Button(new GUIContent("同步到HybridCLR", "强制同步程序集配置到HybridCLR"),
-                            GUILayout.Width(140), GUILayout.Height(28)))
-                    {
-                        ForceUpdateAssemblies();
-                        Debug.Log("程序集配置已同步到HybridCLR");
-                    }
-
-                    GUI.color = originalColor;
-
-                    GUILayout.Space(10);
-
-                    // 从HybridCLR同步按钮
-                    if (GUILayout.Button(new GUIContent("从HybridCLR同步", "从HybridCLR设置同步程序集"),
-                            GUILayout.Width(140), GUILayout.Height(28)))
-                    {
-                        ForceUpdateAssemblies2();
-                        Debug.Log("已从HybridCLR同步程序集配置");
-                    }
-
-                    GUILayout.Space(10);
-
-                    // 保存配置按钮
-                    GUI.color = m_successColor;
-
-                    if (GUILayout.Button(new GUIContent("保存配置", "保存当前所有设置"),
-                            GUILayout.Width(100), GUILayout.Height(28)))
-                    {
-                        UpdateSettingsInspector.ForceUpdateAssemblies();
-                        // AssetDatabase.SaveAssets();
-                        Debug.Log("热更新配置已保存");
-                    }
-
-                    GUI.color = originalColor;
-
-                    GUILayout.FlexibleSpace();
+                    ForceUpdateAssemblies();
+                    Debug.Log("程序集配置已同步到HybridCLR");
                 }
-                EditorGUILayout.EndHorizontal();
+
+                if (GUILayout.Button(new GUIContent("从HybridCLR同步", "从HybridCLR设置同步程序集"),
+                        DGameEditorGUI.Button))
+                {
+                    ForceUpdateAssemblies2();
+                    Debug.Log("已从HybridCLR同步程序集配置");
+                }
             }
-            EditorGUILayout.EndVertical();
-            EditorGUILayout.Space(5);
+
+            if (GUILayout.Button(new GUIContent("保存配置", "保存当前所有设置"), DGameEditorGUI.PrimaryButton))
+            {
+                UpdateSettingsInspector.ForceUpdateAssemblies();
+                Debug.Log("热更新配置已保存");
+            }
         }
 
         private List<string> GetBuildPackageNames()
@@ -682,23 +426,114 @@ namespace DGame
             return packageNames;
         }
 
-        private string GetUpdateStyleDescription(UpdateStyle style)
+        // 项目设置与 Inspector 共用状态摘要。只读取已有配置，不触发程序集同步或保存。
+        public static string GetUpdateSummary(SerializedProperty style, SerializedProperty notice)
         {
-            switch (style)
+            string policy = ((UpdateStyle)style.enumValueIndex) switch
             {
-                case UpdateStyle.Optional: return "非强制";
-                case UpdateStyle.Force: return "强制更新";
-                default: return "未知类型";
+                UpdateStyle.Force => "强制",
+                UpdateStyle.Optional => "可选",
+                _ => "未知策略"
+            };
+            string prompt = ((UpdateNotice)notice.enumValueIndex) switch
+            {
+                UpdateNotice.Notice => "提示",
+                UpdateNotice.NoNotice => "静默",
+                _ => "未知提示"
+            };
+            return $"{policy}  ·  {prompt}";
+        }
+
+        public static string GetServerSummary(SerializedProperty primary, SerializedProperty fallback)
+        {
+            bool hasPrimary = !string.IsNullOrWhiteSpace(primary.stringValue);
+            bool hasFallback = !string.IsNullOrWhiteSpace(fallback.stringValue);
+            return hasPrimary ? (hasFallback ? "主备已填" : "仅主地址") : (hasFallback ? "仅备用地址" : "未配置");
+        }
+
+        public static void DrawServerWarning(SerializedProperty primary, SerializedProperty fallback)
+        {
+            if (string.IsNullOrWhiteSpace(primary.stringValue))
+            {
+                DGameEditorGUI.Note("主地址为空，请在远程下载资源前填写。", MessageType.Warning);
+            }
+            else if (primary.stringValue.Trim() == fallback.stringValue?.Trim())
+            {
+                DGameEditorGUI.Note("主地址与备用地址相同。", MessageType.Warning);
             }
         }
 
-        private string GetUpdateStyleDescription(UpdateNotice style)
+        public static void DrawUpdateTextStatus(string configPath)
         {
-            switch (style)
+            if (string.IsNullOrWhiteSpace(configPath))
             {
-                case UpdateNotice.Notice: return "更新时会显示提示对话框";
-                case UpdateNotice.NoNotice: return "静默更新，不显示提示";
-                default: return "未知类型";
+                DGameEditorGUI.Note("未配置更新文本路径。", MessageType.Warning);
+                return;
+            }
+
+            string path = $"Resources/{configPath}.json";
+            if (!System.IO.File.Exists($"{Application.dataPath}/{path}"))
+            {
+                DGameEditorGUI.Note("未找到更新文本文件，请核对 Resources 下的路径。", MessageType.Warning);
+            }
+
+            bool previousChanged = GUI.changed;
+            DGameEditorGUI.KeyValue("文本文件", $"Assets/{path}", true);
+            GUI.changed = previousChanged;
+        }
+
+        public static void DrawConfigurationSummary(UpdateSettings settings, string projectName,
+            SerializedProperty primary, SerializedProperty fallback)
+        {
+            bool previousChanged = GUI.changed;
+            DGameEditorGUI.Metrics(("热更 DLL", settings.HotUpdateAssemblies.Count.ToString()),
+                ("AOT DLL", settings.AOTMetaAssemblies.Count.ToString()), ("服务器", GetServerSummary(primary, fallback)));
+            DGameEditorGUI.KeyValue("项目名称", projectName);
+            DGameEditorGUI.KeyValue("资源包", settings.PackageName, true);
+            DGameEditorGUI.KeyValue("主逻辑 DLL", settings.LogicMainDllName, true);
+            if (!settings.HotUpdateAssemblies.Contains(settings.LogicMainDllName))
+            {
+                DGameEditorGUI.Note("主逻辑 DLL 未列入热更程序集。", MessageType.Warning);
+            }
+            else if (!settings.EnableAddressable && !string.IsNullOrEmpty(settings.LogicMainDllName))
+            {
+                string directory = settings.AssemblyTextAssetPath;
+                string file = settings.LogicMainDllName + settings.AssemblyTextAssetExtension;
+                var invalid = System.IO.Path.GetInvalidPathChars();
+                if (string.IsNullOrWhiteSpace(directory) || directory.IndexOfAny(invalid) >= 0 || file.IndexOfAny(invalid) >= 0)
+                {
+                    DGameEditorGUI.Note("请核对 DLL 目录、文件名和后缀。", MessageType.Warning);
+                }
+                else
+                {
+                    string location = System.IO.Path.Combine("Assets", directory, file);
+                    DGameEditorGUI.KeyValue("DLL 加载路径", Utility.PathUtil.GetRegularPath(location), true);
+                }
+            }
+
+            DrawAssemblyWarning("热更", settings.HotUpdateAssemblies);
+            DrawAssemblyWarning("AOT", settings.AOTMetaAssemblies);
+            GUI.changed = previousChanged;
+        }
+
+        private static void DrawAssemblyWarning(string group, List<string> names)
+        {
+            for (int i = 0; i < names.Count; i++)
+            {
+                string name = names[i];
+                if (string.IsNullOrWhiteSpace(name) || !name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
+                {
+                    DGameEditorGUI.Note($"{group} 列表第 {i + 1} 项需要填写完整的 .dll 文件名。", MessageType.Warning);
+                    return;
+                }
+
+                int first = names.IndexOf(name);
+                if (first != i)
+                {
+                    DGameEditorGUI.Note($"{group} 列表第 {first + 1} 项和第 {i + 1} 项重复使用了 {name}。",
+                        MessageType.Warning);
+                    return;
+                }
             }
         }
 
@@ -713,6 +548,13 @@ namespace DGame
             EditorPrefs.SetBool(ADVANCED_PANEL_KEY, m_showAdvancedSettings);
             EditorPrefs.SetBool(UPDATE_PROCEDURE_PANEL_KEY, m_showUpdateProcedureSettings);
             EditorPrefs.SetBool(STATISTICS_PANEL_KEY, m_showStatistics);
+        }
+
+        // 名称编辑过程中可能还没有输入扩展名，不能对 -1 截取子串。
+        private static string WithoutExtension(string name)
+        {
+            int dot = name.LastIndexOf('.');
+            return dot > 0 ? name.Substring(0, dot) : name;
         }
 
         public static void HandleSettingsChange(UpdateSettings updateSettings)
@@ -734,7 +576,7 @@ namespace DGame
                     {
                         continue;
                     }
-                    string assemblyNameWithoutExtension = assemblyName.Substring(0, assemblyName.LastIndexOf('.'));
+                    string assemblyNameWithoutExtension = WithoutExtension(assemblyName);
                     SettingsUtil.HybridCLRSettings.hotUpdateAssemblies[i] = assemblyNameWithoutExtension;
                 }
 
@@ -781,7 +623,7 @@ namespace DGame
                 {
                     continue;
                 }
-                string assemblyNameWithoutExtension = assemblyName.Substring(0, assemblyName.LastIndexOf('.'));
+                string assemblyNameWithoutExtension = WithoutExtension(assemblyName);
                 HybridCLRSettings.instance.hotUpdateAssemblies[i] = assemblyNameWithoutExtension;
             }
 
@@ -793,7 +635,10 @@ namespace DGame
             AssetDatabase.SaveAssets();
         }
 
-        public static void ForceUpdateAssemblies2()
+        public static void ForceUpdateAssemblies2() => SyncFromHybridCLR(true);
+
+        // 两个编辑入口共享快照。打开视图时只同步实际差异，显式同步仍按原流程保存。
+        public static void SyncFromHybridCLR(bool force = false)
         {
             UpdateSettings updateSettings = null;
             string[] guids = AssetDatabase.FindAssets("t:UpdateSettings");
@@ -810,15 +655,12 @@ namespace DGame
                 return;
             }
 
-            updateSettings.HotUpdateAssemblies = HybridCLRSettings.instance.hotUpdateAssemblies.ToList();
-
-            for (int i = 0; i < HybridCLRSettings.instance.hotUpdateAssemblies.Length; i++)
+            var names = HybridCLRSettings.instance.hotUpdateAssemblies.Select(name => name + ".dll").ToList();
+            if (!force && names.SequenceEqual(updateSettings.HotUpdateAssemblies))
             {
-                var assemblyName = HybridCLRSettings.instance.hotUpdateAssemblies[i];
-                string assemblyNameWithoutExtension = assemblyName + ".dll";
-                updateSettings.HotUpdateAssemblies[i] = assemblyNameWithoutExtension;
+                return;
             }
-
+            updateSettings.HotUpdateAssemblies = names;
             DLogger.Info("======== 同步HybridCLR的热更程序集设置 ========");
             EditorUtility.SetDirty(updateSettings);
             AssetDatabase.SaveAssets();

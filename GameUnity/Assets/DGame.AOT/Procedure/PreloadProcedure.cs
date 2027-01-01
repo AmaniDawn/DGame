@@ -12,8 +12,10 @@ namespace Procedure
     {
         public override bool UseNativeDialog => true;
         private float m_progress;
-        private readonly Dictionary<string, bool> m_loadFlag = new Dictionary<string, bool>();
-        private readonly bool m_needPreloadConfig = true;
+        // 每次进入独立持有一批引用，回调通过 userData 识别创建它的批次。
+        private Dictionary<string, object> m_preloaded;
+        private int m_completedCount;
+        private bool m_waitingForWebGL;
 
         /// <summary>
         /// 预加载资源回调
@@ -30,72 +32,100 @@ namespace Procedure
         {
             // DLogger.Info("======== 9-预加载流程 ========");
             m_progress = 0;
-            m_loadFlag.Clear();
+            m_preloaded = new Dictionary<string, object>();
+            m_completedCount = 0;
+            m_waitingForWebGL = false;
             // 正在载入...{0}%
             LauncherMgr.ShowUI<LoadUpdateUI>(Utility.StringUtil.Format(UpdateUIDefine.Instance.Preload_Loading_Tips, 0));
             // GameEvent.Send("UILoadUpdate.RefreshVersion");
             PreloadResources();
         }
 
-        private void PreloadResources()
+        public override void OnExit()
         {
-            if (m_needPreloadConfig)
+            var batch = m_preloaded;
+            if (batch == null) return;
+            m_preloaded = null;
+            foreach (var asset in batch.Values)
             {
-                LoadAllConfig();
+                // 只归还预加载取得的引用，闲置资源仍由资源池按原策略复用。
+                if (asset != null)
+                {
+                    m_resourceModule.UnloadAsset(asset);
+                }
             }
+            batch.Clear();
         }
 
-        private void LoadAllConfig()
+        private void PreloadResources()
         {
             if (m_resourceModule.PlayMode == EPlayMode.EditorSimulateMode)
             {
                 return;
             }
 
-            // 获取预载标签资源的资源信息
-            AssetInfo[] assetInfos = m_resourceModule.GetAssetInfos("PRELOAD");
-            foreach (var assetInfo in assetInfos)
-            {
-                PreLoad(assetInfo.Address);
-            }
 #if UNITY_WEBGL
-            AssetInfo[] webAssetInfos = m_resourceModule.GetAssetInfos("WEBGL_PRELOAD");
-            foreach (var assetInfo in webAssetInfos)
+            PreloadWebGL();
+#endif
+            foreach (var assetInfo in m_resourceModule.GetAssetInfos(Constant.AssetTags.PRELOAD))
             {
                 PreLoad(assetInfo.Address);
             }
-#endif
-            if (m_loadFlag.Count <= 0)
+        }
+
+        private void PreloadWebGL()
+        {
+            // 同地址同时打上两个标签时，常驻预载优先。这里只记录进度，不接管引用。
+            foreach (var info in m_resourceModule.GetAssetInfos(Constant.AssetTags.WEBGL_PRELOAD))
             {
-                // SmoothValue(1, 1f, SwitchState<LoadAssemblyProcedure>).Forget();
+                m_preloaded.TryAdd(info.Address, null);
+            }
+            m_waitingForWebGL = true;
+            WaitForWebGLAsync(m_preloaded, m_preloaded.Count).Forget();
+        }
+
+        private async UniTaskVoid WaitForWebGLAsync(Dictionary<string, object> batch, int count)
+        {
+            if (batch != m_preloaded) return;
+            int completed = 0;
+            bool ready = await m_resourceModule.PreloadWebGLAssetsAsync(_ =>
+            {
+                if (batch != m_preloaded) return;
+                ++completed;
+                ++m_completedCount;
+            });
+            if (batch != m_preloaded) return;
+            m_completedCount -= completed;
+            if (ready)
+            {
+                m_completedCount += count;
+                m_waitingForWebGL = false;
                 return;
             }
+
+            // 配置不能在 WebGL 首次读表时同步下载，预载失败必须停在此阶段。
+            await UniTask.Yield();
+            if (batch != m_preloaded) return;
+            LauncherMgr.ShowMessageBox(Utility.StringUtil.Format(
+                UpdateUIDefine.Instance.Init_Resource_Error_Try_Again_WebGL_Tips, Constant.AssetTags.WEBGL_PRELOAD),
+                () => WaitForWebGLAsync(batch, count).Forget());
         }
 
         private void PreLoad(string location)
         {
-            m_loadFlag.Add(location, false);
-            m_resourceModule.LoadAssetAsync(location, 100, m_preloadAssetCallbacks, null);
+            if (m_preloaded.TryAdd(location, null))
+            {
+                m_resourceModule.LoadAssetAsync(location, 100, m_preloadAssetCallbacks, m_preloaded);
+            }
         }
 
         public override void OnUpdate(float elapseSeconds, float realElapseSeconds)
         {
-            var totalCnt = m_loadFlag.Count <= 0 ? 1 : m_loadFlag.Count;
-            var loadCnt = m_loadFlag.Count <= 0 ? 1 : 0;
-
-            foreach (var loadedFlag in m_loadFlag)
-            {
-                if (!loadedFlag.Value)
-                {
-                    break;
-                }
-                loadCnt++;
-            }
-
-            if (m_loadFlag.Count != 0)
+            int totalCnt = m_preloaded.Count;
+            if (totalCnt != 0)
             {
                 // 正在载入...{0}%
-                m_progress = (float)loadCnt / totalCnt;
+                m_progress = (float)m_completedCount / totalCnt;
                 LauncherMgr.ShowUI<LoadUpdateUI>(Utility.StringUtil.Format(UpdateUIDefine.Instance.Preload_Loading_Tips,
                     m_progress * 100));
             }
@@ -117,7 +147,7 @@ namespace Procedure
 
             LauncherMgr.RefreshProgress(m_progress);
 
-            if (loadCnt < totalCnt)
+            if (m_waitingForWebGL || m_completedCount < totalCnt)
             {
                 return;
             }
@@ -130,7 +160,7 @@ namespace Procedure
             float time = 0f;
             while (time < duration)
             {
-                time += Time.deltaTime;
+                time += GameTime.DeltaTime;
                 var result = Mathf.Lerp(0, value, time / duration);
                 m_progress = result;
                 await UniTask.Yield();
@@ -142,14 +172,21 @@ namespace Procedure
 
         private void OnPreLoadAssetFailure(string assetName, LoadResourceStatus status, string errormessage, object userdata)
         {
+            if (!ReferenceEquals(userdata, m_preloaded)) return;
+            ++m_completedCount;
             DLogger.Warning("无法预加载资源文件 '{0}' 错误信息: '{1}'.", assetName, errormessage);
-            m_loadFlag[assetName] = true;
         }
 
         private void OnPreloadAssetSuccess(string assetName, object asset, float duration, object userdata)
         {
+            if (!ReferenceEquals(userdata, m_preloaded))
+            {
+                m_resourceModule.UnloadAsset(asset);
+                return;
+            }
+            m_preloaded[assetName] = asset;
+            ++m_completedCount;
             DLogger.Log("成功预加载资源文件 '{0}' 持续时间: '{1}'.", assetName, duration);
-            m_loadFlag[assetName] = true;
         }
     }
 }

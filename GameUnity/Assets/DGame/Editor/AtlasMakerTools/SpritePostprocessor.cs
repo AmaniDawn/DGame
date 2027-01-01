@@ -195,9 +195,15 @@ namespace DGame
             {
                 var settings = new TextureImporterSettings();
                 importer.ReadTextureSettings(settings);
+#if UNITY_6000_7_OR_NEWER
+                if (settings.spriteGenerateFallbackPhysicsOutline)
+                {
+                    settings.spriteGenerateFallbackPhysicsOutline = false;
+#else
                 if (settings.spriteGenerateFallbackPhysicsShape)
                 {
                     settings.spriteGenerateFallbackPhysicsShape = false;
+#endif
                     importer.SetTextureSettings(settings);
                     isChange = true;
                 }

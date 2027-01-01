@@ -9,11 +9,20 @@ namespace DGame
 {
     internal sealed class SceneModule : Module, ISceneModule
     {
+        private enum ESceneOperation
+        {
+            LoadMain,
+            LoadSub,
+            Unload
+        }
+
+        private IResourceModule m_resourceModule;
         private SceneHandle m_currentMainScene;
 
         private readonly Dictionary<string, SceneHandle> m_subScenes = new Dictionary<string, SceneHandle>(8);
 
-        private readonly HashSet<string> m_handlingScene = new HashSet<string>(4);
+        // 每次创建使用独立的操作表，旧请求完成时不能影响重建后的模块。
+        private Dictionary<string, ESceneOperation> m_operations;
 
         /// <summary>
         /// 当前主场景名称。
@@ -22,102 +31,222 @@ namespace DGame
 
         public override void OnCreate()
         {
+            m_resourceModule = ModuleSystem.GetModule<IResourceModule>();
+            m_operations = new Dictionary<string, ESceneOperation>(4);
             m_currentMainScene = null;
             CurrentMainSceneName = SceneManager.GetSceneByBuildIndex(0).name;
         }
 
         public override void OnDestroy()
         {
-            foreach (var sceneHandle in m_subScenes.Values)
+            var operations = m_operations;
+            if (operations == null)
             {
-                sceneHandle?.UnloadAsync();
+                return;
             }
-
-            m_subScenes.Clear();
-            m_handlingScene.Clear();
+            m_operations = null;
+            m_resourceModule = null;
+            DetachScene(m_currentMainScene, false);
+            m_currentMainScene = null;
             CurrentMainSceneName = string.Empty;
+
+            foreach (var pair in m_subScenes)
+            {
+                if (operations.TryGetValue(pair.Key, out var op) && op == ESceneOperation.Unload)
+                {
+                    continue;
+                }
+                DetachScene(pair.Value, true);
+            }
+            m_subScenes.Clear();
+        }
+
+        private static void DetachScene(SceneHandle handle, bool additive)
+        {
+            if (handle == null || !handle.IsValid)
+            {
+                return;
+            }
+            if (handle.Status == EOperationStatus.Failed)
+            {
+                handle.Release();
+            }
+            else if (additive)
+            {
+                // YooAsset 会自行解除挂起，等加载完成后卸载并释放。
+                handle.UnloadAsync();
+            }
+            else if (!handle.IsDone)
+            {
+                // 主场景由 Unity 切换时卸载，不能让挂起操作阻塞后续场景。
+                handle.UnSuspend();
+            }
         }
 
         public async UniTask<Scene> LoadSceneAsync(string location, LoadSceneMode sceneMode = LoadSceneMode.Single,
             bool suspendLoad = false, uint priority = 100, bool gcCollect = true,
             Action<float> progressCallBack = null)
         {
-            if (!m_handlingScene.Add(location))
+            var operations = m_operations;
+            if (operations == null)
             {
-                DLogger.Error($"场景正在加载中... Scene: {location}");
+                return default;
+            }
+            if (string.IsNullOrEmpty(location))
+            {
+                throw new DGameException("场景资源地址为空");
+            }
+            if (operations.ContainsKey(location))
+            {
+                DLogger.Error($"场景正在加载或卸载中... Scene: {location}");
                 return default;
             }
 
+            bool additive = sceneMode == LoadSceneMode.Additive;
+            if (additive && GetSubScene(location) != null)
+            {
+                throw new DGameException($"子场景已经加载过了 Scene: {location}");
+            }
+            if (!additive && operations.ContainsValue(ESceneOperation.LoadMain))
+            {
+                throw new DGameException($"当前场景正在加载中... CurrentMainScene: {CurrentMainSceneName}.");
+            }
+
+            operations.Add(location, additive ? ESceneOperation.LoadSub : ESceneOperation.LoadMain);
             try
             {
-                if (sceneMode == LoadSceneMode.Additive)
+                var previous = m_currentMainScene;
+                var previousName = CurrentMainSceneName;
+                var handle = m_resourceModule.LoadSceneAsyncHandle(location, sceneMode, suspendLoad, priority);
+                if (handle == null || !handle.IsValid)
                 {
-                    if (m_subScenes.TryGetValue(location, out var subScene))
-                    {
-                        throw new DGameException($"子场景已经加载过了 Scene: {location}");
-                    }
+                    throw new DGameException($"场景加载句柄无效: {location}");
+                }
 
-                    subScene = YooAssets.LoadSceneAsync(location, sceneMode, LocalPhysicsMode.None, suspendLoad,
-                        priority);
-
-                    m_subScenes.Add(location, subScene);
-
-                    try
-                    {
-                        if (progressCallBack != null)
-                        {
-                            while (!subScene.IsDone && subScene.IsValid)
-                            {
-                                progressCallBack.Invoke(subScene.Progress);
-                                await UniTask.Yield();
-                            }
-                        }
-                        else
-                        {
-                            await subScene.ToUniTask();
-                        }
-                    }
-                    catch (Exception e)
-                    {
-                        m_subScenes.Remove(location);
-                        throw new DGameException($"子场景加载异常: {e}");
-                    }
-
-                    return subScene.SceneObject;
+                // 加载入口可能同步触发销毁，旧请求仍需等到结束以释放失败句柄。
+                if (operations != m_operations)
+                {
+                    DetachScene(handle, additive);
+                }
+                else if (additive)
+                {
+                    m_subScenes.Add(location, handle);
                 }
                 else
                 {
-                    if (m_currentMainScene != null && !m_currentMainScene.IsDone)
-                    {
-                        throw new DGameException($"当前场景正在加载中... CurrentMainScene: {CurrentMainSceneName}.");
-                    }
-
+                    m_currentMainScene = handle;
                     CurrentMainSceneName = location;
-
-                    m_currentMainScene = YooAssets.LoadSceneAsync(location, sceneMode, LocalPhysicsMode.None,
-                        suspendLoad, priority);
-
-                    if (progressCallBack != null)
-                    {
-                        while (!m_currentMainScene.IsDone && m_currentMainScene.IsValid)
-                        {
-                            progressCallBack.Invoke(m_currentMainScene.Progress);
-                            await UniTask.Yield();
-                        }
-                    }
-                    else
-                    {
-                        await m_currentMainScene.ToUniTask();
-                    }
-
-                    ModuleSystem.GetModule<IResourceModule>().ForceUnloadUnusedAssets(gcCollect);
-
-                    return m_currentMainScene.SceneObject;
                 }
+
+                try
+                {
+                    while (progressCallBack != null && operations == m_operations && handle.IsValid && !handle.IsDone)
+                    {
+                        float progress = handle.Progress;
+                        if (progress < 1f && !TryReportProgress(progressCallBack, location, progress))
+                        {
+                            break;
+                        }
+                        await UniTask.Yield();
+                    }
+                    if (handle.IsValid && !handle.IsDone)
+                    {
+                        await handle.ToUniTask();
+                    }
+                    if (!handle.IsValid || handle.Status != EOperationStatus.Succeed || !handle.SceneObject.IsValid())
+                    {
+                        throw new DGameException($"场景加载失败: {location}");
+                    }
+                }
+                catch
+                {
+                    if (handle.IsValid)
+                    {
+                        handle.Release();
+                    }
+                    if (operations != m_operations)
+                    {
+                        return default;
+                    }
+                    if (additive)
+                    {
+                        m_subScenes.Remove(location);
+                    }
+                    else if (m_currentMainScene == handle)
+                    {
+                        m_currentMainScene = previous;
+                        CurrentMainSceneName = previousName;
+                    }
+                    throw;
+                }
+
+                if (operations != m_operations)
+                {
+                    return default;
+                }
+                if (!additive)
+                {
+                    RemoveUnloadedSubScenes();
+                }
+                TryReportProgress(progressCallBack, location, 1f);
+                if (!additive && operations == m_operations && handle.IsValid)
+                {
+                    m_resourceModule.ForceUnloadUnusedAssets(gcCollect);
+                }
+                return operations == m_operations && handle.IsValid ? handle.SceneObject : default;
             }
             finally
             {
-                m_handlingScene.Remove(location);
+                operations.Remove(location);
+            }
+        }
+
+        // 回调异常时停止逐帧通知，成功后仍单独报告一次终值。
+        private static bool TryReportProgress(Action<float> callback, string location, float progress)
+        {
+            try
+            {
+                callback?.Invoke(progress);
+                return true;
+            }
+            catch (Exception e)
+            {
+                DLogger.Error($"场景进度回调异常: {location}, {e}");
+                return false;
+            }
+        }
+
+        private SceneHandle GetSubScene(string location)
+        {
+            if (string.IsNullOrEmpty(location) || !m_subScenes.TryGetValue(location, out var handle))
+            {
+                return null;
+            }
+            if (handle.IsValid)
+            {
+                return handle;
+            }
+            m_subScenes.Remove(location);
+            return null;
+        }
+
+        private void RemoveUnloadedSubScenes()
+        {
+            // Single 切换时 YooAsset 已通过 sceneUnloaded 释放旧句柄，保留并发加载的有效子场景。
+            List<string> unloaded = null;
+            foreach (var pair in m_subScenes)
+            {
+                if (!pair.Value.IsValid)
+                {
+                    (unloaded ??= new List<string>()).Add(pair.Key);
+                }
+            }
+            if (unloaded != null)
+            {
+                foreach (var location in unloaded)
+                {
+                    m_subScenes.Remove(location);
+                }
             }
         }
 
@@ -125,89 +254,38 @@ namespace DGame
             bool suspendLoad = false, uint priority = 100, Action<Scene> callBack = null,
             bool gcCollect = true, Action<float> progressCallBack = null)
         {
-            if (!m_handlingScene.Add(location))
-            {
-                DLogger.Error($"场景正在加载中... Scene: {location}");
-                return;
-            }
+            LoadWithCallback().Forget();
 
-            if (sceneMode == LoadSceneMode.Additive)
+            async UniTask LoadWithCallback()
             {
-                if (m_subScenes.TryGetValue(location, out SceneHandle subScene))
+                var operations = m_operations;
+                try
                 {
-                    DLogger.Warning($"子场景已经加载过了... Scene: {location}");
-                    return;
+                    var scene = await LoadSceneAsync(location, sceneMode, suspendLoad, priority, gcCollect, progressCallBack);
+                    if (operations == m_operations && scene.IsValid())
+                    {
+                        callBack?.Invoke(scene);
+                    }
                 }
-
-                subScene = YooAssets.LoadSceneAsync(location, sceneMode, LocalPhysicsMode.None, suspendLoad, priority);
-
-                subScene.Completed += handle =>
+                catch (DGameException e)
                 {
-                    m_handlingScene.Remove(location);
-                    callBack?.Invoke(handle.SceneObject);
-                };
-
-                if (progressCallBack != null)
-                {
-                    InvokeProgress(subScene, progressCallBack).Forget();
+                    DLogger.Warning(e.Message);
                 }
-
-                m_subScenes.Add(location, subScene);
-            }
-            else
-            {
-                if (m_currentMainScene != null && !m_currentMainScene.IsDone)
+                catch (Exception e)
                 {
-                    DLogger.Warning($"当前场景正在加载中... CurrentMainScene: {CurrentMainSceneName}.");
-                    return;
+                    DLogger.Error($"加载场景或执行回调异常: {location}, {e}");
                 }
-
-                CurrentMainSceneName = location;
-
-                m_currentMainScene = YooAssets.LoadSceneAsync(location, sceneMode, LocalPhysicsMode.None, suspendLoad, priority);
-
-                m_currentMainScene.Completed += handle =>
-                {
-                    m_handlingScene.Remove(location);
-                    callBack?.Invoke(handle.SceneObject);
-                };
-
-                if (progressCallBack != null)
-                {
-                    InvokeProgress(m_currentMainScene, progressCallBack).Forget();
-                }
-
-                ModuleSystem.GetModule<IResourceModule>().ForceUnloadUnusedAssets(gcCollect);
-            }
-        }
-
-        private async UniTaskVoid InvokeProgress(SceneHandle sceneHandle, Action<float> progress)
-        {
-            if (sceneHandle == null)
-            {
-                return;
-            }
-
-            while (!sceneHandle.IsDone && sceneHandle.IsValid)
-            {
-                await UniTask.Yield();
-                progress?.Invoke(sceneHandle.Progress);
             }
         }
 
         public bool ActivateScene(string location)
         {
-            if (CurrentMainSceneName.Equals(location))
+            if (CurrentMainSceneName.Equals(location) && m_currentMainScene?.IsValid == true)
             {
-                if (m_currentMainScene != null)
-                {
-                    return m_currentMainScene.ActivateScene();
-                }
-
-                return false;
+                return m_currentMainScene.ActivateScene();
             }
 
-            m_subScenes.TryGetValue(location, out var subScene);
+            var subScene = GetSubScene(location);
             if (subScene != null)
             {
                 return subScene.ActivateScene();
@@ -219,29 +297,29 @@ namespace DGame
 
         public bool UnSuspend(string location)
         {
-            if (CurrentMainSceneName.Equals(location))
+            // 同名主场景可能已经加载完成，优先恢复仍在加载的子场景。
+            var subScene = GetSubScene(location);
+            if (subScene != null && !subScene.IsDone)
             {
-                if (m_currentMainScene != null)
-                {
-                    return m_currentMainScene.UnSuspend();
-                }
-
-                return false;
+                return subScene.UnSuspend();
+            }
+            if (CurrentMainSceneName.Equals(location) && m_currentMainScene?.IsValid == true)
+            {
+                return m_currentMainScene.UnSuspend();
             }
 
-            m_subScenes.TryGetValue(location, out var subScene);
             if (subScene != null)
             {
                 return subScene.UnSuspend();
             }
 
-            DLogger.Warning($"主场景无效资源路径:{location}");
+            DLogger.Warning($"场景无效资源路径:{location}");
             return false;
         }
 
         public bool IsMainScene(string location)
         {
-            if (m_currentMainScene == null)
+            if (m_currentMainScene == null || !m_currentMainScene.IsValid)
             {
                 DLogger.Warning($"主场景未设置: {location}");
                 return false;
@@ -252,94 +330,97 @@ namespace DGame
                 return false;
             }
 
-            // 获取当前激活的场景
-            Scene currentScene = SceneManager.GetActiveScene();
-            return currentScene.name == m_currentMainScene.SceneName;
+            return SceneManager.GetActiveScene() == m_currentMainScene.SceneObject;
         }
 
         public async UniTask<bool> UnloadAsync(string location, Action<float> progressCallBack = null)
         {
-            if (m_subScenes.TryGetValue(location, out SceneHandle subScene))
+            var operations = m_operations;
+            if (operations == null)
             {
-                if (subScene.SceneObject == default)
-                {
-                    DLogger.Error($"无法卸载没有加载的场景对象. Scene: {location}");
-                    return false;
-                }
-
-                if (!m_handlingScene.Add(location))
-                {
-                    DLogger.Warning($"无法卸载正在加载的场景对象. Scene: {location}");
-                    return false;
-                }
-
-                var unloadOperation = subScene.UnloadAsync();
-
-                if (progressCallBack != null)
-                {
-                    while (!unloadOperation.IsDone && unloadOperation.Status != EOperationStatus.Failed)
-                    {
-                        progressCallBack.Invoke(unloadOperation.Progress);
-                        await UniTask.Yield();
-                    }
-                }
-                else
-                {
-                    await unloadOperation.ToUniTask();
-                }
-
-                m_subScenes.Remove(location);
-                m_handlingScene.Remove(location);
-
-                return true;
+                return false;
             }
-            DLogger.Warning($"无效的资源地址，卸载场景失败:{location}");
-            return false;
+
+            var subScene = GetSubScene(location);
+            if (subScene == null || !subScene.SceneObject.IsValid())
+            {
+                DLogger.Warning($"无效的资源地址，卸载场景失败:{location}");
+                return false;
+            }
+            if (!operations.TryAdd(location, ESceneOperation.Unload))
+            {
+                DLogger.Warning($"场景正在加载或卸载中... Scene: {location}");
+                return false;
+            }
+
+            try
+            {
+                var operation = subScene.UnloadAsync();
+                while (progressCallBack != null && operations == m_operations && !operation.IsDone)
+                {
+                    float progress = operation.Progress;
+                    if (progress < 1f && !TryReportProgress(progressCallBack, location, progress))
+                    {
+                        break;
+                    }
+                    await UniTask.Yield();
+                }
+                if (operations == m_operations && !operation.IsDone)
+                {
+                    await operation.ToUniTask();
+                }
+                if (operations != m_operations)
+                {
+                    return false;
+                }
+                if (operation.Status != EOperationStatus.Succeed)
+                {
+                    DLogger.Error($"卸载场景失败: {location}, {operation.Error}");
+                    return false;
+                }
+                m_subScenes.Remove(location);
+                TryReportProgress(progressCallBack, location, operation.Progress);
+                return operations == m_operations;
+            }
+            finally
+            {
+                operations.Remove(location);
+            }
         }
 
         public void Unload(string location, Action callBack = null, Action<float> progressCallBack = null)
         {
-            if (m_subScenes.TryGetValue(location, out SceneHandle subScene))
+            UnloadWithCallback().Forget();
+
+            async UniTask UnloadWithCallback()
             {
-                if (subScene.SceneObject == default)
+                var operations = m_operations;
+                try
                 {
-                    DLogger.Error($"无法卸载没有加载的场景对象. Scene: {location}");
-                    return;
+                    if (await UnloadAsync(location, progressCallBack) && operations == m_operations)
+                    {
+                        callBack?.Invoke();
+                    }
                 }
-
-                if (!m_handlingScene.Add(location))
+                catch (Exception e)
                 {
-                    DLogger.Warning($"无法卸载正在加载的场景对象. Scene: {location}");
-                    return;
+                    DLogger.Error($"卸载场景或执行回调异常: {location}, {e}");
                 }
-
-                subScene.UnloadAsync();
-                subScene.UnloadAsync().Completed += _ =>
-                {
-                    m_subScenes.Remove(location);
-                    m_handlingScene.Remove(location);
-                    callBack?.Invoke();
-                };
-
-                if (progressCallBack != null)
-                {
-                    InvokeProgress(subScene, progressCallBack).Forget();
-                }
-
-                return;
             }
-
-            DLogger.Warning($"无效的资源地址，卸载场景失败:{location}");
         }
 
         public bool ContainsScene(string location)
         {
-            if (CurrentMainSceneName.Equals(location))
+            if (m_operations == null)
+            {
+                return false;
+            }
+            if (CurrentMainSceneName.Equals(location) && (m_currentMainScene == null || m_currentMainScene.IsValid))
             {
                 return true;
             }
 
-            return m_subScenes.TryGetValue(location, out _);
+            return GetSubScene(location) != null;
         }
     }
 }

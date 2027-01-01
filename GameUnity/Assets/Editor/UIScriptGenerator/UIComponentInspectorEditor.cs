@@ -24,7 +24,9 @@ namespace GameLogic
         private SerializedProperty m_widgetTypeName;
 
         private string[] m_uiTypeOptions;
-        private int m_selectedIndex = 0;
+        private int m_selectedIndex;
+        private bool m_showSettings = true;
+        private bool m_showBindings = true;
 
         private void OnEnable()
         {
@@ -59,65 +61,52 @@ namespace GameLogic
         private void CreateReorderableList()
         {
             m_reorderableList = new ReorderableList(serializedObject, m_componentsProperty, true, true, true, true);
-            m_reorderableList.drawHeaderCallback = (Rect rect) =>
+            m_reorderableList.drawHeaderCallback = rect =>
             {
-                float width = rect.width - 20;
-                float indexWidth = 90f;
-                float nameWidth = 150f;
-                float componentWidth = width - indexWidth - nameWidth - 15f;
-
-                EditorGUI.LabelField(new Rect(rect.x, rect.y, indexWidth, rect.height), "序号");
-                EditorGUI.LabelField(new Rect(rect.x + indexWidth, rect.y, nameWidth, rect.height), "对象名称");
-                EditorGUI.LabelField(new Rect(rect.x + indexWidth + nameWidth, rect.y, componentWidth, rect.height),
-                    "组件引用");
+                // Unity 各版本的手柄和表头内边距不同，按当前列表的实际缩进对齐。
+                if (m_reorderableList.draggable)
+                {
+                    rect.xMin += ReorderableList.Defaults.dragHandleWidth - ReorderableList.Defaults.padding;
+                }
+                var (number, type, reference) = GetColumns(rect);
+                DGameEditorGUI.Caption(number, "索引", DGameEditorGUI.MutedLabel);
+                DGameEditorGUI.Caption(type, "组件类型", DGameEditorGUI.MutedLabel);
+                DGameEditorGUI.Caption(reference, "对象引用", DGameEditorGUI.MutedLabel);
             };
 
-            m_reorderableList.drawElementCallback = (Rect rect, int index, bool isActive, bool isFocused) =>
+            m_reorderableList.drawElementCallback = (rect, index, isActive, isFocused) =>
             {
                 SerializedProperty element = m_componentsProperty.GetArrayElementAtIndex(index);
                 Component component = element.objectReferenceValue as Component;
-
-                float height = EditorGUIUtility.singleLineHeight;
-                float padding = 2f;
-                float indexWidth = 70f;
-                float nameWidth = 150f;
-                float componentWidth = rect.width - indexWidth - nameWidth - 10f;
-
-                // 序号（不可编辑）
-                EditorGUI.BeginDisabledGroup(true);
-                EditorGUI.LabelField(new Rect(rect.x, rect.y + padding, indexWidth, height), $"【{index}】");
-                EditorGUI.EndDisabledGroup();
-
-                // 对象名称（不可编辑）
-                EditorGUI.BeginDisabledGroup(true);
-                string objectName = component != null ? component.gameObject.name : "Null Reference";
-                EditorGUI.TextField(new Rect(rect.x + indexWidth, rect.y + padding, nameWidth, height), objectName);
-                EditorGUI.EndDisabledGroup();
-
-                // 组件引用（可编辑）
-                EditorGUI.PropertyField(
-                    new Rect(rect.x + indexWidth + nameWidth + 8, rect.y + padding, componentWidth, height),
-                    element, GUIContent.none);
+                rect.y += 2f;
+                rect.height = EditorGUIUtility.singleLineHeight;
+                var (number, type, reference) = GetColumns(rect);
+                DGameEditorGUI.Caption(number, index.ToString(), DGameEditorGUI.MutedLabel);
+                DGameEditorGUI.Caption(type, component != null ? component.GetType().Name : "缺少引用",
+                    component != null ? EditorStyles.label : DGameEditorGUI.Heading);
+                EditorGUI.PropertyField(reference, element, GUIContent.none);
             };
 
             m_reorderableList.elementHeight = EditorGUIUtility.singleLineHeight + 4f;
-            m_reorderableList.onAddCallback = (ReorderableList list) =>
+            m_reorderableList.onAddCallback = list =>
             {
                 m_componentsProperty.arraySize++;
                 serializedObject.ApplyModifiedProperties();
             };
-            m_reorderableList.onRemoveCallback = (ReorderableList list) =>
-            {
-                if (list.index >= 0 && list.index < m_componentsProperty.arraySize)
-                {
-                    m_componentsProperty.DeleteArrayElementAtIndex(list.index);
-                    serializedObject.ApplyModifiedProperties();
-                }
-            };
-            m_reorderableList.drawNoneElementCallback = (Rect rect) =>
-            {
-                EditorGUI.LabelField(rect, "列表为空 - 点击上方重新绑定进行组件重绑");
-            };
+            m_reorderableList.onRemoveCallback = list => RemoveComponentAtIndex(list.index);
+            m_reorderableList.drawNoneElementCallback = rect =>
+                DGameEditorGUI.Caption(rect, "暂无绑定，可重新绑定或点 + 添加。", DGameEditorGUI.MutedLabel);
+        }
+
+        private static (Rect number, Rect type, Rect reference) GetColumns(Rect rect)
+        {
+            const float gap = 3f;
+            var number = new Rect(rect.x, rect.y, 24f, rect.height);
+            rect.xMin = number.xMax + gap;
+            float typeWidth = Mathf.Clamp(Mathf.Round(rect.width - 178f), 54f, 120f);
+            var type = new Rect(rect.x, rect.y, typeWidth, rect.height);
+            rect.xMin = type.xMax + gap;
+            return (number, type, rect);
         }
 
         private void RemoveComponentAtIndex(int index)
@@ -138,149 +127,139 @@ namespace GameLogic
         public override void OnInspectorGUI()
         {
             serializedObject.Update();
-            DrawTopButtons();
-            EditorGUILayout.Space();
-            m_reorderableList.DoLayoutList();
+            var types = UIScriptGeneratorSettings.Instance?.UIGenTypes;
+            m_uiTypeOptions = types?.Select(t => t.uiTypeName).ToArray() ?? System.Array.Empty<string>();
+            if (m_uiTypeOptions.Length > 0)
+            {
+                // 按名称还原，设置面板折叠时也要跟随规则的增删与排序。
+                int index = System.Array.IndexOf(m_uiTypeOptions, m_uiType.stringValue);
+                m_selectedIndex = index >= 0 ? index : Mathf.Clamp(m_selectedIndex, 0, m_uiTypeOptions.Length - 1);
+            }
+
+            using (DGameEditorGUI.Page(true))
+            {
+                int count = m_componentsProperty.arraySize;
+                var (missing, firstMissing) = GetMissingReferences(count);
+                DGameEditorGUI.Header("UI 组件绑定", missing > 0 ? $"缺少 {missing} 项引用" : count == 0 ? "未绑定" : "引用完整",
+                    missing > 0 ? MessageType.Warning : MessageType.None);
+                DrawActions();
+                DGameEditorGUI.Foldout(DrawSettings, "代码生成设置", ref m_showSettings,
+                    !m_showSettings && m_uiTypeOptions.Length > 0 ? m_uiTypeOptions[m_selectedIndex] : null);
+                DGameEditorGUI.Foldout(m_reorderableList.DoLayoutList, "绑定列表", ref m_showBindings,
+                    missing > 0 ? $"{count} 项 · 首个缺失 #{firstMissing}" : $"{count} 项");
+            }
             serializedObject.ApplyModifiedProperties();
         }
 
-        private void DrawTopButtons()
+        private (int missing, int firstMissing) GetMissingReferences(int count)
         {
-            var uiGenTypes = UIScriptGeneratorSettings.Instance != null ? UIScriptGeneratorSettings.Instance.UIGenTypes : null;
-            m_uiTypeOptions = uiGenTypes == null
-                ? System.Array.Empty<string>()
-                : uiGenTypes.Select(t => t.uiTypeName).ToArray();
-            bool hasUiTypes = m_uiTypeOptions.Length > 0;
+            if (count == 0) return (0, -1);
 
-            EditorGUILayout.BeginVertical("HelpBox");
-            EditorGUILayout.BeginHorizontal();
+            // 只读遍历同一数组，避免为每个引用额外分配一个 SerializedProperty。
+            using var element = m_componentsProperty.GetArrayElementAtIndex(0);
+            int missing = 0;
+            int firstMissing = -1;
+            for (int i = 0; i < count; i++)
             {
-                if (GUILayout.Button("重新绑定组件", GUILayout.Height(25)))
-                {
-                    RebindComponents();
-                }
-                var bothGeneric = hasUiTypes && UIScriptGeneratorSettings.GetUIGenType(m_uiType.stringValue)?.bothGeneric == true;
-                EditorGUI.BeginDisabledGroup(!hasUiTypes);
-                if (GUILayout.Button("自动生成脚本", GUILayout.Height(25)))
-                {
-                    if (!hasUiTypes) return;
-                    if (bothGeneric && (string.IsNullOrWhiteSpace(m_widgetTypeName.stringValue) || string.IsNullOrWhiteSpace(m_dataTypeName.stringValue)))
-                    {
-                        UnityEngine.Debug.LogError($"如果选择UI类型为: {m_uiType.stringValue} 则Widget的类型或者Data的数据类型不能为空。请检查{target.name}的UIBindComponent的设置！");
-                    }
-                    else
-                    {
-                        UIScriptGenerator.GenerateCSharpScript(true, false, true, m_genCodePath.stringValue,
-                            m_className.stringValue, m_uiTypeOptions[m_selectedIndex], m_isGenImpClass.boolValue, m_impCodePath.stringValue, m_widgetTypeName.stringValue, m_dataTypeName.stringValue);
-                    }
-                }
-                if (GUILayout.Button("自动生成UniTask脚本", GUILayout.Height(25)))
-                {
-                    if (!hasUiTypes) return;
-                    if (bothGeneric && (string.IsNullOrWhiteSpace(m_widgetTypeName.stringValue) || string.IsNullOrWhiteSpace(m_dataTypeName.stringValue)))
-                    {
-                        UnityEngine.Debug.LogError($"如果选择UI类型为: {m_uiType.stringValue} 则Widget的类型或者Data的数据类型不能为空。请检查{target.name}的UIBindComponent的设置！");
-                    }
-                    else
-                    {
-                        UIScriptGenerator.GenerateCSharpScript(true, true, true, m_genCodePath.stringValue,
-                            m_className.stringValue, m_uiTypeOptions[m_selectedIndex], m_isGenImpClass.boolValue, m_impCodePath.stringValue, m_widgetTypeName.stringValue, m_dataTypeName.stringValue);
-                    }
-                }
-                EditorGUI.EndDisabledGroup();
+                if (i > 0) element.Next(false);
+                if (element.objectReferenceValue != null) continue;
+
+                if (missing == 0) firstMissing = i;
+                missing++;
             }
-            EditorGUILayout.EndHorizontal();
-            EditorGUILayout.BeginHorizontal();
+            return (missing, firstMissing);
+        }
+
+        private void DrawActions()
+        {
+            using var panel = DGameEditorGUI.Panel();
+            if (GUILayout.Button(new GUIContent("重新绑定组件", "更新组件引用并将标准代码复制到剪贴板"),
+                    DGameEditorGUI.PrimaryButton, GUILayout.Height(26)))
             {
-                if (GUILayout.Button("生成标准版粘贴板代码", GUILayout.Height(25)))
+                RebindComponents();
+            }
+
+            using (new EditorGUILayout.HorizontalScope())
+            using (new EditorGUI.DisabledScope(m_uiTypeOptions.Length == 0))
+            {
+                if (GUILayout.Button("生成标准脚本", DGameEditorGUI.Button, GUILayout.Height(25)))
+                {
+                    GenerateScript(false);
+                }
+                if (GUILayout.Button("生成 UniTask 脚本", DGameEditorGUI.Button, GUILayout.Height(25)))
+                {
+                    GenerateScript(true);
+                }
+            }
+
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                if (GUILayout.Button("复制标准代码", DGameEditorGUI.Button, GUILayout.Height(25)))
                 {
                     UIScriptGenerator.GenerateCSharpScript(false);
                 }
-                if (GUILayout.Button("生成UniTask粘贴板代码", GUILayout.Height(25)))
+                if (GUILayout.Button("复制 UniTask 代码", DGameEditorGUI.Button, GUILayout.Height(25)))
                 {
                     UIScriptGenerator.GenerateCSharpScript(false, true);
                 }
             }
-            EditorGUILayout.EndHorizontal();
+        }
 
-            EditorGUILayout.EndVertical();
-
-            EditorGUILayout.Space();
-
-            EditorGUILayout.BeginVertical("HelpBox");
+        private void GenerateScript(bool isUniTask)
+        {
+            string typeName = m_uiTypeOptions[m_selectedIndex];
+            if (UIScriptGeneratorSettings.GetUIGenType(typeName)?.bothGeneric == true &&
+                (string.IsNullOrWhiteSpace(m_widgetTypeName.stringValue) || string.IsNullOrWhiteSpace(m_dataTypeName.stringValue)))
             {
-                // 绘制序列化属性字段
-                EditorGUILayout.LabelField("代码生成设置", EditorStyles.boldLabel);
+                Debug.LogError($"{target.name} 使用 {typeName} 时，Widget 类型和数据类型均不能为空。", target);
+                return;
+            }
 
-                bool isBothGeneric = false;
-                // 确保有选项时才显示 Popup
-                if (m_uiTypeOptions.Length > 0)
+            UIScriptGenerator.GenerateCSharpScript(true, isUniTask, true, m_genCodePath.stringValue,
+                m_className.stringValue, typeName, m_isGenImpClass.boolValue, m_impCodePath.stringValue,
+                m_widgetTypeName.stringValue, m_dataTypeName.stringValue);
+        }
+
+        private void DrawSettings()
+        {
+            using var labels = new DGameEditorGUI.LabelWidthScope(EditorGUIUtility.currentViewWidth < 380f ? 76f : 92f);
+            bool bothGeneric = false;
+            if (m_uiTypeOptions.Length > 0)
+            {
+                m_selectedIndex = EditorGUILayout.Popup("UI 类型", m_selectedIndex, m_uiTypeOptions);
+                string typeName = m_uiTypeOptions[m_selectedIndex];
+                if (m_uiType.stringValue != typeName)
                 {
-                    // m_selectedIndex = EditorGUILayout.Popup("UI类型", m_selectedIndex, m_uiTypeOptions);
-                    // 优先根据 uiType(字符串) 还原选择，避免规则顺序变化导致 index 错位
-                    if (m_uiType != null && !string.IsNullOrEmpty(m_uiType.stringValue))
-                    {
-                        int indexByName = System.Array.IndexOf(m_uiTypeOptions, m_uiType.stringValue);
-                        if (indexByName >= 0)
-                        {
-                            m_selectedIndex = indexByName;
-                        }
-                    }
-
-                    // index 越界保护（规则数量变更/配置变更）
-                    m_selectedIndex = Mathf.Clamp(m_selectedIndex, 0, m_uiTypeOptions.Length - 1);
-
-                    int newIndex = EditorGUILayout.Popup("UI类型", m_selectedIndex, m_uiTypeOptions);
-                    if (newIndex != m_selectedIndex)
-                    {
-                        m_selectedIndex = newIndex;
-                    }
-
-                    if (m_uiType != null)
-                    {
-                        string selectedTypeName = m_uiTypeOptions[m_selectedIndex];
-                        if (m_uiType.stringValue != selectedTypeName)
-                        {
-                            m_uiType.stringValue = selectedTypeName;
-                        }
-                        isBothGeneric = UIScriptGeneratorSettings.GetUIGenType(selectedTypeName)?.bothGeneric ?? false;
-                    }
+                    m_uiType.stringValue = typeName;
                 }
-                else
-                {
-                    EditorGUILayout.HelpBox("请先去UISetting中设置UI类型规则", MessageType.Info);
-                }
-                // EditorGUILayout.PropertyField(m_uiType, new GUIContent("UI类型"));
-                EditorGUILayout.BeginHorizontal();
+                bothGeneric = UIScriptGeneratorSettings.GetUIGenType(typeName)?.bothGeneric == true;
+            }
+            else
+            {
+                DGameEditorGUI.Note("请先在 UI 代码生成器设置中添加 UI 类型。");
+            }
+
+            using (new EditorGUILayout.HorizontalScope())
+            {
                 EditorGUILayout.PropertyField(m_className, new GUIContent("类名"));
-                if(GUILayout.Button("物体名", GUILayout.Width(60), GUILayout.Height(18)))
+                if (GUILayout.Button(new GUIContent("物体名", "使用当前物体的名称"), DGameEditorGUI.CompactButton,
+                        GUILayout.Width(48f)))
                 {
                     m_className.stringValue = target.name;
                 }
-                EditorGUILayout.EndHorizontal();
-
-                if (isBothGeneric)
-                {
-                    EditorGUILayout.PropertyField(m_widgetTypeName, new GUIContent("Widget类型"));
-                    EditorGUILayout.PropertyField(m_dataTypeName, new GUIContent("数据类型"));
-                }
-
-                DrawFolderField("生成组件代码路径", string.Empty, m_genCodePath);
-
-                // 是否生成实现类
-                EditorGUILayout.PropertyField(m_isGenImpClass, new GUIContent("生成实现类", "是否同时生成实现类文件"));
-
-                // 如果启用了生成实现类，显示实现类路径
-                if (m_isGenImpClass.boolValue)
-                {
-                    DrawFolderField("生成实现类路径", string.Empty, m_impCodePath);
-                }
             }
-            EditorGUILayout.EndVertical();
 
-            if (serializedObject.hasModifiedProperties)
+            if (bothGeneric)
             {
-                serializedObject.ApplyModifiedProperties();
+                EditorGUILayout.PropertyField(m_widgetTypeName, new GUIContent("Widget 类型"));
+                EditorGUILayout.PropertyField(m_dataTypeName, new GUIContent("数据类型"));
+            }
+
+            DrawFolderField("组件目录", m_genCodePath);
+            EditorGUILayout.PropertyField(m_isGenImpClass, new GUIContent("生成实现类", "是否同时生成实现类文件"));
+            if (m_isGenImpClass.boolValue)
+            {
+                DrawFolderField("实现类目录", m_impCodePath);
             }
         }
 
@@ -291,23 +270,28 @@ namespace GameLogic
             UIScriptGenerator.GenerateCSharpScript(false);
         }
 
-        private static void DrawFolderField(string label, string labelIcon, SerializedProperty pathProperty)
+        private static void DrawFolderField(string label, SerializedProperty pathProperty)
         {
-            if (UIScriptGeneratorSettings.Instance != null && UIScriptGeneratorSettings.Instance.UsePathObjectPicker)
+            string path = pathProperty.stringValue;
+            bool useObjectPicker = UIScriptGeneratorSettings.Instance?.UsePathObjectPicker == true;
+            bool stacked = !useObjectPicker && EditorGUIUtility.currentViewWidth < 400f;
+            if (stacked)
             {
-                EditorGUILayout.BeginHorizontal();
+                GUILayout.Label(new GUIContent(label, path), DGameEditorGUI.MutedLabel, GUILayout.Height(18));
+            }
+
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                if (useObjectPicker)
                 {
-                    var current = string.IsNullOrEmpty(pathProperty.stringValue)
-                        ? null
-                        : AssetDatabase.LoadAssetAtPath<DefaultAsset>(pathProperty.stringValue);
-
+                    var current = string.IsNullOrEmpty(path) ? null : AssetDatabase.LoadAssetAtPath<DefaultAsset>(path);
                     var picked = (DefaultAsset)EditorGUILayout.ObjectField(
-                        new GUIContent(label, "从 Project 拖入文件夹"), current, typeof(DefaultAsset), false, GUILayout.ExpandWidth(true));
-
-                    if (picked != null)
+                        new GUIContent(label, string.IsNullOrEmpty(path) ? "从项目窗口拖入文件夹" : path),
+                        current, typeof(DefaultAsset), false, GUILayout.MinWidth(0f), GUILayout.ExpandWidth(true));
+                    if (picked != current)
                     {
-                        var pickedPath = AssetDatabase.GetAssetPath(picked);
-                        if (AssetDatabase.IsValidFolder(pickedPath))
+                        string pickedPath = picked == null ? string.Empty : AssetDatabase.GetAssetPath(picked);
+                        if (picked == null || AssetDatabase.IsValidFolder(pickedPath))
                         {
                             pathProperty.stringValue = pickedPath;
                         }
@@ -316,78 +300,58 @@ namespace GameLogic
                             Debug.LogWarning($"只能选择项目内的文件夹：{pickedPath}");
                         }
                     }
-                    else if (current != null)
+                }
+                else
+                {
+                    var content = stacked ? GUIContent.none : new GUIContent(label, path);
+                    string next = EditorGUILayout.TextField(content, path, GUILayout.MinWidth(0f), GUILayout.ExpandWidth(true));
+                    if (next != path)
                     {
-                        pathProperty.stringValue = string.Empty;
+                        pathProperty.stringValue = next;
                     }
-
-                    if (GUILayout.Button("默认", GUILayout.Width(60), GUILayout.Height(20)))
+                    if (GUILayout.Button("选择", DGameEditorGUI.CompactButton, GUILayout.Width(48f)))
                     {
-                        string defaultPath = GetDefaultPathByPropertyType(pathProperty);
-                        if (!string.IsNullOrEmpty(defaultPath))
-                        {
-                            pathProperty.stringValue = defaultPath;
-                        }
+                        SelectFolder(label, pathProperty);
                     }
                 }
-                EditorGUILayout.EndHorizontal();
 
-                if (string.IsNullOrEmpty(pathProperty.stringValue))
+                if (GUILayout.Button("默认", DGameEditorGUI.CompactButton, GUILayout.Width(48f)))
                 {
-                    EditorGUILayout.HelpBox("路径不能为空", MessageType.Warning);
-                }
-                return;
-            }
-
-            EditorGUILayout.BeginHorizontal();
-            string path = pathProperty.stringValue;
-            var buttonGUIContent = new GUIContent("选择", EditorGUIUtility.IconContent("Folder Icon").image);
-
-            if (!string.IsNullOrEmpty(labelIcon))
-            {
-                var labelGUIContent = new GUIContent(" " + label, EditorGUIUtility.IconContent(labelIcon).image);
-                path = EditorGUILayout.TextField(labelGUIContent, path);
-            }
-            else
-            {
-                path = EditorGUILayout.TextField(label, path);
-            }
-            if (path != pathProperty.stringValue)
-            {
-                pathProperty.stringValue = path;
-            }
-            if (GUILayout.Button(buttonGUIContent, GUILayout.Width(60), GUILayout.Height(20)))
-            {
-                var serializedObjectRef = pathProperty.serializedObject;
-                var propertyPath = pathProperty.propertyPath;
-                string currentPath = pathProperty.stringValue;
-
-                EditorApplication.delayCall += () =>
-                {
-                    if (serializedObjectRef == null || serializedObjectRef.targetObject == null) return;
-                    var property = serializedObjectRef.FindProperty(propertyPath);
-                    if (property == null) return;
-
-                    var newPath = EditorUtility.OpenFolderPanel(label, currentPath, string.Empty);
-                    if (string.IsNullOrEmpty(newPath)) return;
-                    if (newPath.StartsWith(Application.dataPath))
+                    string defaultPath = GetDefaultPathByPropertyType(pathProperty);
+                    if (!string.IsNullOrEmpty(defaultPath))
                     {
-                        newPath = newPath.Replace(Application.dataPath, "Assets");
+                        pathProperty.stringValue = defaultPath;
                     }
-                    property.stringValue = newPath;
-                    property.serializedObject.ApplyModifiedProperties();
-                };
-            }
-            if (GUILayout.Button("默认", GUILayout.Width(60), GUILayout.Height(20)))
-            {
-                // 根据不同的属性类型获取不同的默认路径
-                string defaultPath = GetDefaultPathByPropertyType(pathProperty);
-                if (!string.IsNullOrEmpty(defaultPath))
-                {
-                    pathProperty.stringValue = defaultPath;
                 }
             }
-            EditorGUILayout.EndHorizontal();
+
+            if (string.IsNullOrEmpty(pathProperty.stringValue))
+            {
+                DGameEditorGUI.Note($"{label}不能为空。", MessageType.Warning);
+            }
+        }
+
+        private static void SelectFolder(string label, SerializedProperty pathProperty)
+        {
+            var serializedObjectRef = pathProperty.serializedObject;
+            string propertyPath = pathProperty.propertyPath;
+            string currentPath = pathProperty.stringValue;
+
+            EditorApplication.delayCall += () =>
+            {
+                if (serializedObjectRef == null || serializedObjectRef.targetObject == null) return;
+                var property = serializedObjectRef.FindProperty(propertyPath);
+                if (property == null) return;
+
+                var newPath = EditorUtility.OpenFolderPanel(label, currentPath, string.Empty);
+                if (string.IsNullOrEmpty(newPath)) return;
+                if (newPath.StartsWith(Application.dataPath))
+                {
+                    newPath = newPath.Replace(Application.dataPath, "Assets");
+                }
+                property.stringValue = newPath;
+                property.serializedObject.ApplyModifiedProperties();
+            };
         }
 
         private static string GetDefaultPathByPropertyType(SerializedProperty property)
@@ -410,5 +374,5 @@ namespace GameLogic
             }
         }
     }
-#endif
 }
+#endif

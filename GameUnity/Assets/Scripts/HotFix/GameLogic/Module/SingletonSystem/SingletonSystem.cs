@@ -185,7 +185,9 @@ namespace GameLogic
                 }
                 m_singletons.Clear();
             }
-            Resources.UnloadUnusedAssets();
+            UIImageEffect.ClearCache();
+            OutlineMaterialCache.ClearCache();
+            GameModule.ResourceModule.UnloadUnusedUnityAssets();
         }
 
         /// <summary>
@@ -251,10 +253,7 @@ namespace GameLogic
 
             m_initialized = true;
 
-            if (m_monoDriver == null)
-            {
-                m_monoDriver = ModuleSystem.GetModule<IMonoDriver>();
-            }
+            m_monoDriver = GameModule.MonoDriver;
             m_monoDriver?.AddUpdateListener(OnUpdate);
             m_monoDriver?.AddFixedUpdateListener(OnFixedUpdate);
             m_monoDriver?.AddLateUpdateListener(OnLateUpdate);

@@ -1,4 +1,7 @@
 using UnityEngine;
+#if ENABLE_INPUT_SYSTEM && !ENABLE_LEGACY_INPUT_MANAGER
+using UnityEngine.InputSystem;
+#endif
 
 namespace DGame
 {
@@ -8,6 +11,40 @@ namespace DGame
         {
             protected override void OnDrawScrollableWindow()
             {
+#if ENABLE_INPUT_SYSTEM && !ENABLE_LEGACY_INPUT_MANAGER
+                var gyro = UnityEngine.InputSystem.Gyroscope.current;
+                var attitude = AttitudeSensor.current;
+                var gravity = GravitySensor.current;
+                var acceleration = LinearAccelerationSensor.current;
+                DrawSectionTitle("Motion Sensors");
+                if (gyro == null && attitude == null && gravity == null && acceleration == null)
+                {
+                    DrawInfoMessage("No motion sensors available.");
+                    return;
+                }
+
+                BeginPanel();
+                if (DrawSensorSwitch(gyro, "Gyroscope"))
+                {
+                    DrawItem("Rotation Rate", gyro.angularVelocity.ReadValue().ToString("F3"), "旋转速率（rad/s）");
+                }
+                if (DrawSensorSwitch(attitude, "Attitude Sensor"))
+                {
+                    Vector3 euler = attitude.attitude.ReadValue().eulerAngles;
+                    DrawItem("Pitch (X)", $"{euler.x:F2}°", "俯仰角");
+                    DrawItem("Yaw (Y)", $"{euler.y:F2}°", "偏航角");
+                    DrawItem("Roll (Z)", $"{euler.z:F2}°", "翻滚角");
+                }
+                if (DrawSensorSwitch(gravity, "Gravity Sensor"))
+                {
+                    DrawItem("Gravity", gravity.gravity.ReadValue().ToString("F3"), "重力加速度向量");
+                }
+                if (DrawSensorSwitch(acceleration, "Linear Acceleration"))
+                {
+                    DrawItem("User Acceleration", acceleration.acceleration.ReadValue().ToString("F3"), "用户加速度");
+                }
+                EndPanel();
+#else
                 DrawSectionTitle("Gyroscope Control");
                 BeginPanel();
                 {
@@ -83,6 +120,7 @@ namespace DGame
                     }
                     EndPanel();
                 }
+#endif
             }
         }
     }

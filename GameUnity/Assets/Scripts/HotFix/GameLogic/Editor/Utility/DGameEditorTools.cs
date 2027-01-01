@@ -37,7 +37,7 @@ namespace GameLogic
             }
 
             assetPaths = AssetDatabase.GetDependencies(assetPaths);
-            AssetDatabase.ExportPackage(assetPaths, path,
+            ExportPackage(assetPaths, path,
                 ExportPackageOptions.Interactive | ExportPackageOptions.Recurse |
                 ExportPackageOptions.IncludeDependencies);
         }
@@ -79,7 +79,17 @@ namespace GameLogic
                 }
             }
 
-            AssetDatabase.ExportPackage(listAssetPath.ToArray(), path, ExportPackageOptions.Interactive);
+            ExportPackage(listAssetPath.ToArray(), path, ExportPackageOptions.Interactive);
+        }
+
+        private static void ExportPackage(string[] assetPaths, string path, ExportPackageOptions options)
+        {
+#if UNITY_6000_6_OR_NEWER
+            UnityEditor.AssetPackage.Package.Export(
+                new UnityEditor.AssetPackage.ExportPackageParameters(assetPaths, path, string.Empty, options));
+#else
+            AssetDatabase.ExportPackage(assetPaths, path, options);
+#endif
         }
 
         #endregion

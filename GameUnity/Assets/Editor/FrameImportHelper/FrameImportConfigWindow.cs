@@ -1,4 +1,5 @@
-﻿using GameLogic;
+﻿using System.Collections.Generic;
+using GameLogic;
 using UnityEditor;
 using UnityEngine;
 
@@ -15,55 +16,86 @@ namespace DGame
         }
 
         private Vector2 m_scrollPos = Vector2.zero;
-        private SerializedObject serializedObject;
+        private SerializedObject m_serializedObject;
+        private readonly HashSet<FrameAnimName> m_seen = new HashSet<FrameAnimName>();
+
+        private void OnDisable()
+        {
+            m_serializedObject?.Dispose();
+            m_serializedObject = null;
+        }
 
         private void OnGUI()
         {
             var config = FrameImportConfig.Instance;
-            serializedObject = new SerializedObject(config);
+            if (m_serializedObject == null || m_serializedObject.targetObject != config)
+            {
+                m_serializedObject?.Dispose();
+                m_serializedObject = new SerializedObject(config);
+            }
 
-            using var scrollScope = new EditorGUILayout.ScrollViewScope(m_scrollPos);
-            m_scrollPos = scrollScope.scrollPosition;
+            using var page = DGameEditorGUI.Page();
+            DGameEditorGUI.Header("序列帧导入", FrameImportConfig.GetFrameSpriteExtensionName());
+            using var scroll = new EditorGUILayout.ScrollViewScope(m_scrollPos);
+            m_scrollPos = scroll.scrollPosition;
+            DGameEditorGUI.Metrics(("动作", config.FrameAnimNames.Count.ToString()),
+                ("锚点优先级", config.RestPivotOrders.Count.ToString()), ("单动作容量", config.spriteMaxCapacity.ToString()));
+
             EditorGUI.BeginChangeCheck();
+            using (DGameEditorGUI.Panel("目录"))
+            {
+                config.usePathObjectPicker = EditorGUILayout.Toggle(
+                    new GUIContent("拖放选择路径", "勾选后可直接拖入项目内的目录"), config.usePathObjectPicker);
+                config.ImportFrameRootDir = DrawFolderField("序列帧根目录", "FolderOpened Icon", config.ImportFrameRootDir);
+                config.frameConfigGenerateDir = DrawFolderField("配置输出目录", "FolderOpened Icon", config.frameConfigGenerateDir);
+                if (!AssetDatabase.IsValidFolder(config.ImportFrameRootDir))
+                {
+                    DGameEditorGUI.Note("序列帧根目录无效，请选择项目内现有目录。", MessageType.Warning);
+                }
+            }
 
-            DrawFolderSettings(config);
-            DrawFrameSpriteExtensionName(config);
-            DrawFrameAnimNames(config);
-
-            if (EditorGUI.EndChangeCheck())
+            using (DGameEditorGUI.Panel("导入限制"))
+            {
+                config.frameSpriteExtensionName = (FrameSpriteExtensionName)EditorGUILayout.EnumPopup(
+                    "图片格式", config.frameSpriteExtensionName);
+                config.spriteMaxSize = EditorGUILayout.IntField("最大边长（px）", config.spriteMaxSize);
+                config.spriteMaxCapacity = EditorGUILayout.IntField("单动作最大帧数", config.spriteMaxCapacity);
+                if (config.spriteMaxSize < 1 || config.spriteMaxCapacity < 1)
+                {
+                    DGameEditorGUI.Note("当前限制会让非空序列帧触发导入警告。", MessageType.Warning);
+                }
+            }
+            bool changed = EditorGUI.EndChangeCheck();
+            using (DGameEditorGUI.Panel("动作与锚点"))
+            {
+                m_serializedObject.Update();
+                using (new EditorGUI.IndentLevelScope())
+                {
+                    EditorGUILayout.PropertyField(m_serializedObject.FindProperty("frameAnimNames"), new GUIContent("动作名称"), true);
+                    EditorGUILayout.PropertyField(m_serializedObject.FindProperty("restPivotOrders"), new GUIContent("重置锚点查找顺序"), true);
+                }
+                changed |= m_serializedObject.ApplyModifiedProperties();
+                CheckDuplicates(config.FrameAnimNames, "动作名称");
+                CheckDuplicates(config.RestPivotOrders, "锚点顺序");
+            }
+            if (changed)
             {
                 FrameImportConfig.Save();
                 AssetDatabase.Refresh();
             }
         }
 
-        private void DrawFrameSpriteExtensionName(FrameImportConfig config)
+        private void CheckDuplicates(List<FrameAnimName> names, string title)
         {
-            config.frameSpriteExtensionName =
-                (FrameSpriteExtensionName)EditorGUILayout.EnumPopup(
-                    new GUIContent("资源后缀", EditorGUIUtility.IconContent("Sprite Icon").image, "选择精灵图片的扩展名格式"),
-                    config.frameSpriteExtensionName);
-            config.spriteMaxSize = EditorGUILayout.IntField("单个精灵最大尺寸", config.spriteMaxSize);
-            config.spriteMaxCapacity = EditorGUILayout.IntField("精灵动画最大数量", config.spriteMaxCapacity);
-        }
-
-        private void DrawFrameAnimNames(FrameImportConfig config)
-        {
-            serializedObject.Update();
-            EditorGUILayout.PropertyField(serializedObject.FindProperty("frameAnimNames"));
-            EditorGUILayout.PropertyField(serializedObject.FindProperty("restPivotOrders"));
-            serializedObject.ApplyModifiedProperties();
-        }
-
-        private void DrawFolderSettings(FrameImportConfig config)
-        {
-            var labelGUIContent = new GUIContent(" 目录设置", EditorGUIUtility.IconContent("Folder Icon").image);
-            GUILayout.Label(labelGUIContent, EditorStyles.boldLabel, GUILayout.ExpandWidth(true), GUILayout.Height(20));
-            config.usePathObjectPicker = EditorGUILayout.Toggle(
-                new GUIContent("拖曳选择路径", "勾选后路径改为可拖曳的项目内文件夹"),
-                config.usePathObjectPicker);
-            config.ImportFrameRootDir = DrawFolderField("序列帧导入根目录", "FolderOpened Icon", config.ImportFrameRootDir);
-            config.frameConfigGenerateDir = DrawFolderField("配置文件生成路径", "FolderOpened Icon", config.frameConfigGenerateDir);
+            m_seen.Clear();
+            foreach (var name in names)
+            {
+                if (!m_seen.Add(name))
+                {
+                    DGameEditorGUI.Note($"{title}包含重复项  {name}", MessageType.Warning);
+                    break;
+                }
+            }
         }
 
         private string DrawFolderField(string label, string labelIcon, string path)
@@ -99,7 +131,7 @@ namespace DGame
             var buttonGUIContent = new GUIContent("选择", EditorGUIUtility.IconContent("Folder Icon").image);
             path = EditorGUILayout.TextField(labelGUIContent, path);
 
-            if (GUILayout.Button(buttonGUIContent, GUILayout.Width(60), GUILayout.Height(20)))
+            if (GUILayout.Button(buttonGUIContent, DGameEditorGUI.CompactButton, GUILayout.Width(62)))
             {
                 var newPath = EditorUtility.OpenFolderPanel(label, Application.dataPath, string.Empty);
 

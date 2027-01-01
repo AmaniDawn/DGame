@@ -1,63 +1,86 @@
-﻿using YooAsset;
+using System;
+using System.Collections.Generic;
+using YooAsset;
 
 namespace DGame
 {
     internal partial class ResourceModule
     {
-        /// <summary>
-        /// 资源对象
-        /// <remarks>对象池对象</remarks>
-        /// </summary>
+        private readonly struct AssetKey : IEquatable<AssetKey>
+        {
+            public readonly string Package;
+            public readonly string Location;
+            public readonly Type Type;
+
+            public AssetKey(string package, string location, Type type)
+            {
+                Package = package;
+                Location = location;
+                Type = type;
+            }
+
+            public bool Equals(AssetKey other) =>
+                Type == other.Type && Package == other.Package && Location == other.Location;
+
+            public override bool Equals(object obj) => obj is AssetKey other && Equals(other);
+            public override int GetHashCode()
+            {
+                unchecked
+                {
+                    int hash = Location.GetHashCode() * 397 ^ (Type?.GetHashCode() ?? 0);
+                    return hash * 397 ^ Package.GetHashCode();
+                }
+            }
+        }
+
+        // 多个键可以指向同一对象。只保留一份底层句柄，按实际获取次数归还。
         private sealed class AssetObject : BasePoolObject
         {
-            /// <summary>
-            /// 资源句柄
-            /// </summary>
-            private HandleBase m_assetHandle = null;
-            private ResourceModule m_resourceModule;
+            private AssetHandle m_handle;
+            private ResourceModule m_owner;
+            private readonly List<AssetKey> m_keys = new List<AssetKey>(1);
 
-            public static AssetObject Create(string name, object target,
-                object assetHandle, ResourceModule resourceModule)
+            public static AssetObject Create(AssetKey key, AssetHandle handle, ResourceModule owner)
             {
-                if (assetHandle == null)
-                {
-                    throw new DGameException("资源句柄无效");
-                }
+                var item = MemoryPool.Spawn<AssetObject>();
+                item.Initialize(key.Location, handle.AssetObject);
+                item.m_handle = handle;
+                item.m_owner = owner;
+                return item;
+            }
 
-                if (resourceModule == null)
+            public void AddKey(AssetKey key)
+            {
+                if (m_owner.m_cachedAssets.TryAdd(key, this))
                 {
-                    throw new DGameException("资源管理器无效");
+                    m_keys.Add(key);
                 }
+            }
 
-                AssetObject assetObject = MemoryPool.Spawn<AssetObject>();
-                assetObject.Initialize(name, target);
-                if (assetHandle is not HandleBase handleBase)
+            public void RemoveKey(AssetKey key) => m_keys.Remove(key);
+
+            public bool HasValidHandle => m_handle != null && m_handle.IsValid;
+
+            public void RestoreHandle(AssetHandle handle) => m_handle = handle;
+
+            protected internal override void ReleaseObj(bool isDestroy)
+            {
+                foreach (var key in m_keys)
                 {
-                    throw new DGameException($"Unsupported handle type: {assetHandle.GetType()}.");
+                    m_owner.m_cachedAssets.Remove(key);
                 }
-                assetObject.m_assetHandle = assetHandle as AssetHandle;
-                assetObject.m_resourceModule = resourceModule;
-                return assetObject;
+                if (HasValidHandle)
+                {
+                    m_handle.Dispose();
+                }
             }
 
             public override void OnRelease()
             {
-                m_assetHandle = null;
+                m_keys.Clear();
+                m_handle = null;
+                m_owner = null;
                 base.OnRelease();
-            }
-
-            protected internal override void ReleaseObj(bool isDestroy)
-            {
-                if (!isDestroy)
-                {
-                    // 释放资源句柄
-                    var handle = m_assetHandle;
-                    if (handle != null && handle.IsValid)
-                    {
-                        handle.Dispose();
-                    }
-                    m_assetHandle = null;
-                }
             }
         }
     }

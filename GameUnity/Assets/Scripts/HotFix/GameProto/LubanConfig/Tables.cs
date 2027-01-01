@@ -223,14 +223,23 @@ namespace GameProto
 
         public void Reload()
         {
+            global::GameProto.TbTextConfig.ResetCache();
             m_TbTextConfig = null;
+            global::GameProto.TbItemConfig.ResetCache();
             m_TbItemConfig = null;
+            global::GameProto.TbSoundConfig.ResetCache();
             m_TbSoundConfig = null;
+            global::GameProto.TbSoundRandomConfig.ResetCache();
             m_TbSoundRandomConfig = null;
+            global::GameProto.TbModelConfig.ResetCache();
             m_TbModelConfig = null;
+            global::GameProto.TbEffectConfig.ResetCache();
             m_TbEffectConfig = null;
+            global::GameProto.TbGmConfig.ResetCache();
             m_TbGmConfig = null;
+            global::GameProto.TbGuideGroupConfig.ResetCache();
             m_TbGuideGroupConfig = null;
+            global::GameProto.TbGuideStepConfig.ResetCache();
             m_TbGuideStepConfig = null;
         }
 

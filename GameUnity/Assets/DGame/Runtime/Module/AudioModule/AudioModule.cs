@@ -18,6 +18,9 @@ namespace DGame
         private Transform m_instanceRoot = null;
         private AudioGroupConfig[] m_audioGroupCfgs = null;
         private IResourceModule m_resourceModule;
+        private readonly Dictionary<AssetHandle, string> m_pendingPreloads = new();
+        // 多个声道可共用同一个缓存句柄。按句柄计数，同地址重新预载不会接管旧声道。
+        private readonly Dictionary<AssetHandle, int> m_playbackUsers = new();
 
         private float m_volume = 1.0f;
         private bool m_enable = true;
@@ -28,6 +31,7 @@ namespace DGame
         public AudioMixer AudioMixer => m_audioMixer;
         public Transform InstanceRoot => m_instanceRoot;
         public Dictionary<string, AssetHandle> AudioClipPool { get; set; } = new Dictionary<string, AssetHandle>();
+        internal uint SoundPoolVersion { get; private set; }
 
 
         public float Volume
@@ -194,6 +198,7 @@ namespace DGame
         public override void OnCreate()
         {
             m_resourceModule = ModuleSystem.GetModule<IResourceModule>();
+            m_resourceModule.DefaultPackageInvalidated += ResetAudioResources;
             Initialize(Settings.AudioSetting.audioGroupConfigs);
         }
 
@@ -207,18 +212,72 @@ namespace DGame
 
         public override void OnDestroy()
         {
+            m_resourceModule.DefaultPackageInvalidated -= ResetAudioResources;
+            ResetAudioResources();
+        }
+
+        private void ResetAudioResources()
+        {
             StopAll(false);
             ClearSoundPool();
         }
 
+        internal static AssetHandle LoadClipHandle(IResourceModule resources, string path, bool async)
+        {
+            if (resources is ResourceModule module)
+            {
+                return module.LoadAssetHandleWithRetry<AudioClip>(path, async);
+            }
+            return async ? resources.LoadAssetAsyncHandle<AudioClip>(path) : resources.LoadAssetSyncHandle<AudioClip>(path);
+        }
+
+        internal static AudioClip GetAudioClip(AssetHandle handle)
+        {
+            // YooAsset 加载失败后，句柄仍可能持有有效的 Provider。
+            return handle?.IsValid == true && handle.Status == EOperationStatus.Succeed
+                ? handle.AssetObject as AudioClip
+                : null;
+        }
+
         public bool TryGetAssetHandle(string path, out AssetHandle handle)
         {
-            return AudioClipPool.TryGetValue(path, out handle);
+            if (!AudioClipPool.TryGetValue(path, out handle)) return false;
+            if (GetAudioClip(handle) != null) return true;
+            AudioClipPool.Remove(path);
+            ResourceModule.ReleaseFailedAssetHandle(handle);
+            handle = null;
+            return false;
         }
 
         public bool TryAddAssetHandle(string path, AssetHandle handle)
         {
-            return AudioClipPool.TryAdd(path, handle);
+            return GetAudioClip(handle) != null && AudioClipPool?.TryAdd(path, handle) == true;
+        }
+
+        internal void RetainPlayback(AssetHandle handle)
+        {
+            m_playbackUsers.TryGetValue(handle, out int count);
+            m_playbackUsers[handle] = count + 1;
+        }
+
+        internal bool ReleasePlayback(AssetHandle handle)
+        {
+            int remaining = m_playbackUsers[handle] - 1;
+            if (remaining == 0)
+            {
+                m_playbackUsers.Remove(handle);
+                return true;
+            }
+            m_playbackUsers[handle] = remaining;
+            return false;
+        }
+
+        private void ReleaseCachedHandle(AssetHandle handle)
+        {
+            if (handle?.IsValid == true && !m_playbackUsers.ContainsKey(handle))
+            {
+                handle.Dispose();
+            }
         }
 
         public void Initialize(AudioGroupConfig[] audioGroupConfigs, Transform instanceRoot = null,
@@ -391,49 +450,99 @@ namespace DGame
             for (int i = 0; i < list.Count; i++)
             {
                 var path = list[i];
-                if (!AudioClipPool.ContainsKey(path))
+                if (!TryGetAssetHandle(path, out _))
                 {
-                    var handle = m_resourceModule.LoadAssetAsyncHandle<AudioClip>(path);
-                    handle.Completed += OnAssetHandleCompleted;
+                    var handle = LoadClipHandle(m_resourceModule, path, async: true);
+                    if (handle?.IsValid == true)
+                    {
+                        // 同一 Provider 可对应多个请求地址，且订阅 Completed 时可能同步回调。
+                        m_pendingPreloads.Add(handle, path);
+                        handle.Completed += OnAssetHandleCompleted;
+                    }
                 }
             }
         }
 
         private void OnAssetHandleCompleted(AssetHandle handle)
         {
-            AudioClipPool?.TryAdd(handle.GetAssetInfo().Address, handle);
+            FinishPreload(handle, false);
+        }
+
+        private void FinishPreload(AssetHandle handle, bool cancelled)
+        {
+            if (!m_pendingPreloads.Remove(handle, out var path) || !handle.IsValid) return;
+            handle.Completed -= OnAssetHandleCompleted;
+            if (!cancelled && TryAddAssetHandle(path, handle)) return;
+            ReleaseUnusedClipHandle(handle);
+        }
+
+        internal static void ReleaseUnusedClipHandle(AssetHandle handle)
+        {
+            if (handle?.IsValid != true) return;
+            // 其他消费者可能在同一轮完成通知中先清池，此时也要回收已失败的 Provider。
+            if (handle.IsDone && GetAudioClip(handle) == null)
+            {
+                ResourceModule.ReleaseFailedAssetHandle(handle);
+            }
+            else
+            {
+                handle.Dispose();
+            }
+        }
+
+        private void CancelPreloads(List<string> paths = null)
+        {
+            if (m_pendingPreloads.Count == 0) return;
+            var targets = paths == null ? null : new HashSet<string>(paths, AudioClipPool?.Comparer);
+            var cancelled = new List<AssetHandle>();
+            foreach (var entry in m_pendingPreloads)
+            {
+                if (targets == null || targets.Contains(entry.Value)) cancelled.Add(entry.Key);
+            }
+            foreach (var handle in cancelled)
+            {
+                FinishPreload(handle, true);
+            }
         }
 
         public void RemoveClipFromAudioPool(List<string> list)
         {
-            if (m_unityAudioDisabled || AudioClipPool == null)
+            if (list == null || list.Count == 0) return;
+            CancelPreloads(list);
+            if (AudioClipPool == null) return;
+
+            // 公开接口允许同一原生句柄对应多个键，只归还已没有其他缓存键的句柄。
+            if (list.Count == 1)
             {
+                if (AudioClipPool.Remove(list[0], out var handle) && !AudioClipPool.ContainsValue(handle))
+                {
+                    ReleaseCachedHandle(handle);
+                }
                 return;
             }
 
-            for (int i = 0; i < list.Count; i++)
+            var removed = new HashSet<AssetHandle>();
+            foreach (var path in list)
             {
-                var path = list[i];
-
-
-                if (AudioClipPool.TryGetValue(path, out var audioHandle))
-                {
-                    audioHandle?.Dispose();
-                    AudioClipPool.Remove(path);
-                }
+                if (AudioClipPool.Remove(path, out var handle)) removed.Add(handle);
+            }
+            removed.ExceptWith(AudioClipPool.Values);
+            foreach (var handle in removed)
+            {
+                ReleaseCachedHandle(handle);
             }
         }
 
         public void ClearSoundPool()
         {
-            if (m_unityAudioDisabled || AudioClipPool == null)
-            {
-                return;
-            }
+            // 即使池为空，也要使清池前提交的播放请求失去写入资格。
+            SoundPoolVersion++;
+            CancelPreloads();
+            if (AudioClipPool == null) return;
 
             foreach (var handle in AudioClipPool.Values)
             {
-                handle?.Dispose();
+                ReleaseCachedHandle(handle);
             }
             AudioClipPool.Clear();
         }

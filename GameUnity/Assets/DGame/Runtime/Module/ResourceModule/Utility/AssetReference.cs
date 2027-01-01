@@ -6,7 +6,7 @@ namespace DGame
     [System.Serializable]
     public struct AssetRefInfo
     {
-#if UNITY_6000_1_OR_NEWER
+#if UNITY_6000_2_OR_NEWER
         public readonly EntityId instanceID;
 #else
         public readonly int instanceID;
@@ -16,7 +16,7 @@ namespace DGame
         public AssetRefInfo(Object asset)
         {
             refAsset = asset;
-#if UNITY_6000_1_OR_NEWER
+#if UNITY_6000_2_OR_NEWER
             instanceID = refAsset.GetEntityId();
 #else
             instanceID = refAsset.GetInstanceID();
@@ -27,89 +27,129 @@ namespace DGame
     [DisallowMultipleComponent]
     public class AssetReference : MonoBehaviour
     {
-        private static IResourceModule s_resourceModule;
-        private static Dictionary<GameObject, AssetReference> s_originalRefs = new Dictionary<GameObject, AssetReference>();
-
+        // 运行时所有权不随 Instantiate 复制。克隆体不能归还原对象的引用。
         [SerializeField] private GameObject sourceGameObject;
-        [SerializeField] private List<AssetRefInfo> refInfos = new List<AssetRefInfo>();
+        [SerializeField] private List<AssetRefInfo> refInfos;
+        private IResourceModule m_owner;
+        private List<MaterialBinding> m_materials;
+        internal int OwnerIndex { get; set; } = -1;
 
-        private void CheckInit()
+        private void Awake()
         {
-            if (s_resourceModule != null)
+            if (m_owner == null)
+            {
+                sourceGameObject = null;
+                refInfos?.Clear();
+            }
+        }
+
+        private void BindOwner(IResourceModule resourceModule)
+        {
+            if (m_owner != null)
             {
                 return;
             }
 
-            s_resourceModule = ModuleSystem.GetModule<IResourceModule>();
-
-            if (s_resourceModule == null)
-            {
-                throw new DGameException("资源管理器无效");
-            }
-        }
-
-        private void CheckRelease()
-        {
-            if (sourceGameObject != null)
-            {
-                s_resourceModule?.UnloadAsset(sourceGameObject);
-            }
-            else
-            {
-                DLogger.Warning("游戏对象无效");
-            }
-        }
-
-        private void Awake()
-        {
-            // 如果不是原始实例（即克隆体）
-            if (!IsOriginalInstance())
-            {
-                // 清理克隆体的引用
-                ClearCloneReferences();
-            }
-        }
-
-        /// <summary>
-        /// 判断当前实例是否为原始实例
-        /// </summary>
-        /// <returns></returns>
-        private bool IsOriginalInstance()
-        {
-            // 检查字典中是否包含当前GameObject，且映射的AssetReference就是当前组件
-            return s_originalRefs.TryGetValue(gameObject, out AssetReference reference) && reference == this;
-        }
-
-        private void ClearCloneReferences()
-        {
+            // 未激活的实例可能在 Awake 前就取得资源。
             sourceGameObject = null;
             refInfos?.Clear();
+            m_owner = resourceModule ?? (ResourceExtComponent.Instance != null
+                ? ResourceExtComponent.ResourceModule
+                : ModuleSystem.GetModule<IResourceModule>());
+            if (m_owner is ResourceModule module)
+            {
+                module.TrackReference(this);
+            }
         }
 
-        private void OnDestroy()
+        internal static AssetReference GetOrAdd(GameObject instance)
         {
-            if (s_originalRefs.TryGetValue(gameObject, out var reference) && reference == this)
-            {
-                s_originalRefs.Remove(gameObject);
-            }
-
-            CheckInit();
-
-            if (sourceGameObject != null)
-            {
-                CheckRelease();
-            }
-
-            ReleaseRefAssetInfos();
+            return instance.TryGetComponent<AssetReference>(out var holder)
+                ? holder
+                : instance.AddComponent<AssetReference>();
         }
 
-        private void ReleaseRefAssetInfos()
+        internal MaterialBinding GetMaterialBinding(Component target)
         {
+            if (m_materials == null)
+            {
+                BindOwner(null);
+                m_materials = new List<MaterialBinding>(1);
+            }
+            for (int i = 0; i < m_materials.Count; i++)
+            {
+                var item = m_materials[i];
+                if (ReferenceEquals(item.Target, target))
+                {
+                    return item;
+                }
+            }
+            var binding = new MaterialBinding(target, m_owner);
+            m_materials.Add(binding);
+            return binding;
+        }
+
+        internal void InvalidateMaterials(string package)
+        {
+            if (m_materials == null)
+            {
+                return;
+            }
+            foreach (var item in m_materials)
+            {
+                item.Invalidate(package);
+            }
+        }
+
+        internal void ReleaseUnusedMaterials()
+        {
+            if (m_materials == null)
+            {
+                return;
+            }
+            for (int i = m_materials.Count - 1; i >= 0; --i)
+            {
+                if (m_materials[i].IsUnused)
+                {
+                    m_materials[i].Dispose();
+                    m_materials.RemoveAt(i);
+                }
+            }
+        }
+
+        private void OnDestroy() => ReleaseReferences();
+
+        internal void ReleaseReferences()
+        {
+            var owner = m_owner;
+            if (owner == null)
+            {
+                return;
+            }
+            m_owner = null;
+            if (owner is ResourceModule module)
+            {
+                module.UntrackReference(this);
+            }
+            if (m_materials != null)
+            {
+                foreach (var item in m_materials)
+                {
+                    item.Dispose();
+                }
+                m_materials.Clear();
+                m_materials = null;
+            }
+            if (!ReferenceEquals(sourceGameObject, null))
+            {
+                owner.UnloadAsset(sourceGameObject);
+                sourceGameObject = null;
+            }
             if (refInfos != null)
             {
-                for (int i = 0; i < refInfos.Count; i++)
+                foreach (var info in refInfos)
                 {
-                    s_resourceModule?.UnloadAsset(refInfos[i].refAsset);
+                    owner.UnloadAsset(info.refAsset);
                 }
                 refInfos.Clear();
             }
@@ -127,12 +167,12 @@ namespace DGame
                 throw new DGameException("游戏对象已经存在此场景中");
             }
 
-            if (resourceModule != null)
+            BindOwner(resourceModule);
+            if (!ReferenceEquals(sourceGameObject, null))
             {
-                s_resourceModule = resourceModule;
+                m_owner.UnloadAsset(sourceGameObject);
             }
             sourceGameObject = source;
-            s_originalRefs[gameObject] = this;
             return this;
         }
 
@@ -150,11 +190,7 @@ namespace DGame
                 throw new DGameException("资源是无效的");
             }
 
-            if (resourceModule != null)
-            {
-                s_resourceModule = resourceModule;
-            }
-
+            BindOwner(resourceModule);
             if (refInfos == null)
             {
                 refInfos = new List<AssetRefInfo>();
@@ -177,7 +213,8 @@ namespace DGame
                 throw new DGameException("游戏对象已经存在此场景中");
             }
 
-            return Object.Instantiate(source, parent)?.AddComponent<AssetReference>()?.Ref(source, resourceModule);
+            var instance = Object.Instantiate(source, parent);
+            return instance != null ? GetOrAdd(instance).Ref(source, resourceModule) : null;
         }
 
         /// <summary>
@@ -199,12 +236,7 @@ namespace DGame
                 throw new DGameException("游戏对象已经存在此场景中");
             }
 
-            if (!instance.TryGetComponent<AssetReference>(out var assetRef))
-            {
-                assetRef = instance.AddComponent<AssetReference>();
-            }
-
-            return assetRef?.Ref(source, resourceModule);
+            return GetOrAdd(instance).Ref(source, resourceModule);
         }
 
         /// <summary>
@@ -223,12 +255,7 @@ namespace DGame
                 throw new DGameException("资源对象是无效的");
             }
 
-            if (!instance.TryGetComponent<AssetReference>(out var assetRef))
-            {
-                assetRef = instance.AddComponent<AssetReference>();
-            }
-
-            return assetRef?.Ref(source, resourceModule);
+            return GetOrAdd(instance).Ref(source, resourceModule);
         }
     }
 }
