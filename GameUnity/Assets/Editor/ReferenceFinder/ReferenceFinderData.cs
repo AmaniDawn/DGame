@@ -179,46 +179,45 @@ namespace DGame
                     EditorUtility.ClearProgressBar();
                 }
 
-                // 重建依赖关系
-                for (int i = 0; i < serializedGuid.Count; i++)
-                {
-                    string guid = serializedGuid[i];
-                    string path = AssetDatabase.GUIDToAssetPath(guid);
-
-                    if (string.IsNullOrEmpty(path))
-                    {
-                        AssetDescription assetDescription = new AssetDescription()
-                        {
-                            name = Path.GetFileNameWithoutExtension(path),
-                            path = path,
-                            assetDependencyHashString = serializedDependencyHash[i]
-                        };
-                        assetDict.Add(guid, assetDescription);
-                    }
-
-                    if (assetDict.TryGetValue(guid, out var value))
-                    {
-                        List<string> guids = new List<string>();
-
-                        foreach (var index in serializedDependencies[i])
-                        {
-                            string g = serializedGuid[index];
-
-                            if (assetDict.ContainsKey(g))
-                            {
-                                guids.Add(g);
-                            }
-                        }
-
-                        value.dependencies = guids;
-                    }
-                }
-
-                UpdateResourceReferenceInfo();
+                RestoreCache(serializedGuid, serializedDependencyHash, serializedDependencies);
                 return true;
             }
 
             return false;
+        }
+
+        private void RestoreCache(List<string> ids, List<string> hashes, List<int[]> links)
+        {
+            // 先建立完整索引。依赖可能指向后面的条目，不能在读取第一遍时丢弃前向引用。
+            for (int i = 0; i < ids.Count; i++)
+            {
+                string path = AssetDatabase.GUIDToAssetPath(ids[i]);
+                if (!string.IsNullOrEmpty(path))
+                {
+                    assetDict[ids[i]] = new AssetDescription
+                    {
+                        name = Path.GetFileNameWithoutExtension(path),
+                        path = path,
+                        assetDependencyHashString = hashes[i]
+                    };
+                }
+            }
+
+            for (int i = 0; i < ids.Count; i++)
+            {
+                if (!assetDict.TryGetValue(ids[i], out var asset))
+                {
+                    continue;
+                }
+                foreach (int index in links[i])
+                {
+                    if (assetDict.ContainsKey(ids[index]))
+                    {
+                        asset.dependencies.Add(ids[index]);
+                    }
+                }
+            }
+            UpdateResourceReferenceInfo();
         }
 
         public void ReadAssetInfo()
@@ -310,7 +309,11 @@ namespace DGame
 
         private void UpdateResourceReferenceInfo()
         {
-            // 处理引用关系
+            // 刷新时可能复用已有的缓存条目，避免反向关系重复累加。
+            foreach (var asset in assetDict.Values)
+            {
+                asset.references.Clear();
+            }
             foreach (var asset in assetDict)
             {
                 foreach (var assetGuid in asset.Value.dependencies)

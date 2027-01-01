@@ -228,6 +228,11 @@ namespace GameLogic
         public float minHeight => m_layoutMinHeight;
         public float preferredHeight => m_layoutPreferredHeight;
         public float flexibleHeight => -1f;
+#if UNITY_6000_6_OR_NEWER
+        // uGUI 2.6 新增最大尺寸约束。-1 与 LayoutElement 的默认值一致，不限制原布局。
+        public float maxWidth => -1f;
+        public float maxHeight => -1f;
+#endif
         public int layoutPriority => 1;
 
         public void CalculateLayoutInputHorizontal()
@@ -522,7 +527,7 @@ namespace GameLogic
                 return;
 
             float frameInterval = 1f / m_emojiFPS;
-            m_emojiTimer += Time.unscaledDeltaTime; // 使用 unscaledDeltaTime，不受时间缩放影响
+            m_emojiTimer += GameTime.UnscaledDeltaTime; // 使用 unscaledDeltaTime，不受时间缩放影响
 
             if (m_emojiTimer >= frameInterval)
             {
@@ -817,7 +822,7 @@ namespace GameLogic
                 RichTextAlignment.Right => TextAlignmentOptions.TopRight,
                 _ => TextAlignmentOptions.TopLeft
             };
-            label.enableWordWrapping = m_layoutWidth > 0;
+            SetTmpWrapping(label, m_layoutWidth > 0);
             // 按实际行信息统一截断文字与图标，避免 TMP 在高度不足一行时裁空整个文本。
             label.overflowMode = TextOverflowModes.Overflow;
             label.text = content;
@@ -2141,6 +2146,17 @@ namespace GameLogic
             rect.localRotation = Quaternion.identity;
         }
 
+#if TextMeshPro
+        private static void SetTmpWrapping(TMP_Text text, bool wrap)
+        {
+#if UNITY_6000_0_OR_NEWER
+            text.textWrappingMode = wrap ? TextWrappingModes.Normal : TextWrappingModes.NoWrap;
+#else
+            text.enableWordWrapping = wrap;
+#endif
+        }
+#endif
+
         private void SetupTextCommon(RichTextLabel text)
         {
 #if TextMeshPro
@@ -2154,7 +2170,7 @@ namespace GameLogic
                 _ => TextAlignmentOptions.MidlineLeft
             };
             // RichTextItem performs wrapping at the element level so TMP labels must not wrap again.
-            text.enableWordWrapping = false;
+            SetTmpWrapping(text, false);
             text.overflowMode = m_currentParams.VerticalOverflow == VerticalWrapMode.Truncate
                 ? TextOverflowModes.Truncate
                 : TextOverflowModes.Overflow;
@@ -2266,7 +2282,11 @@ namespace GameLogic
             var underlayOffsetX = useUnderlay ? m_currentParams.ShadowEffectDistance.x : 0f;
             var underlayOffsetY = useUnderlay ? m_currentParams.ShadowEffectDistance.y : 0f;
             var materialKey = string.Concat(
+#if UNITY_6000_2_OR_NEWER
+                sourceMaterial.GetEntityId(), ":",
+#else
                 sourceMaterial.GetInstanceID(), ":",
+#endif
                 useOutline, ":", outlineWidth, ":",
                 outlineColor.r, ":", outlineColor.g, ":", outlineColor.b, ":", outlineColor.a, ":",
                 useUnderlay, ":",

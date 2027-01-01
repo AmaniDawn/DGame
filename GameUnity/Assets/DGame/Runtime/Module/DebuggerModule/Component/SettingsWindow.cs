@@ -41,7 +41,7 @@ namespace DGame
                 m_debuggerDriver.WindowScale = m_lastWindowScale;
             }
 
-            public override void OnUpdate(float elapseSeconds, float realElapseSeconds)
+            public void SaveIconPosition()
             {
                 if (Mathf.Abs(m_lastIconX - m_debuggerDriver.IconRect.x) > 0.01f)
                 {
@@ -53,6 +53,14 @@ namespace DGame
                 {
                     m_lastIconY = m_debuggerDriver.IconRect.y;
                     Utility.PlayerPrefsUtil.SetFloat(Constant.DEFAULT_DEBUGGER_WINDOW_ICON_Y, m_lastIconY);
+                }
+            }
+
+            public override void OnUpdate(float elapseSeconds, float realElapseSeconds)
+            {
+                if (!m_debuggerDriver.m_iconPointerDown)
+                {
+                    SaveIconPosition();
                 }
 
                 if (Mathf.Abs(m_lastWindowX - m_debuggerDriver.WindowRect.x) > 0.01f)
@@ -88,162 +96,82 @@ namespace DGame
 
             protected override void OnDrawScrollableWindow()
             {
-                // 窗口设置区段
-                DrawSectionTitle("Window Settings");
+                DrawSectionTitle("Window");
                 BeginPanel();
-                {
-                    // 位置说明
-                    DrawItem("Position", "Drag window title to move");
-
-                    // 当前尺寸显示
-                    DrawItem("Current Size", $"{m_debuggerDriver.WindowRect.width:F0} x {m_debuggerDriver.WindowRect.height:F0}");
-                    DrawItem("Current Scale", $"{m_debuggerDriver.WindowScale:F2}x");
-
-                    GUILayout.Space(8);
-
-                    // 宽度调整
-                    DrawSliderWithButtons("Width", ref m_debuggerDriver, true);
-
-                    GUILayout.Space(4);
-
-                    // 高度调整
-                    DrawSliderWithButtons("Height", ref m_debuggerDriver, false);
-
-                    GUILayout.Space(4);
-
-                    // 缩放调整
-                    DrawScaleSlider();
-                }
+                Rect window = m_debuggerDriver.WindowRect;
+                float scale = m_debuggerDriver.WindowScale;
+                DrawItem("Visible size", $"{m_debuggerDriver.m_drawRect.width:F0} x {m_debuggerDriver.m_drawRect.height:F0}");
+                GUILayout.Space(6);
+                window.width = DrawSlider("Width", window.width, MinWindowWidth, Mathf.Max(Screen.width, DefaultWindowRect.width), 5f);
+                window.height = DrawSlider("Height", window.height, MinWindowHeight, Mathf.Max(Screen.height, DefaultWindowRect.height), 5f);
+                m_debuggerDriver.WindowRect = window;
+                m_debuggerDriver.WindowScale = DrawSlider("Scale", scale, 0.5f, 4f, 0.05f);
                 EndPanel();
 
-                GUILayout.Space(8);
-
-                // 缩放预设区段
                 DrawSectionTitle("Scale Presets");
                 BeginPanel();
+                GUILayout.BeginHorizontal();
+                for (int i = 0; i < ScalePresets.Length; i++)
                 {
-                    GUILayout.BeginHorizontal();
+                    bool selected = Mathf.Abs(m_debuggerDriver.WindowScale - ScalePresets[i]) < 0.01f;
+                    if (GUILayout.Toggle(selected, ScaleLabels[i], DebuggerStyles.ButtonStyle, GUILayout.Height(DebuggerStyles.ButtonHeight)))
                     {
-                        for (int i = 0; i < ScalePresets.Length; i++)
-                        {
-                            bool isSelected = Mathf.Abs(m_debuggerDriver.WindowScale - ScalePresets[i]) < 0.01f;
-                            string label = isSelected ? $"<b>{ScaleLabels[i]}</b>" : ScaleLabels[i];
-
-                            if (GUILayout.Button(label, DebuggerStyles.ButtonStyle, GUILayout.Height(DebuggerStyles.LargeButtonHeight)))
-                            {
-                                m_debuggerDriver.WindowScale = ScalePresets[i];
-                            }
-                        }
+                        m_debuggerDriver.WindowScale = ScalePresets[i];
                     }
-                    GUILayout.EndHorizontal();
                 }
+                GUILayout.EndHorizontal();
                 EndPanel();
 
-                GUILayout.Space(8);
-
-                // 重置区段
                 DrawSectionTitle("Reset");
                 BeginPanel();
+                GUILayout.BeginHorizontal();
+                if (DrawButton("Reset Layout"))
                 {
-                    GUILayout.BeginHorizontal();
-                    {
-                        if (GUILayout.Button("Reset Layout", DebuggerStyles.ButtonStyle, GUILayout.Height(DebuggerStyles.ButtonHeight)))
-                        {
-                            m_debuggerDriver.ResetWindowLayout();
-                        }
-
-                        if (GUILayout.Button("Reset Scale Only", DebuggerStyles.ButtonStyle, GUILayout.Height(DebuggerStyles.ButtonHeight)))
-                        {
-                            m_debuggerDriver.WindowScale = DefaultWindowScale;
-                        }
-                    }
-                    GUILayout.EndHorizontal();
+                    m_debuggerDriver.ResetWindowLayout();
+                    SaveIconPosition();
                 }
+                if (DrawButton("Reset Scale Only"))
+                {
+                    m_debuggerDriver.WindowScale = DefaultWindowScale;
+                }
+                GUILayout.EndHorizontal();
                 EndPanel();
+
+#if ENABLE_INPUT_SYSTEM
+                if (UnityEngine.InputSystem.Keyboard.current != null)
+                {
+                    DrawSectionTitle("Keyboard Shortcuts");
+                    BeginPanel();
+                    ResetRowIndex();
+                    DrawItem("F7", "Pause or resume the console");
+                    DrawItem("F8", "Expand or minimize");
+                    DrawItem("F9", "Next tab");
+                    DrawItem("F10", "Next group");
+                    DrawItem("Up / Down", "Select a log entry");
+                    EndPanel();
+                }
+#endif
             }
 
-            private void DrawSliderWithButtons(string label, ref DebuggerDriver driver, bool isWidth)
+            private static float DrawSlider(string label, float value, float min, float max, float step)
             {
-                GUILayout.BeginHorizontal();
+                Rect row = GUILayoutUtility.GetRect(1, 38, GUILayout.ExpandWidth(true));
+                GUI.Label(new Rect(row.x + 6, row.y, 54, row.height), label, DebuggerStyles.LabelStyle);
+                Rect minus = new Rect(row.x + 62, row.y + 5, 28, 28);
+                Rect plus = new Rect(row.xMax - 86, row.y + 5, 28, 28);
+                Rect slider = new Rect(minus.xMax + 12, row.center.y - 2, plus.x - minus.xMax - 24, 4);
+                float next = GUI.HorizontalSlider(slider, value, min, max);
+                if (GUI.RepeatButton(minus, "-", DebuggerStyles.ButtonStyle))
                 {
-                    GUILayout.Label(label + ":", DebuggerStyles.LabelStyle, GUILayout.Width(70f));
-
-                    float value = isWidth ? driver.WindowRect.width : driver.WindowRect.height;
-                    float maxValue = isWidth ? Screen.width - 20f : Screen.height - 20f;
-
-                    // 减少按钮
-                    if (GUILayout.RepeatButton("-", DebuggerStyles.ButtonStyle, GUILayout.Width(30f), GUILayout.Height(DebuggerStyles.SmallButtonHeight)))
-                    {
-                        value -= 5f;
-                    }
-
-                    // 滑块
-                    value = GUILayout.HorizontalSlider(value, 100f, maxValue, GUILayout.Height(20f));
-
-                    // 增加按钮
-                    if (GUILayout.RepeatButton("+", DebuggerStyles.ButtonStyle, GUILayout.Width(30f), GUILayout.Height(DebuggerStyles.SmallButtonHeight)))
-                    {
-                        value += 5f;
-                    }
-
-                    // 数值显示
-                    GUILayout.Label($"{value:F0}", DebuggerStyles.ValueStyle, GUILayout.Width(50f));
-
-                    value = Mathf.Clamp(value, 100f, maxValue);
-
-                    // 应用变更
-                    if (isWidth)
-                    {
-                        if (Mathf.Abs(value - driver.WindowRect.width) > 0.01f)
-                        {
-                            driver.WindowRect = new Rect(driver.WindowRect.x, driver.WindowRect.y, value, driver.WindowRect.height);
-                        }
-                    }
-                    else
-                    {
-                        if (Mathf.Abs(value - driver.WindowRect.height) > 0.01f)
-                        {
-                            driver.WindowRect = new Rect(driver.WindowRect.x, driver.WindowRect.y, driver.WindowRect.width, value);
-                        }
-                    }
+                    next -= step;
                 }
-                GUILayout.EndHorizontal();
-            }
-
-            private void DrawScaleSlider()
-            {
-                GUILayout.BeginHorizontal();
+                if (GUI.RepeatButton(plus, "+", DebuggerStyles.ButtonStyle))
                 {
-                    GUILayout.Label("Scale:", DebuggerStyles.LabelStyle, GUILayout.Width(70f));
-
-                    float scale = m_debuggerDriver.WindowScale;
-
-                    // 减少按钮
-                    if (GUILayout.RepeatButton("-", DebuggerStyles.ButtonStyle, GUILayout.Width(30f), GUILayout.Height(DebuggerStyles.SmallButtonHeight)))
-                    {
-                        scale -= 0.05f;
-                    }
-
-                    // 滑块
-                    scale = GUILayout.HorizontalSlider(scale, 0.5f, 4f, GUILayout.Height(20f));
-
-                    // 增加按钮
-                    if (GUILayout.RepeatButton("+", DebuggerStyles.ButtonStyle, GUILayout.Width(30f), GUILayout.Height(DebuggerStyles.SmallButtonHeight)))
-                    {
-                        scale += 0.05f;
-                    }
-
-                    // 数值显示
-                    GUILayout.Label($"{scale:F2}x", DebuggerStyles.ValueStyle, GUILayout.Width(50f));
-
-                    scale = Mathf.Clamp(scale, 0.5f, 4f);
-
-                    if (Mathf.Abs(scale - m_debuggerDriver.WindowScale) > 0.01f)
-                    {
-                        m_debuggerDriver.WindowScale = scale;
-                    }
+                    next += step;
                 }
-                GUILayout.EndHorizontal();
+                string display = step < 1f ? $"{value:F2}x" : $"{value:F0}";
+                GUI.Label(new Rect(plus.xMax + 10, row.y, 48, row.height), display, DebuggerStyles.ValueStyle);
+                return next == value ? value : Mathf.Clamp(next, min, max);
             }
 
             public override void OnExit()

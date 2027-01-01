@@ -9,6 +9,19 @@ namespace DGame
         {
             protected override void OnDrawScrollableWindow()
             {
+                long totalAllocated = Profiler.GetTotalAllocatedMemoryLong();
+                long totalReserved = Profiler.GetTotalReservedMemoryLong();
+                long monoUsed = Profiler.GetMonoUsedSizeLong();
+                long monoHeap = Profiler.GetMonoHeapSizeLong();
+
+                BeginPanel();
+                {
+                    DrawMemoryBar("Unity allocated / reserved", totalAllocated, totalReserved, DebuggerStyles.PrimaryColor);
+                    GUILayout.Space(8f);
+                    DrawMemoryBar("Mono used / heap", monoUsed, monoHeap, DebuggerStyles.SecondaryColor);
+                }
+                EndPanel();
+
                 DrawSectionTitle("Profiler Status");
                 BeginPanel();
                 {
@@ -33,10 +46,7 @@ namespace DGame
                     long maxUsed = (long)Profiler.maxUsedMemory;
                     DrawItemColored("Max Used Memory", GetByteLengthString(maxUsed), GetMemoryColor(maxUsed, 512 * 1024 * 1024L));
 #endif
-                    long monoUsed = Profiler.GetMonoUsedSizeLong();
                     DrawItemColored("Mono Used Size", GetByteLengthString(monoUsed), GetMemoryColor(monoUsed, 256 * 1024 * 1024L));
-
-                    long monoHeap = Profiler.GetMonoHeapSizeLong();
                     DrawItem("Mono Heap Size", GetByteLengthString(monoHeap), "Mono虚拟机堆的总大小");
 
                     long usedHeap = (long)Profiler.usedHeapSizeLong;
@@ -48,10 +58,7 @@ namespace DGame
                 BeginPanel();
                 {
                     ResetRowIndex();
-                    long totalAllocated = Profiler.GetTotalAllocatedMemoryLong();
                     DrawItem("Total Allocated Memory", GetByteLengthString(totalAllocated), "应用程序当前分配的总内存");
-
-                    long totalReserved = Profiler.GetTotalReservedMemoryLong();
                     DrawItem("Total Reserved Memory", GetByteLengthString(totalReserved), "操作系统为应用程序保留的总内存");
 
                     long totalUnused = Profiler.GetTotalUnusedReservedMemoryLong();
@@ -76,6 +83,28 @@ namespace DGame
                     DrawItem("Marshal Cached HGlobal Size", GetByteLengthString(Utility.Marshal.CachedHGlobalSize), "封送处理缓存的非托管内存大小");
                 }
                 EndPanel();
+            }
+
+            private static void DrawMemoryBar(string title, long used, long capacity, Color32 color)
+            {
+                float ratio = capacity > 0 ? (float)used / capacity : 0f;
+                string percentage = capacity > 0 ? $"{ratio * 100f:F0}%" : "N/A";
+                string amount = $"{GetByteLengthString(used)} / {GetByteLengthString(capacity)}";
+                GUILayout.BeginHorizontal();
+                GUILayout.Label(title, DebuggerStyles.RichLabelStyle);
+                GUILayout.Label(amount, DebuggerStyles.LabelStyle, GUILayout.Width(164f));
+                GUILayout.Label(DebuggerStyles.ColorBoldText(percentage, color),
+                    DebuggerStyles.CenteredLabelStyle, GUILayout.Width(44f));
+                GUILayout.EndHorizontal();
+                GUILayout.Space(5);
+
+                Rect bar = GUILayoutUtility.GetRect(1f, 6f, GUILayout.ExpandWidth(true));
+                DebuggerStyles.DrawRect(bar, DebuggerStyles.BorderColor, 3f);
+                if (ratio > 0f)
+                {
+                    bar.width *= Mathf.Clamp01(ratio);
+                    DebuggerStyles.DrawRect(bar, color, 3f);
+                }
             }
 
             private Color32 GetMemoryColor(long bytes, long warningThreshold)

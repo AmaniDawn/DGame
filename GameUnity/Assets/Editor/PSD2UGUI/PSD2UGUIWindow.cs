@@ -52,7 +52,6 @@ namespace DGame.PSD2UGUI
             "UniText",
 #endif
         };
-        private static readonly Color s_headerColor = new Color(0.4f, 0.6f, 0.8f);
 
         [MenuItem("DGame Tools/UI/PSD转UI &h")]
         public static void Open()
@@ -79,9 +78,20 @@ namespace DGame.PSD2UGUI
 
         private void OnGUI()
         {
-            DrawHeader();
-            DrawTabButtons();
-            m_scroll = EditorGUILayout.BeginScrollView(m_scroll);
+            using var page = DGameEditorGUI.Page();
+            Vector2 resolution = PSD2UGUISettings.Instance.resolution;
+            DGameEditorGUI.Header("PSD 转 UGUI", $"{resolution.x:0} × {resolution.y:0}");
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                m_tabIndex = DGameEditorGUI.Tabs(m_tabIndex, s_tabs);
+                if (GUILayout.Button("定位设置", DGameEditorGUI.Button, GUILayout.Width(86)))
+                {
+                    Selection.activeObject = PSD2UGUISettings.Instance;
+                    EditorGUIUtility.PingObject(PSD2UGUISettings.Instance);
+                }
+            }
+            using var scroll = new EditorGUILayout.ScrollViewScope(m_scroll);
+            m_scroll = scroll.scrollPosition;
             if (m_tabIndex == 0)
             {
                 DrawPSDToUI();
@@ -90,45 +100,8 @@ namespace DGame.PSD2UGUI
             {
                 DrawSettings();
             }
-            EditorGUILayout.EndScrollView();
         }
 
-        private void DrawHeader()
-        {
-            var rect = EditorGUILayout.GetControlRect(false, 50);
-            var headerRect = new Rect(rect.x + 5, rect.y + 5, rect.width - 10, 40);
-            EditorGUI.DrawRect(headerRect, s_headerColor);
-            GUI.Label(headerRect, "PSD 转 UGUI", new GUIStyle
-            {
-                fontSize = 18,
-                fontStyle = FontStyle.Bold,
-                alignment = TextAnchor.MiddleCenter,
-                normal = { textColor = Color.white }
-            });
-            EditorGUILayout.Space(5);
-        }
-
-        private void DrawTabButtons()
-        {
-            EditorGUILayout.BeginHorizontal(EditorStyles.toolbar);
-            for (int i = 0; i < s_tabs.Length; i++)
-            {
-                bool isSelected = m_tabIndex == i;
-                if (GUILayout.Toggle(isSelected, s_tabs[i], EditorStyles.toolbarButton, GUILayout.Width(120)) && !isSelected)
-                {
-                    m_tabIndex = i;
-                }
-            }
-            GUILayout.FlexibleSpace();
-            if (GUILayout.Button("定位设置", EditorStyles.toolbarButton, GUILayout.Width(80)))
-            {
-                Selection.activeObject = PSD2UGUISettings.Instance;
-                EditorGUIUtility.PingObject(PSD2UGUISettings.Instance);
-            }
-            EditorGUILayout.EndHorizontal();
-        }
-
-        #region 设置区
         private void DrawSettings()
         {
             EditorGUI.BeginChangeCheck();
@@ -141,90 +114,110 @@ namespace DGame.PSD2UGUI
                 ComponentTypeResolver.ClearCache();
                 PSD2UGUISettings.Instance.ClearCache();
             }
-            EditorGUILayout.Space(8);
-            if (GUILayout.Button("打开设置文件 (Ping)"))
-            {
-                Selection.activeObject = PSD2UGUISettings.Instance;
-                EditorGUIUtility.PingObject(PSD2UGUISettings.Instance);
-            }
         }
-        #endregion
 
         #region PSD 主流程
         private void DrawPSDToUI()
         {
-            EditorGUILayout.BeginVertical(EditorStyles.helpBox);
-            EditorGUILayout.LabelField("PSD 源文件", EditorStyles.boldLabel);
-            EditorGUILayout.BeginHorizontal();
-            EditorGUILayout.LabelField("文件", GUILayout.Width(50));
-            Rect pathFieldRect = EditorGUILayout.GetControlRect(GUILayout.MinWidth(80));
-            m_psdPath = EditorGUI.TextField(pathFieldRect, m_psdPath);
-            if (GUILayout.Button("选择", GUILayout.Width(60)))
+            using (DGameEditorGUI.Panel("源文件", "Photoshop  /  PSD"))
             {
-                string p = EditorUtility.OpenFilePanel("选择PSD文件", "Assets", "psd");
-                if (!string.IsNullOrEmpty(p)) m_psdPath = p;
-            }
-            EditorGUILayout.EndHorizontal();
-
-            // 拖拽支持
-            if (((Event.current.type == EventType.DragUpdated) || Event.current.type == EventType.DragExited) &&
-                pathFieldRect.Contains(Event.current.mousePosition))
-            {
-                DragAndDrop.visualMode = DragAndDropVisualMode.Generic;
-                if (DragAndDrop.paths != null && DragAndDrop.paths.Length > 0)
+                Rect dropZone = GUILayoutUtility.GetRect(1f, 74f, GUILayout.ExpandWidth(true));
+                HandleDrop(dropZone);
+                DrawDropZone(dropZone);
+                using (new EditorGUILayout.HorizontalScope())
                 {
-                    string path = DragAndDrop.paths[0];
-                    if (!string.IsNullOrEmpty(path) && !path.Equals(m_psdPath) &&
-                        path.EndsWith(".psd", StringComparison.OrdinalIgnoreCase))
+                    Rect field = EditorGUILayout.GetControlRect(false, 20, GUILayout.MinWidth(90));
+                    HandleDrop(field);
+                    m_psdPath = EditorGUI.TextField(field, m_psdPath ?? string.Empty);
+                    if (GUILayout.Button("选择文件", DGameEditorGUI.CompactButton, GUILayout.Width(76)))
                     {
-                        m_psdPath = path;
+                        string path = EditorUtility.OpenFilePanel("选择PSD文件", "Assets", "psd");
+                        if (!string.IsNullOrEmpty(path))
+                        {
+                            m_psdPath = path;
+                        }
                     }
                 }
+                if (!string.IsNullOrEmpty(m_psdPath) && !File.Exists(m_psdPath))
+                {
+                    DGameEditorGUI.Note("文件不存在，请检查路径。", MessageType.Warning);
+                }
             }
-            EditorGUILayout.EndVertical();
 
-            EditorGUILayout.Space(10);
             DrawTextComponentSwitch();
-
             if (!File.Exists(m_psdPath))
             {
-                EditorGUILayout.HelpBox("拖入或选择一个 .psd 文件", MessageType.Info);
                 return;
             }
 
-            EditorGUILayout.BeginVertical(EditorStyles.helpBox);
-            EditorGUILayout.LabelField("执行方式", EditorStyles.boldLabel);
-            m_updateMode = EditorGUILayout.ToggleLeft("更新已有 UI", m_updateMode);
-            if (m_updateMode)
+            using (DGameEditorGUI.Panel("执行方式"))
             {
-                EditorGUILayout.BeginHorizontal();
-                m_notImage = EditorGUILayout.ToggleLeft("不更新图片", m_notImage);
-                m_notPos = EditorGUILayout.ToggleLeft("不更新位置大小", m_notPos);
-                m_notText = EditorGUILayout.ToggleLeft("不更新文本内容", m_notText);
-                EditorGUILayout.EndHorizontal();
-                EditorGUILayout.Space(10);
-                if (GUILayout.Button("一键更新", GUILayout.Height(30)))
+                m_updateMode = EditorGUILayout.Toggle("更新已有 UI", m_updateMode);
+                if (m_updateMode)
                 {
-                    UpdateUIByPSD();
+                    using (new EditorGUILayout.HorizontalScope())
+                    {
+                        m_notImage = EditorGUILayout.ToggleLeft("不更新图片", m_notImage);
+                        m_notPos = EditorGUILayout.ToggleLeft("不更新位置大小", m_notPos);
+                        m_notText = EditorGUILayout.ToggleLeft("不更新文本内容", m_notText);
+                    }
+                    DGameEditorGUI.Note("按图层名和父级分组匹配当前场景的 UI。", MessageType.None);
+                    if (GUILayout.Button("一键更新", DGameEditorGUI.PrimaryButton, GUILayout.Height(32)))
+                    {
+                        UpdateUIByPSD();
+                    }
+                }
+                else
+                {
+                    m_notImage = m_notPos = m_notText = false;
+                    if (GUILayout.Button("一键生成", DGameEditorGUI.PrimaryButton, GUILayout.Height(32)))
+                    {
+                        ParsePSD();
+                    }
                 }
             }
-            else
+        }
+
+        private void HandleDrop(Rect rect)
+        {
+            Event e = Event.current;
+            bool hovering = rect.Contains(e.mousePosition) &&
+                            (e.type == EventType.DragUpdated || e.type == EventType.DragPerform);
+            if (hovering && DragAndDrop.paths.Length > 0)
             {
-                m_notImage = m_notPos = m_notText = false;
-                EditorGUILayout.Space(10);
-                if (GUILayout.Button("一键生成", GUILayout.Height(30)))
+                string path = DragAndDrop.paths[0];
+                bool valid = path.EndsWith(".psd", StringComparison.OrdinalIgnoreCase);
+                DragAndDrop.visualMode = valid ? DragAndDropVisualMode.Copy : DragAndDropVisualMode.Rejected;
+                if (valid && e.type == EventType.DragPerform)
                 {
-                    ParsePSD();
+                    DragAndDrop.AcceptDrag();
+                    m_psdPath = path;
+                    GUI.FocusControl(null);
                 }
+                e.Use();
             }
-            EditorGUILayout.EndVertical();
+        }
+
+        private void DrawDropZone(Rect rect)
+        {
+            var zone = new Rect(rect.x, rect.y + 2, rect.width, rect.height - 8);
+            Color tint = Color.Lerp(DGameEditorGUI.Line, DGameEditorGUI.Accent, 0.12f);
+            tint.a = 0.32f;
+            GUI.DrawTexture(zone, Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0, tint, 0, 5f);
+            bool loaded = File.Exists(m_psdPath);
+            Rect icon = new Rect(zone.x + 16, zone.center.y - 15, 30, 30);
+            GUI.Label(icon, EditorGUIUtility.IconContent(loaded ? "Texture2D Icon" : "FolderOpened Icon"));
+            Rect line = new Rect(icon.xMax + 12, zone.center.y - 20, zone.width - 70, 21);
+            GUI.Label(line, loaded ? new GUIContent(Path.GetFileName(m_psdPath), m_psdPath) : new GUIContent("拖入 PSD 文件"),
+                DGameEditorGUI.Heading);
+            line.y += 21;
+            GUI.Label(line, loaded ? "拖入新文件可替换当前选择" : "也可在下方填写路径或选择文件", DGameEditorGUI.MutedLabel);
         }
 
         private void DrawTextComponentSwitch()
         {
             var settings = PSD2UGUISettings.Instance;
-            EditorGUILayout.BeginVertical(EditorStyles.helpBox);
-            EditorGUILayout.LabelField("文本组件", EditorStyles.boldLabel);
+            using var panel = DGameEditorGUI.Panel("文本组件");
 
             EditorGUI.BeginChangeCheck();
             int currentType = (int)settings.textComponentType;
@@ -232,9 +225,9 @@ namespace DGame.PSD2UGUI
             {
                 currentType = 0;
             }
-            int newType = GUILayout.Toolbar(currentType, s_textComponentTabs, GUILayout.Height(24));
+            int newType = DGameEditorGUI.Tabs(currentType, s_textComponentTabs);
 #if !TextMeshPro
-            EditorGUILayout.HelpBox($"当前未定义 TextMeshPro 编译符号，生成时将使用 {GetDisplayComponentName(settings.textComponentTypeName, typeof(Text))}。如果需要支持 TextMeshPro，点击下方添加按钮。", MessageType.Warning);
+            DGameEditorGUI.Note("未定义 TextMeshPro，请检查编译符号。", MessageType.Warning);
             DrawAddTextMeshProDefineButton();
 #endif
             if (EditorGUI.EndChangeCheck())
@@ -246,9 +239,7 @@ namespace DGame.PSD2UGUI
                 settings.ClearCache();
             }
 
-            string tip = GetTextComponentTip(settings);
-            EditorGUILayout.HelpBox(tip, MessageType.None);
-            EditorGUILayout.EndVertical();
+            DGameEditorGUI.Note(GetTextComponentTip(settings), MessageType.None);
         }
 
         private static string GetTextComponentTip(PSD2UGUISettings settings)
@@ -278,12 +269,12 @@ namespace DGame.PSD2UGUI
         {
             EditorGUILayout.BeginHorizontal();
             GUILayout.FlexibleSpace();
-            if (GUILayout.Button("自动添加 TextMeshPro 宏定义", GUILayout.Width(190)))
+            if (GUILayout.Button("自动添加 TextMeshPro 宏定义", DGameEditorGUI.Button, GUILayout.Width(200)))
             {
                 AddTextMeshProDefine();
             }
             EditorGUILayout.EndHorizontal();
-            EditorGUILayout.HelpBox("添加后 Unity 会触发脚本重编译，完成后可切换到 TextMeshPro 生成。", MessageType.None);
+            DGameEditorGUI.Note("添加后 Unity 会重新编译脚本。", MessageType.None);
         }
 
         private static void AddTextMeshProDefine()
@@ -456,11 +447,7 @@ namespace DGame.PSD2UGUI
         #region UI 创建/更新
         private static Canvas FindCanvas()
         {
-#if UNITY_6000_1_OR_NEWER
-            return FindFirstObjectByType<Canvas>();
-#else
-            return FindObjectOfType<Canvas>();
-#endif
+            return Utility.UnityUtil.FindObjectOfType<Canvas>();
         }
 
         private GameObject GetOrCreateCanvasGameObject()
@@ -629,7 +616,7 @@ namespace DGame.PSD2UGUI
             if (!m_notText)
             {
                 text.overflowMode = TextOverflowModes.Overflow;
-#if UNITY_6000_1_OR_NEWER
+#if UNITY_6000_0_OR_NEWER
                 text.textWrappingMode = TextWrappingModes.NoWrap;
 #else
                 text.enableWordWrapping = false;

@@ -55,27 +55,26 @@ namespace DGame
             public Color ErrorColor { get => errorColor; set => errorColor = value; }
             public Color FatalColor { get => fatalColor; set => fatalColor = value; }
 
-            // 样式缓存
-            private GUIStyle _logToggleStyle;
-            private GUIStyle _filterToggleStyle;
-            private GUIStyle _detailsStyle;
-
-            // 日志行样式缓存（避免每帧创建新对象导致内存泄漏）
-            private GUIStyle _logRowStyleNormal;
-            private GUIStyle _logRowStyleAlt;
-            private GUIStyle _logRowStyleSelected;
-            private Texture2D _bgTextureNormal;
-            private Texture2D _bgTextureAlt;
-            private Texture2D _bgTextureSelected;
+            private const float RowHeight = 32f;
+            private readonly List<LogNode> m_visibleLogs = new List<LogNode>();
+            private float m_copyUntil;
+            private bool m_revealSelection;
+            private readonly Queue<LogNode> m_snapshot = new Queue<LogNode>();
+            private bool m_paused;
+            private bool m_dirty = true;
+            private int m_filterMask;
+            private string m_query = string.Empty;
+            private string m_lastQuery;
+            private Queue<LogNode> DisplayedLogs => m_paused ? m_snapshot : m_logNodeQueue;
 
             public void Initialize(params object[] args)
             {
                 Application.logMessageReceived += OnLogMessageReceive;
-                lockScroll = m_lastLockScroll = Utility.PlayerPrefsUtil.GetBool(Constant.CONSOLE_WINDOW_LOCK_SCROLL);
-                infoFilter = m_lastInfoFilter = Utility.PlayerPrefsUtil.GetBool(Constant.CONSOLE_WINDOW_INFO_FILTER);
-                warningFilter = m_lastWarningFilter = Utility.PlayerPrefsUtil.GetBool(Constant.CONSOLE_WINDOW_WARNING_FILTER);
-                fatalFilter = m_lastFatalFilter = Utility.PlayerPrefsUtil.GetBool(Constant.CONSOLE_WINDOW_FATAL_FILTER);
-                errorFilter = m_lastErrorFilter = Utility.PlayerPrefsUtil.GetBool(Constant.CONSOLE_WINDOW_ERROR_FILTER);
+                lockScroll = m_lastLockScroll = Utility.PlayerPrefsUtil.GetBool(Constant.CONSOLE_WINDOW_LOCK_SCROLL, lockScroll);
+                infoFilter = m_lastInfoFilter = Utility.PlayerPrefsUtil.GetBool(Constant.CONSOLE_WINDOW_INFO_FILTER, infoFilter);
+                warningFilter = m_lastWarningFilter = Utility.PlayerPrefsUtil.GetBool(Constant.CONSOLE_WINDOW_WARNING_FILTER, warningFilter);
+                fatalFilter = m_lastFatalFilter = Utility.PlayerPrefsUtil.GetBool(Constant.CONSOLE_WINDOW_FATAL_FILTER, fatalFilter);
+                errorFilter = m_lastErrorFilter = Utility.PlayerPrefsUtil.GetBool(Constant.CONSOLE_WINDOW_ERROR_FILTER, errorFilter);
             }
 
             private void OnLogMessageReceive(string logMessage, string stacktrace, LogType type)
@@ -91,10 +90,16 @@ namespace DGame
                     m_logNodes.Add(logNode);
                 }
 
+                m_dirty |= !m_paused;
                 m_logNodeQueue.Enqueue(LogNode.Create(type, logMessage, stacktrace));
                 while (m_logNodeQueue.Count > maxLine)
                 {
-                    MemoryObject.Release(m_logNodeQueue.Dequeue());
+                    LogNode expired = m_logNodeQueue.Dequeue();
+                    if (expired == m_selectedLogNode)
+                    {
+                        m_selectedLogNode = null;
+                    }
+                    MemoryObject.Release(expired);
                 }
             }
 
@@ -104,6 +109,27 @@ namespace DGame
 
             public void OnUpdate(float elapseSeconds, float realElapseSeconds)
             {
+#if ENABLE_INPUT_SYSTEM
+                var keyboard = UnityEngine.InputSystem.Keyboard.current;
+                if (Instance != null && Instance.ShowFullWindow && keyboard != null)
+                {
+                    if (keyboard.f7Key.wasPressedThisFrame)
+                    {
+                        TogglePause();
+                    }
+                    if (keyboard.upArrowKey.wasPressedThisFrame || keyboard.downArrowKey.wasPressedThisFrame)
+                    {
+                        UpdateVisibleLogs();
+                        int index = m_visibleLogs.IndexOf(m_selectedLogNode);
+                        bool up = keyboard.upArrowKey.wasPressedThisFrame;
+                        int next = index == -1 ? (up ? m_visibleLogs.Count - 1 : 0) : index + (up ? -1 : 1);
+                        if (next >= 0 && next < m_visibleLogs.Count)
+                        {
+                            SelectLog(m_visibleLogs[next]);
+                        }
+                    }
+                }
+#endif
                 if (m_lastLockScroll != lockScroll)
                 {
                     m_lastLockScroll = lockScroll;
@@ -137,193 +163,263 @@ namespace DGame
 
             public void OnDraw()
             {
-                DebuggerStyles.Initialize();
-                InitializeStyles();
-                RefreshCount();
-
-                // 工具栏区域
+                RefreshCount(DisplayedLogs);
                 DrawToolbar();
-
-                GUILayout.Space(4);
-
-                // 日志列表区域
+                GUILayout.Space(10);
                 DrawLogList();
 
-                GUILayout.Space(4);
-
-                // 日志详情区域
-                DrawLogDetails();
-            }
-
-            private void InitializeStyles()
-            {
-                if (_logToggleStyle == null)
+                if (m_selectedLogNode != null)
                 {
-                    _logToggleStyle = new GUIStyle(GUI.skin.toggle)
-                    {
-                        fontSize = 11,
-                        alignment = TextAnchor.MiddleLeft,
-                        padding = new RectOffset(20, 4, 4, 4),
-                        margin = new RectOffset(0, 0, 1, 1),
-                        richText = true,
-                        wordWrap = false,
-                        fixedHeight = 22f
-                    };
-                    // 使用白色以确保富文本 <color> 标签的颜色能正确显示
-                    _logToggleStyle.normal.textColor = Color.white;
-                    _logToggleStyle.onNormal.textColor = Color.white;
+                    GUILayout.Space(8);
+                    DrawLogDetails(m_selectedLogNode);
                 }
-
-                if (_filterToggleStyle == null)
-                {
-                    _filterToggleStyle = new GUIStyle(GUI.skin.toggle)
-                    {
-                        fontSize = 11,
-                        fontStyle = FontStyle.Bold,
-                        alignment = TextAnchor.MiddleLeft,
-                        padding = new RectOffset(18, 6, 4, 4),
-                        margin = new RectOffset(4, 4, 2, 2),
-                        richText = true
-                    };
-                }
-
-                if (_detailsStyle == null)
-                {
-                    _detailsStyle = new GUIStyle(GUI.skin.label)
-                    {
-                        fontSize = 11,
-                        alignment = TextAnchor.UpperLeft,
-                        padding = new RectOffset(8, 8, 8, 8),
-                        richText = true,
-                        wordWrap = true
-                    };
-                    _detailsStyle.normal.textColor = DebuggerStyles.TextColor;
-                }
-
-                // 初始化日志行样式缓存
-                InitializeLogRowStyles();
-            }
-
-            private void InitializeLogRowStyles()
-            {
-                if (_bgTextureNormal == null)
-                {
-                    _bgTextureNormal = CreateTexture(2, 2, new Color(0.18f, 0.18f, 0.22f, 0.6f));
-                    _bgTextureAlt = CreateTexture(2, 2, new Color(0.22f, 0.22f, 0.26f, 0.6f));
-                    _bgTextureSelected = CreateTexture(2, 2, new Color(0.2f, 0.4f, 0.6f, 0.8f));
-                }
-
-                if (_logRowStyleNormal == null)
-                {
-                    _logRowStyleNormal = CreateLogRowStyle(_bgTextureNormal);
-                    _logRowStyleAlt = CreateLogRowStyle(_bgTextureAlt);
-                    _logRowStyleSelected = CreateLogRowStyle(_bgTextureSelected);
-                }
-            }
-
-            private GUIStyle CreateLogRowStyle(Texture2D bgTexture)
-            {
-                GUIStyle style = new GUIStyle(_logToggleStyle);
-                style.normal.background = bgTexture;
-                style.onNormal.background = _bgTextureSelected;
-                style.richText = true;
-                style.normal.textColor = Color.white;
-                style.onNormal.textColor = Color.white;
-                return style;
             }
 
             private void DrawToolbar()
             {
-                GUILayout.BeginHorizontal(DebuggerStyles.HeaderBoxStyle);
+                Rect bar = GUILayoutUtility.GetRect(1, 64, GUILayout.ExpandWidth(true));
+                Rect chip = new Rect(bar.x, bar.y, (bar.width - 92) / 4f, 28);
+                DrawFilter(ref chip, ref infoFilter, "Info", m_infoCount, LogType.Log);
+                DrawFilter(ref chip, ref warningFilter, "Warn", m_warningCount, LogType.Warning);
+                DrawFilter(ref chip, ref errorFilter, "Error", m_errorCount, LogType.Error);
+                DrawFilter(ref chip, ref fatalFilter, "Fatal", m_fatalCount, LogType.Exception);
+
+                float actions = needPrintLog ? 256f : 198f;
+                Rect search = new Rect(bar.x, bar.yMax - 28, bar.width - actions - 8, 28);
+                GUI.SetNextControlName("DebuggerSearch");
+                m_query = GUI.TextField(search, m_query, DebuggerStyles.SearchStyle);
+                if (m_query.Length == 0 && GUI.GetNameOfFocusedControl() != "DebuggerSearch")
                 {
-                    // 清除按钮
-                    if (GUILayout.Button("Clear", DebuggerStyles.ButtonStyle, GUILayout.Width(70f), GUILayout.Height(DebuggerStyles.SmallButtonHeight)))
-                    {
-                        Clear();
-                    }
-
-                    // 保存日志按钮
-                    if (needPrintLog)
-                    {
-                        if (GUILayout.Button("Save", DebuggerStyles.ButtonStyle, GUILayout.Width(60f), GUILayout.Height(DebuggerStyles.SmallButtonHeight)))
-                        {
-                            SaveLogsToDevice();
-                        }
-                    }
-
-                    GUILayout.Space(8);
-
-                    // 锁定滚动开关
-                    lockScroll = GUILayout.Toggle(lockScroll, "Lock", _filterToggleStyle, GUILayout.Width(60f));
-
-                    GUILayout.FlexibleSpace();
-
-                    // 过滤器
-                    DrawFilterToggle(ref infoFilter, "Info", m_infoCount, infoColor);
-                    DrawFilterToggle(ref warningFilter, "Warn", m_warningCount, warningColor);
-                    DrawFilterToggle(ref errorFilter, "Error", m_errorCount, errorColor);
-                    DrawFilterToggle(ref fatalFilter, "Fatal", m_fatalCount, fatalColor);
+                    GUI.Label(new Rect(search.x + 10, search.y, search.width - 12, 28), "Search logs", DebuggerStyles.LabelStyle);
                 }
-                GUILayout.EndHorizontal();
+                else if (m_query.Length > 0 && GUI.Button(new Rect(search.xMax - 26, search.y, 26, 28), "×", DebuggerStyles.TabStyle))
+                {
+                    m_query = string.Empty;
+                    GUI.FocusControl(null);
+                }
+
+                Rect action = new Rect(search.xMax + 8, search.y, 68, 28);
+                if (GUI.Toggle(action, m_paused, m_paused ? "Resume" : "Pause", DebuggerStyles.ButtonStyle) != m_paused)
+                {
+                    TogglePause();
+                }
+                action.x += 74;
+                action.width = 64;
+                lockScroll = GUI.Toggle(action, lockScroll, "Follow", DebuggerStyles.ButtonStyle);
+                action.x += 70;
+                action.width = 54;
+                if (needPrintLog)
+                {
+                    if (GUI.Button(action, "Save", DebuggerStyles.ButtonStyle))
+                    {
+                        SaveLogsToDevice();
+                    }
+                    action.x += 58;
+                }
+                if (GUI.Button(action, "Clear", DebuggerStyles.ButtonStyle))
+                {
+                    Clear();
+                }
+
+                UpdateVisibleLogs();
+                Rect count = new Rect(bar.xMax - 70, bar.y, 70, 28);
+                GUI.Label(count, $"{m_visibleLogs.Count} / {DisplayedLogs.Count}", DebuggerStyles.CenteredLabelStyle);
             }
 
-            private void DrawFilterToggle(ref bool filter, string label, int count, Color color)
+            private void TogglePause()
             {
-                Color oldColor = GUI.contentColor;
-                GUI.contentColor = color;
-                filter = GUILayout.Toggle(filter, $"{label}({count})", _filterToggleStyle, GUILayout.Width(80f));
-                GUI.contentColor = oldColor;
+                if (m_paused)
+                {
+                    ReleaseSnapshot();
+                }
+                else
+                {
+                    // 只复制元数据，字符串共享。实时队列照常滚动，旧节点可安全回池。
+                    foreach (LogNode node in m_logNodeQueue)
+                    {
+                        LogNode copy = node.Snapshot();
+                        m_snapshot.Enqueue(copy);
+                        if (node == m_selectedLogNode)
+                        {
+                            m_selectedLogNode = copy;
+                        }
+                    }
+                }
+                m_paused = !m_paused;
+                m_dirty = true;
+            }
+
+            private void ReleaseSnapshot()
+            {
+                while (m_snapshot.Count > 0)
+                {
+                    MemoryObject.Release(m_snapshot.Dequeue());
+                }
+                m_selectedLogNode = null;
+                m_visibleLogs.Clear();
+            }
+
+            private void UpdateVisibleLogs()
+            {
+                int mask = (infoFilter ? 1 : 0) | (warningFilter ? 2 : 0) | (errorFilter ? 4 : 0) | (fatalFilter ? 8 : 0);
+                if (!m_dirty && mask == m_filterMask && m_lastQuery == m_query)
+                {
+                    return;
+                }
+                m_dirty = false;
+                m_filterMask = mask;
+                m_lastQuery = m_query;
+                m_visibleLogs.Clear();
+                foreach (LogNode node in DisplayedLogs)
+                {
+                    if (ShouldShowLog(node.LogType) && (m_query.Length == 0
+                        || node.LogMessage?.IndexOf(m_query, StringComparison.OrdinalIgnoreCase) >= 0
+                        || node.StackTrace?.IndexOf(m_query, StringComparison.OrdinalIgnoreCase) >= 0))
+                    {
+                        m_visibleLogs.Add(node);
+                    }
+                }
+                if (m_selectedLogNode != null && !m_visibleLogs.Contains(m_selectedLogNode))
+                {
+                    m_selectedLogNode = null;
+                }
+            }
+
+            private void DrawFilter(ref Rect rect, ref bool enabled, string label, int count, LogType type)
+            {
+                enabled = GUI.Toggle(rect, enabled, GUIContent.none, GUIStyle.none);
+                if (Event.current.type == EventType.Repaint)
+                {
+                    Color tint = enabled ? GetLogStringColor(type) : DebuggerStyles.TextSecondaryColor;
+                    float alpha = rect.Contains(Event.current.mousePosition) ? 0.24f : 0.14f;
+                    Color fill = enabled ? Color.Lerp(DebuggerStyles.BackgroundColor, tint, alpha) : DebuggerStyles.PanelColor;
+                    DebuggerStyles.DrawRect(rect, fill, 6);
+                    Rect dot = new Rect(rect.x + 9, rect.center.y - 3, 6, 6);
+                    DebuggerStyles.DrawRect(dot, tint, 3);
+                    if (!enabled)
+                    {
+                        DebuggerStyles.DrawRect(new Rect(dot.x + 1, dot.y + 1, 4, 4), fill, 2);
+                    }
+                    GUI.Label(new Rect(rect.x + 20, rect.y, rect.width - 22, rect.height),
+                        DebuggerStyles.ColorBoldText($"{label}  {count}", tint), DebuggerStyles.RichLabelStyle);
+                }
+                rect.x += rect.width + 6;
+            }
+
+            private void SelectLog(LogNode node)
+            {
+                m_selectedLogNode = node;
+                m_revealSelection = node != null;
+                m_stackTraceScrollPosition = Vector2.zero;
+                m_copyUntil = 0f;
             }
 
             private void DrawLogList()
             {
-                GUILayout.BeginVertical(DebuggerStyles.BoxStyle, GUILayout.ExpandHeight(true));
+                Rect box = GUILayoutUtility.GetRect(1, 1, GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true));
+                GUI.Box(box, GUIContent.none, DebuggerStyles.BoxStyle);
+                bool showFrame = box.width >= 440;
+                DrawLogRow(new Rect(box.x, box.y, box.width, RowHeight), null, showFrame);
+                DebuggerStyles.DrawRect(new Rect(box.x, box.y + RowHeight - 1, box.width, 1), DebuggerStyles.BorderColor);
+
+                Rect list = new Rect(box.x + 3, box.y + RowHeight, box.width - 6, box.height - RowHeight - 4);
+                if (m_visibleLogs.Count == 0)
                 {
-                    if (lockScroll)
-                    {
-                        m_logScrollPosition.y = float.MaxValue;
-                    }
-
-                    m_logScrollPosition = GUILayout.BeginScrollView(m_logScrollPosition);
-                    {
-                        bool selected = false;
-                        int index = 0;
-
-                        foreach (var logNode in m_logNodeQueue)
-                        {
-                            // 过滤检查
-                            if (!ShouldShowLog(logNode.LogType))
-                            {
-                                continue;
-                            }
-
-                            // 设置交替背景色
-                            bool isAlt = index % 2 == 1;
-                            bool isSelected = m_selectedLogNode == logNode;
-
-                            GUIStyle rowStyle = GetLogRowStyle(logNode.LogType, isAlt, isSelected);
-
-                            if (GUILayout.Toggle(isSelected, GetLogString(logNode), rowStyle))
-                            {
-                                selected = true;
-                                if (m_selectedLogNode != logNode)
-                                {
-                                    m_selectedLogNode = logNode;
-                                    m_stackTraceScrollPosition = Vector2.zero;
-                                }
-                            }
-
-                            index++;
-                        }
-
-                        if (!selected)
-                        {
-                            m_selectedLogNode = null;
-                        }
-                    }
-                    GUILayout.EndScrollView();
+                    string empty = DisplayedLogs.Count == 0 ? "No logs yet" : "No logs match these filters";
+                    GUI.Label(list, empty, DebuggerStyles.CenteredLabelStyle);
+                    return;
                 }
-                GUILayout.EndVertical();
+
+                float contentHeight = RowHeight * m_visibleLogs.Count;
+                float width = list.width - (contentHeight > list.height ? 14 : 0);
+                if (m_revealSelection && m_selectedLogNode != null && Event.current.type == EventType.Repaint)
+                {
+                    m_revealSelection = false;
+                    float top = m_visibleLogs.IndexOf(m_selectedLogNode) * RowHeight;
+                    m_logScrollPosition.y = Mathf.Clamp(m_logScrollPosition.y, top + RowHeight - list.height, top);
+                }
+                else if (lockScroll && m_selectedLogNode == null)
+                {
+                    m_logScrollPosition.y = Mathf.Max(0, contentHeight - list.height);
+                }
+
+                m_logScrollPosition = GUI.BeginScrollView(list, m_logScrollPosition, new Rect(0, 0, width, contentHeight));
+                int first = Mathf.Max(0, Mathf.FloorToInt(m_logScrollPosition.y / RowHeight));
+                int end = Mathf.Min(m_visibleLogs.Count, Mathf.CeilToInt((m_logScrollPosition.y + list.height) / RowHeight));
+                for (int i = first; i < end; i++)
+                {
+                    Rect row = new Rect(0, i * RowHeight, width, RowHeight);
+                    LogNode node = m_visibleLogs[i];
+                    if (GUI.Button(row, GUIContent.none, GUIStyle.none))
+                    {
+                        SelectLog(m_selectedLogNode == node ? null : node);
+                    }
+
+                    if (m_selectedLogNode == node)
+                    {
+                        DebuggerStyles.DrawRect(row, DebuggerStyles.SelectedColor, 4);
+                        DebuggerStyles.DrawRect(new Rect(0, row.y + 4, 3, RowHeight - 8), DebuggerStyles.PrimaryColor, 1);
+                    }
+                    else if (row.Contains(Event.current.mousePosition))
+                    {
+                        DebuggerStyles.DrawRect(row, DebuggerStyles.HoverColor, 4);
+                    }
+                    else if (i % 2 == 1)
+                    {
+                        GUI.Box(row, GUIContent.none, DebuggerStyles.TableRowAltStyle);
+                    }
+                    DrawLogRow(row, node, showFrame);
+                }
+                GUI.EndScrollView();
+            }
+
+            private void DrawLogRow(Rect row, LogNode node, bool showFrame)
+            {
+                if (Event.current.type != EventType.Repaint)
+                {
+                    return;
+                }
+
+                bool header = node == null;
+                float x = row.x + (header ? 13 : 10);
+                Rect level = new Rect(x, row.center.y - 9, 49, 18);
+                if (header)
+                {
+                    GUI.Label(level, "LEVEL", DebuggerStyles.CaptionStyle);
+                }
+                else
+                {
+                    Color color = GetLogStringColor(node.LogType);
+                    DebuggerStyles.DrawRect(level, Color.Lerp(DebuggerStyles.PanelColor, color, 0.14f), 4);
+                    Color previous = GUI.contentColor;
+                    GUI.contentColor = color;
+                    GUI.Label(level, LevelName(node.LogType), DebuggerStyles.BadgeStyle);
+                    GUI.contentColor = previous;
+                }
+
+                Rect time = new Rect(x + 62, row.y, 86, row.height);
+                GUIStyle meta = header ? DebuggerStyles.CaptionStyle : DebuggerStyles.LabelStyle;
+                GUI.Label(time, header ? "TIME" : node.Timestamp, meta);
+                float messageX = time.xMax;
+                if (showFrame)
+                {
+                    GUI.Label(new Rect(messageX, row.y, 56, row.height), header ? "FRAME" : node.Frame, meta);
+                    messageX += 62;
+                }
+                Rect message = new Rect(messageX, row.y, row.xMax - messageX - 8, row.height);
+                GUI.Label(message, header ? "MESSAGE" : node.FitPreview(message.width, DebuggerStyles.MessageStyle),
+                    header ? DebuggerStyles.CaptionStyle : DebuggerStyles.MessageStyle);
+            }
+
+            private static string LevelName(LogType type)
+            {
+                switch (type)
+                {
+                    case LogType.Warning: return "WARN";
+                    case LogType.Error: return "ERROR";
+                    case LogType.Exception: return "FATAL";
+                    default: return "INFO";
+                }
             }
 
             private bool ShouldShowLog(LogType logType)
@@ -343,77 +439,35 @@ namespace DGame
                 }
             }
 
-            private GUIStyle GetLogRowStyle(LogType logType, bool isAlt, bool isSelected)
+            private void DrawLogDetails(LogNode node)
             {
-                // 使用缓存的样式，避免每帧创建新对象导致内存泄漏
-                if (isSelected)
+                float height = Mathf.Clamp(Instance.m_drawRect.height * 0.32f, 100, 230);
+                GUILayout.BeginVertical(DebuggerStyles.BoxStyle, GUILayout.Height(height));
+                GUILayout.BeginHorizontal();
+                GUILayout.Label(DebuggerStyles.ColorBoldText(LevelName(node.LogType), GetLogStringColor(node.LogType)),
+                    DebuggerStyles.RichLabelStyle, GUILayout.Width(52), GUILayout.Height(30));
+                GUILayout.Label($"{node.Timestamp}    Frame {node.Frame}", DebuggerStyles.LabelStyle, GUILayout.Height(30));
+                string caption = Time.realtimeSinceStartup < m_copyUntil ? "Copied" : "Copy";
+                if (GUILayout.Button(caption, DebuggerStyles.ButtonStyle, GUILayout.Width(64), GUILayout.Height(26)))
                 {
-                    return _logRowStyleSelected;
+                    CopyToClipboard($"{node.LogMessage}{Environment.NewLine}{Environment.NewLine}{node.StackTrace}");
+                    m_copyUntil = Time.realtimeSinceStartup + 1.5f;
                 }
-                else if (isAlt)
+                if (GUILayout.Button("×", DebuggerStyles.ButtonStyle, GUILayout.Width(28), GUILayout.Height(26)))
                 {
-                    return _logRowStyleAlt;
+                    SelectLog(null);
                 }
-                else
-                {
-                    return _logRowStyleNormal;
-                }
-            }
+                GUILayout.EndHorizontal();
 
-            private static Texture2D CreateTexture(int width, int height, Color color)
-            {
-                Texture2D texture = new Texture2D(width, height);
-                Color[] pixels = new Color[width * height];
-                for (int i = 0; i < pixels.Length; i++)
+                DebuggerStyles.DrawSeparator();
+                m_stackTraceScrollPosition = GUILayout.BeginScrollView(m_stackTraceScrollPosition);
+                GUILayout.Label(node.LogMessage, DebuggerStyles.RichLabelStyle);
+                if (!string.IsNullOrEmpty(node.StackTrace))
                 {
-                    pixels[i] = color;
+                    GUILayout.Space(6);
+                    GUILayout.Label(node.StackTrace, DebuggerStyles.DetailsStyle);
                 }
-                texture.SetPixels(pixels);
-                texture.Apply();
-                return texture;
-            }
-
-            private void DrawLogDetails()
-            {
-                GUILayout.BeginVertical(DebuggerStyles.BoxStyle, GUILayout.Height(120f));
-                {
-                    // 详情标题
-                    GUILayout.BeginHorizontal(DebuggerStyles.HeaderBoxStyle);
-                    {
-                        GUILayout.Label("<b>Details</b>", DebuggerStyles.LabelStyle);
-                        GUILayout.FlexibleSpace();
-                        if (m_selectedLogNode != null)
-                        {
-                            if (GUILayout.Button("Copy", DebuggerStyles.ButtonStyle, GUILayout.Width(60f), GUILayout.Height(DebuggerStyles.SmallButtonHeight)))
-                            {
-                                CopyToClipboard(Utility.StringUtil.Format("{0}{2}{2}{1}",
-                                    m_selectedLogNode.LogMessage, m_selectedLogNode.StackTrace, Environment.NewLine));
-                            }
-                        }
-                    }
-                    GUILayout.EndHorizontal();
-
-                    m_stackTraceScrollPosition = GUILayout.BeginScrollView(m_stackTraceScrollPosition);
-                    {
-                        if (m_selectedLogNode != null)
-                        {
-                            Color32 color = GetLogStringColor(m_selectedLogNode.LogType);
-                            string detailsText = Utility.StringUtil.Format(
-                                "<color=#{0:x2}{1:x2}{2:x2}{3:x2}><b>{4}</b></color>\n\n<color=#888888>{5}</color>",
-                                color.r, color.g, color.b, color.a,
-                                m_selectedLogNode.LogMessage,
-                                m_selectedLogNode.StackTrace);
-
-                            GUILayout.Label(detailsText, _detailsStyle);
-                        }
-                        else
-                        {
-                            GUILayout.Label("<color=#666666>Select a log entry to view details...</color>",
-                                DebuggerStyles.CenteredLabelStyle);
-                        }
-                    }
-                    GUILayout.EndScrollView();
-                }
+                GUILayout.EndScrollView();
                 GUILayout.EndVertical();
             }
 
@@ -425,27 +479,6 @@ namespace DGame
             {
                 Application.logMessageReceived -= OnLogMessageReceive;
                 Clear();
-
-                // 释放缓存的纹理资源
-                if (_bgTextureNormal != null)
-                {
-                    UnityEngine.Object.Destroy(_bgTextureNormal);
-                    _bgTextureNormal = null;
-                }
-                if (_bgTextureAlt != null)
-                {
-                    UnityEngine.Object.Destroy(_bgTextureAlt);
-                    _bgTextureAlt = null;
-                }
-                if (_bgTextureSelected != null)
-                {
-                    UnityEngine.Object.Destroy(_bgTextureSelected);
-                    _bgTextureSelected = null;
-                }
-
-                _logRowStyleNormal = null;
-                _logRowStyleAlt = null;
-                _logRowStyleSelected = null;
             }
 
             private void Clear()
@@ -455,17 +488,21 @@ namespace DGame
                     MemoryObject.Release(logNode);
                 }
                 m_logNodeQueue.Clear();
+                ReleaseSnapshot();
+                m_dirty = true;
+                m_paused = false;
                 ClearLogNodes();
-                m_selectedLogNode = null;
             }
 
-            public void RefreshCount()
+            public void RefreshCount() => RefreshCount(m_logNodeQueue);
+
+            private void RefreshCount(Queue<LogNode> logs)
             {
                 m_infoCount = 0;
                 m_warningCount = 0;
                 m_errorCount = 0;
                 m_fatalCount = 0;
-                foreach (LogNode logNode in m_logNodeQueue)
+                foreach (LogNode logNode in logs)
                 {
                     switch (logNode.LogType)
                     {
@@ -536,83 +573,22 @@ namespace DGame
                 }
             }
 
-            private string GetLogString(LogNode logNode)
-            {
-                Color32 color = GetLogStringColor(logNode.LogType);
-                string displayMessage = logNode.LogMessage;
-                if (logNode.LogType == LogType.Exception
-                    && !string.IsNullOrEmpty(displayMessage) && displayMessage.StartsWith("Exception: "))
-                {
-                    displayMessage = displayMessage.Substring("Exception: ".Length);
-                }
-
-                displayMessage = GetSingleLinePreview(displayMessage, 500);
-                return Utility.StringUtil.Format(Constant.CONSOLE_WINDOW_LOG_SINGLE_MESSAGE_STRING, color.r, color.g,
-                    color.b, color.a, logNode.LogTime.ToLocalTime(), logNode.LogFrameCount, displayMessage);
-            }
-
-            private string GetSingleLinePreview(string str, int maxLength)
-            {
-                if (string.IsNullOrEmpty(str))
-                {
-                    return str;
-                }
-
-                int carriageReturnIndex = str.IndexOf('\r');
-                int lineFeedIndex = str.IndexOf('\n');
-                int newlineIndex;
-
-                if (carriageReturnIndex < 0)
-                {
-                    newlineIndex = lineFeedIndex;
-                }
-                else if(lineFeedIndex < 0)
-                {
-                    newlineIndex = carriageReturnIndex;
-                }
-                else
-                {
-                    newlineIndex = Math.Min(carriageReturnIndex, lineFeedIndex);
-                }
-                int previewLength = newlineIndex >= 0 ? newlineIndex : str.Length;
-
-                if (previewLength <= maxLength)
-                {
-                    return newlineIndex >= 0 ? str.Substring(0, previewLength) + "..." : str;
-                }
-                
-                // 超长首行需要硬截断，先移除富文本标签，避免截断后标签不闭合。
-                string plainText = RemoveRichTextTags(str.Substring(0, previewLength));
-                return plainText.Substring(0, Math.Min(maxLength, plainText.Length)) + "...";
-            }
-
-            private string RemoveRichTextTags(string str)
-            {
-                if (string.IsNullOrEmpty(str))
-                {
-                    return str;
-                }
-
-                // 移除常见的富文本标签: <color>, <b>, <i>, <size>, </color>, </b>, </i>, </size> 等
-                var result = System.Text.RegularExpressions.Regex.Replace(str, @"<[^>]+>", string.Empty);
-                return result;
-            }
-
+            // 主题色替换预设的默认值，Inspector 自定义颜色优先。
             internal Color32 GetLogStringColor(LogType logType)
             {
                 switch (logType)
                 {
                     case LogType.Log:
-                        return infoColor;
+                        return infoColor == Color.white ? DebuggerStyles.SecondaryColor : infoColor;
 
                     case LogType.Warning:
-                        return warningColor;
+                        return warningColor == Color.yellow ? DebuggerStyles.WarningColor : warningColor;
 
                     case LogType.Error:
-                        return errorColor;
+                        return errorColor == Color.red ? DebuggerStyles.ErrorColor : errorColor;
 
                     case LogType.Exception:
-                        return fatalColor;
+                        return fatalColor == new Color(0.7f, 0.2f, 0.2f) ? DebuggerStyles.FatalColor : fatalColor;
                 }
 
                 return Color.white;

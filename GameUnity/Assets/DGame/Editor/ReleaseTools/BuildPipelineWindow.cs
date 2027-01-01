@@ -53,6 +53,7 @@ namespace DGame
         private bool m_showAdvancedSettings;
         private bool m_showPlayerSettings = true;
         private bool m_showBuildLog;
+        private string m_logSearch = string.Empty;
         private bool m_isBuilding;
 
         [MenuItem("DGame Tools/Build/打包工具窗口", false, 149)]
@@ -82,49 +83,45 @@ namespace DGame
                 LoadSettings();
             }
 
+            using var page = DGameEditorGUI.Page();
             DrawHeader();
+            GUILayout.Space(6f);
 
             using var scrollScope = new EditorGUILayout.ScrollViewScope(m_scrollPosition);
             m_scrollPosition = scrollScope.scrollPosition;
 
             DrawPreflightTips();
-            DrawBasicSettings();
-            DrawDGameSettings();
-            DrawMinimalPackageSettings();
-            DrawAdvancedSettings();
-            DrawPlayerSettings();
+            DGameEditorGUI.Foldout(DrawBasicSettings, "基础设置", ref m_showBasicSettings,
+                PLATFORM_NAMES[GetPlatformIndex(m_config.BuildTarget)]);
+            DGameEditorGUI.Foldout(DrawDGameSettings, "DGame 构建链路", ref m_showDGameSettings, m_config.PackageName);
+            DGameEditorGUI.Foldout(DrawMinimalPackageSettings, "最小包设置", ref m_showMinimalPackageSettings,
+                m_config.MinimalPackage ? "已启用" : "未启用");
+            DGameEditorGUI.Foldout(DrawAdvancedSettings, "YooAsset 高级设置", ref m_showAdvancedSettings,
+                m_config.ClearBuildCacheFiles ? "清理缓存" : "保留缓存");
+            DGameEditorGUI.Foldout(DrawPlayerSettings, "Player 设置", ref m_showPlayerSettings,
+                PLATFORM_NAMES[GetPlatformIndex(m_config.BuildTarget)]);
             DrawActionButtons();
-            DrawBuildLog();
+            DGameEditorGUI.Foldout(DrawBuildLog, "构建日志", ref m_showBuildLog, $"{m_buildLogs.Count} 条");
         }
 
         private void DrawHeader()
         {
-            GUILayout.Space(8f);
+            string state = m_isBuilding ? "构建中" : EditorApplication.isCompiling ? "编译中"
+                : EditorApplication.isPlayingOrWillChangePlaymode ? "播放模式" : "空闲";
+            DGameEditorGUI.Header("打包工具", state);
 
-            var titleStyle = new GUIStyle(EditorStyles.largeLabel)
+            using (new EditorGUILayout.HorizontalScope())
             {
-                alignment = TextAnchor.MiddleCenter,
-                fontSize = 18,
-                fontStyle = FontStyle.Bold,
-            };
+                GUILayout.Label($"当前平台  {EditorUserBuildSettings.activeBuildTarget}",
+                    DGameEditorGUI.MutedLabel, GUILayout.Height(26f), GUILayout.ExpandWidth(true));
 
-            EditorGUILayout.LabelField("DGame 打包工具", titleStyle, GUILayout.Height(28f));
-            EditorGUILayout.LabelField("AssetBundle · HybridCLR DLL · Player",
-                new GUIStyle(EditorStyles.centeredGreyMiniLabel), GUILayout.Height(18f));
-            EditorGUILayout.LabelField(string.Empty, GUI.skin.horizontalSlider);
-
-            using (new EditorGUILayout.HorizontalScope(EditorStyles.toolbar))
-            {
-                GUILayout.Label($"当前平台: {EditorUserBuildSettings.activeBuildTarget}", EditorStyles.miniLabel);
-                GUILayout.FlexibleSpace();
-
-                if (GUILayout.Button("重新加载", EditorStyles.toolbarButton, GUILayout.Width(70f)))
+                if (GUILayout.Button("重新加载", DGameEditorGUI.Button, GUILayout.Width(82f)))
                 {
                     LoadSettings();
                     AddLog("已重新加载本地构建配置");
                 }
 
-                if (GUILayout.Button("恢复默认", EditorStyles.toolbarButton, GUILayout.Width(70f)))
+                if (GUILayout.Button("恢复默认", DGameEditorGUI.Button, GUILayout.Width(82f)))
                 {
                     m_config = BuildPipelineConfig.CreateDefault(BuildTarget.StandaloneWindows64);
                     SaveSettings();
@@ -135,10 +132,8 @@ namespace DGame
 
         private void DrawPreflightTips()
         {
-            EditorGUILayout.Space(4f);
-            EditorGUILayout.HelpBox(
-                "构建前请先执行客户端 LazyLoad 转表；首包或 AOT/泛型引用变化时，请先手动执行 HybridCLR GenerateAll。",
-                MessageType.Warning);
+            using var panel = DGameEditorGUI.Panel("构建准备");
+            DGameEditorGUI.Note("构建前先转表。启用热更时，首包或 AOT、泛型引用变动后还需执行 GenerateAll。");
 
             using (new EditorGUI.DisabledScope(m_isBuilding || EditorApplication.isCompiling))
             {
@@ -146,7 +141,7 @@ namespace DGame
                 {
                     if (GUILayout.Button(new GUIContent("执行客户端懒加载转表",
                             $"调用菜单 {LUBAN_CONVERT_MENU_ITEM}，执行 gen_bin_client_lazyload。"),
-                        GUILayout.Height(28f)))
+                        DGameEditorGUI.Button))
                     {
                         EditorApplication.delayCall += ExecuteLubanConvert;
                         AddLog("已提交客户端 LazyLoad 转表任务");
@@ -154,7 +149,7 @@ namespace DGame
 
                     if (GUILayout.Button(new GUIContent("执行 HybridCLR GenerateAll",
                             $"调用菜单 {HYBRIDCLR_GENERATE_ALL_MENU_ITEM}，刷新 HybridCLR 生成产物。"),
-                        GUILayout.Height(28f)))
+                        DGameEditorGUI.Button))
                     {
                         EditorApplication.delayCall += ExecuteHybridCLRGenerateAll;
                         AddLog("已提交 HybridCLR GenerateAll 任务");
@@ -164,253 +159,212 @@ namespace DGame
 
             if (Settings.UpdateSettings == null)
             {
-                EditorGUILayout.HelpBox("未找到 UpdateSettings，将使用窗口内置默认值；窗口构建仍可独立执行。",
-                    MessageType.Warning);
+                DGameEditorGUI.Note("未找到 UpdateSettings，窗口使用内置默认值。", MessageType.Warning);
             }
 
-            if (Array.FindIndex(EditorBuildSettings.scenes, scene => scene.enabled) < 0)
+            if (EditorUserBuildSettings.activeBuildTarget != m_config.BuildTarget)
             {
-                EditorGUILayout.HelpBox("Build Settings 中没有配置场景，Player 构建不会包含启动场景。", MessageType.Error);
+                DGameEditorGUI.Note($"构建时将切换至 {m_config.BuildTarget}。", MessageType.Warning);
+            }
+
+            var scenes = EditorBuildSettings.scenes;
+            int first = Array.FindIndex(scenes, scene => scene.enabled && !string.IsNullOrWhiteSpace(scene.path));
+            if (first < 0)
+            {
+                DGameEditorGUI.Note("Build Settings 中没有启用的场景，Player 构建会失败。", MessageType.Error);
+            }
+            else
+            {
+                DGameEditorGUI.KeyValue("首个场景", scenes[first].path, true);
             }
         }
 
         private void DrawBasicSettings()
         {
-            m_showBasicSettings = EditorGUILayout.BeginFoldoutHeaderGroup(m_showBasicSettings,
-                new GUIContent("基础设置", EditorGUIUtility.IconContent("BuildSettings.Editor").image));
+            int oldPlatformIndex = GetPlatformIndex(m_config.BuildTarget);
+            int platformIndex = EditorGUILayout.Popup("目标平台", oldPlatformIndex, PLATFORM_NAMES);
 
-            if (m_showBasicSettings)
+            if (platformIndex != oldPlatformIndex)
             {
-                using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+                ChangeBuildTarget(PLATFORM_TARGETS[platformIndex]);
+            }
+
+            m_config.BuildPipeline = (EBuildPipeline)EditorGUILayout.EnumPopup("YooAsset 构建管线",
+                m_config.BuildPipeline);
+            m_config.CompressOption = (ECompressOption)EditorGUILayout.EnumPopup("压缩方式",
+                m_config.CompressOption);
+
+            EditorGUILayout.Space(3f);
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                m_config.PackageVersion = EditorGUILayout.TextField("资源版本号", m_config.PackageVersion);
+                if (GUILayout.Button("读取设置", DGameEditorGUI.CompactButton,
+                        GUILayout.Width(72f)))
                 {
-                    int oldPlatformIndex = GetPlatformIndex(m_config.BuildTarget);
-                    int platformIndex = EditorGUILayout.Popup("目标平台", oldPlatformIndex, PLATFORM_NAMES);
-
-                    if (platformIndex != oldPlatformIndex)
-                    {
-                        ChangeBuildTarget(PLATFORM_TARGETS[platformIndex]);
-                    }
-
-                    m_config.BuildPipeline = (EBuildPipeline)EditorGUILayout.EnumPopup("YooAsset 构建管线",
-                        m_config.BuildPipeline);
-                    m_config.CompressOption = (ECompressOption)EditorGUILayout.EnumPopup("压缩方式",
-                        m_config.CompressOption);
-
-                    EditorGUILayout.Space(3f);
-                    using (new EditorGUILayout.HorizontalScope())
-                    {
-                        m_config.PackageVersion = EditorGUILayout.TextField("资源版本号", m_config.PackageVersion);
-                        if (GUILayout.Button("读取设置", GUILayout.Width(72f)))
-                        {
-                            m_config.PackageVersion = BuildPipelineConfig.GetDefaultPackageVersion();
-                            RefreshDefaultAndroidPlayerPath();
-                        }
-                    }
-
-                    DrawAssetBundleOutputPath();
+                    m_config.PackageVersion = BuildPipelineConfig.GetDefaultPackageVersion();
+                    RefreshDefaultAndroidPlayerPath();
                 }
             }
 
-            EditorGUILayout.EndFoldoutHeaderGroup();
-            EditorGUILayout.Space(3f);
+            DrawAssetBundleOutputPath();
         }
 
         private void DrawDGameSettings()
         {
-            m_showDGameSettings = EditorGUILayout.BeginFoldoutHeaderGroup(m_showDGameSettings,
-                new GUIContent("DGame 构建链路", EditorGUIUtility.IconContent("Settings").image));
-
-            if (m_showDGameSettings)
+            UpdateSettings updateSettings = Settings.UpdateSettings;
+            string[] packageNames = GetCollectorPackageNames(m_config.PackageName);
+            int packageIndex = Mathf.Max(0, Array.IndexOf(packageNames, m_config.PackageName));
+            packageIndex = EditorGUILayout.Popup("资源包名", packageIndex, packageNames);
+            m_config.PackageName = packageNames[packageIndex];
+            if (AssetBundleCollectorSettingData.Setting?.Packages?.Exists(p => p.PackageName == m_config.PackageName) != true)
             {
-                using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+                DGameEditorGUI.Note($"YooAsset 收集器中没有资源包「{m_config.PackageName}」。", MessageType.Warning);
+            }
+            m_config.EncryptionType = (EncryptionType)EditorGUILayout.EnumPopup("资源加密",
+                m_config.EncryptionType);
+            m_config.ForceGenerateAtlas = EditorGUILayout.Toggle("强制生成图集",
+                m_config.ForceGenerateAtlas);
+            m_config.ReplaceAssetPathWithAddress = EditorGUILayout.Toggle("路径替换为 Address",
+                m_config.ReplaceAssetPathWithAddress);
+
+            EditorGUILayout.Space(3f);
+            m_config.BuildHotFixDll = EditorGUILayout.ToggleLeft(
+                new GUIContent("构建 AB 前编译并复制热更 DLL",
+                    "调用 DGame.BuildDllCommand.BuildAndCopyDlls，目标平台切换后执行。"),
+                m_config.BuildHotFixDll);
+
+            m_config.CopyToBuildAddress = EditorGUILayout.ToggleLeft(
+                new GUIContent("构建 AB 后同步 StreamingAssets 到 BuildAddress",
+                    "仅影响当前窗口构建，不读取 UpdateSettings 的自动同步开关。"),
+                m_config.CopyToBuildAddress);
+
+            if (m_config.CopyToBuildAddress)
+            {
+                using (new EditorGUILayout.HorizontalScope())
                 {
-                    UpdateSettings updateSettings = Settings.UpdateSettings;
-                    string[] packageNames = GetCollectorPackageNames(m_config.PackageName);
-                    int packageIndex = Mathf.Max(0, Array.IndexOf(packageNames, m_config.PackageName));
-                    packageIndex = EditorGUILayout.Popup("资源包名", packageIndex, packageNames);
-                    m_config.PackageName = packageNames[packageIndex];
-                    m_config.EncryptionType = (EncryptionType)EditorGUILayout.EnumPopup("资源加密",
-                        m_config.EncryptionType);
-                    m_config.ForceGenerateAtlas = EditorGUILayout.Toggle("强制生成图集",
-                        m_config.ForceGenerateAtlas);
-                    m_config.ReplaceAssetPathWithAddress = EditorGUILayout.Toggle("路径替换为 Address",
-                        m_config.ReplaceAssetPathWithAddress);
-
-                    EditorGUILayout.Space(3f);
-                    m_config.BuildHotFixDll = EditorGUILayout.ToggleLeft(
-                        new GUIContent("构建 AB 前编译并复制热更 DLL",
-                            "调用 DGame.BuildDllCommand.BuildAndCopyDlls，目标平台切换后执行。"),
-                        m_config.BuildHotFixDll);
-
-                    m_config.CopyToBuildAddress = EditorGUILayout.ToggleLeft(
-                        new GUIContent("构建 AB 后同步 StreamingAssets 到 BuildAddress",
-                            "仅影响当前窗口构建，不读取 UpdateSettings 的自动同步开关。"),
-                        m_config.CopyToBuildAddress);
-
-                    if (m_config.CopyToBuildAddress)
+                    m_config.BuildAddress = EditorGUILayout.TextField("BuildAddress",
+                        m_config.BuildAddress);
+                    if (GUILayout.Button("浏览", DGameEditorGUI.CompactButton,
+                            GUILayout.Width(52f)))
                     {
-                        using (new EditorGUILayout.HorizontalScope())
+                        string selectedPath = EditorUtility.OpenFolderPanel("选择 BuildAddress",
+                            GetAbsoluteBuildAddress(m_config.BuildAddress), string.Empty);
+                        if (!string.IsNullOrEmpty(selectedPath))
                         {
-                            m_config.BuildAddress = EditorGUILayout.TextField("BuildAddress",
-                                m_config.BuildAddress);
-                            if (GUILayout.Button("浏览", GUILayout.Width(52f)))
-                            {
-                                string selectedPath = EditorUtility.OpenFolderPanel("选择 BuildAddress",
-                                    GetAbsoluteBuildAddress(m_config.BuildAddress), string.Empty);
-                                if (!string.IsNullOrEmpty(selectedPath))
-                                {
-                                    m_config.BuildAddress = selectedPath.Replace('\\', '/');
-                                }
-                            }
-                        }
-                    }
-
-                    m_config.OpenOutputDirectory = EditorGUILayout.ToggleLeft("构建成功后打开输出目录",
-                        m_config.OpenOutputDirectory);
-
-                    EditorGUILayout.HelpBox(
-                        "以上参数属于 BuildPipelineWindow 独立配置；UpdateSettings 与 GameEntry 只用于生成默认值。",
-                        MessageType.Info);
-
-                    EditorGUILayout.Space(3f);
-                    using (new EditorGUILayout.HorizontalScope())
-                    {
-                        if (GUILayout.Button("读取项目默认", GUILayout.Height(24f)))
-                        {
-                            ApplyDGameProjectDefaults();
-                        }
-
-                        using (new EditorGUI.DisabledScope(updateSettings == null))
-                        {
-                            if (GUILayout.Button("定位 UpdateSettings", GUILayout.Height(24f)))
-                            {
-                                Selection.activeObject = updateSettings;
-                                EditorGUIUtility.PingObject(updateSettings);
-                            }
-                        }
-
-                        if (GUILayout.Button("打开客户端导表目录", GUILayout.Height(24f)))
-                        {
-                            OpenClientConfigGeneratorDirectory();
+                            m_config.BuildAddress = selectedPath.Replace('\\', '/');
                         }
                     }
                 }
             }
 
-            EditorGUILayout.EndFoldoutHeaderGroup();
+            m_config.OpenOutputDirectory = EditorGUILayout.ToggleLeft("构建成功后打开输出目录",
+                m_config.OpenOutputDirectory);
+
+            DGameEditorGUI.Note("窗口独立保存构建参数。读取项目默认值不会修改 UpdateSettings 或 GameEntry。");
+
             EditorGUILayout.Space(3f);
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                if (GUILayout.Button("读取项目默认", DGameEditorGUI.Button))
+                {
+                    ApplyDGameProjectDefaults();
+                }
+
+                using (new EditorGUI.DisabledScope(updateSettings == null))
+                {
+                    if (GUILayout.Button("定位 UpdateSettings", DGameEditorGUI.Button))
+                    {
+                        Selection.activeObject = updateSettings;
+                        EditorGUIUtility.PingObject(updateSettings);
+                    }
+                }
+
+                if (GUILayout.Button("打开客户端导表目录", DGameEditorGUI.Button))
+                {
+                    OpenClientConfigGeneratorDirectory();
+                }
+            }
         }
 
         private void DrawAdvancedSettings()
         {
-            m_showAdvancedSettings = EditorGUILayout.BeginFoldoutHeaderGroup(m_showAdvancedSettings,
-                new GUIContent("YooAsset 高级设置", EditorGUIUtility.IconContent("ToolHandleGlobal").image));
-
-            if (m_showAdvancedSettings)
-            {
-                using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
-                {
-                    m_config.VerifyBuildingResult = EditorGUILayout.ToggleLeft("验证构建结果",
-                        m_config.VerifyBuildingResult);
-                    m_config.EnableSharePackRule = EditorGUILayout.ToggleLeft("启用共享资源打包",
-                        m_config.EnableSharePackRule);
-                    m_config.UseAssetDependencyDB = EditorGUILayout.ToggleLeft("使用资源依赖数据库",
-                        m_config.UseAssetDependencyDB);
-                    m_config.ClearBuildCacheFiles = EditorGUILayout.ToggleLeft("清理构建缓存（禁用增量构建）",
-                        m_config.ClearBuildCacheFiles);
-                    m_config.BuildinFileCopyOption = (EBuildinFileCopyOption)EditorGUILayout.EnumPopup(
-                        "内置文件复制方式", m_config.BuildinFileCopyOption);
-                    m_config.FileNameStyle = (EFileNameStyle)EditorGUILayout.EnumPopup("文件名风格",
-                        m_config.FileNameStyle);
-                }
-            }
-
-            EditorGUILayout.EndFoldoutHeaderGroup();
-            EditorGUILayout.Space(3f);
+            m_config.VerifyBuildingResult = EditorGUILayout.ToggleLeft("验证构建结果",
+                m_config.VerifyBuildingResult);
+            m_config.EnableSharePackRule = EditorGUILayout.ToggleLeft("启用共享资源打包",
+                m_config.EnableSharePackRule);
+            m_config.UseAssetDependencyDB = EditorGUILayout.ToggleLeft("使用资源依赖数据库",
+                m_config.UseAssetDependencyDB);
+            m_config.ClearBuildCacheFiles = EditorGUILayout.ToggleLeft("清理构建缓存（禁用增量构建）",
+                m_config.ClearBuildCacheFiles);
+            m_config.BuildinFileCopyOption = (EBuildinFileCopyOption)EditorGUILayout.EnumPopup(
+                "内置文件复制方式", m_config.BuildinFileCopyOption);
+            m_config.FileNameStyle = (EFileNameStyle)EditorGUILayout.EnumPopup("文件名风格",
+                m_config.FileNameStyle);
         }
 
         private void DrawMinimalPackageSettings()
         {
-            m_showMinimalPackageSettings = EditorGUILayout.BeginFoldoutHeaderGroup(m_showMinimalPackageSettings,
-                new GUIContent("最小包设置", EditorGUIUtility.IconContent("Package Manager").image));
+            m_config.MinimalPackage = EditorGUILayout.ToggleLeft(
+                new GUIContent("启用最小包模式",
+                    "构建后删除 StreamingAssets 中未保留的 .bundle 文件，完整远端资源仍保留在 AB 输出目录。"),
+                m_config.MinimalPackage);
 
-            if (m_showMinimalPackageSettings)
+            if (m_config.MinimalPackage)
             {
-                using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
-                {
-                    m_config.MinimalPackage = EditorGUILayout.ToggleLeft(
-                        new GUIContent("启用最小包模式",
-                            "构建后删除 StreamingAssets 中未保留的 .bundle 文件，完整远端资源仍保留在 AB 输出目录。"),
-                        m_config.MinimalPackage);
+                m_config.RetainTags = EditorGUILayout.TextField(
+                    new GUIContent("保留 Tag（逗号分隔）", "匹配任一 Tag 的 Bundle 会保留在首包中。"),
+                    m_config.RetainTags);
 
-                    if (m_config.MinimalPackage)
-                    {
-                        m_config.RetainTags = EditorGUILayout.TextField(
-                            new GUIContent("保留 Tag（逗号分隔）", "匹配任一 Tag 的 Bundle 会保留在首包中。"),
-                            m_config.RetainTags);
-
-                        string tagInfo = string.IsNullOrWhiteSpace(m_config.RetainTags)
-                            ? "所有 .bundle 文件将被删除（仅保留清单）"
-                            : $"保留带 [{m_config.RetainTags}] Tag 的 bundle，其余删除";
-                        EditorGUILayout.HelpBox(
-                            $"最小包模式：删除 StreamingAssets 中所有 .bundle 文件，仅保留清单文件（.bytes/.hash/.version）。\n" +
-                            $"当前: {tagInfo}\n\n" +
-                            "适用于 HostPlayMode 在线下载资源的场景，可大幅减小首包体积。",
-                            MessageType.Info);
-                    }
-                }
+                bool hasTags = !string.IsNullOrWhiteSpace(m_config.RetainTags?.Replace(",", "").Replace("，", ""));
+                DGameEditorGUI.Note(hasTags
+                    ? "构建后会删除本包 StreamingAssets 中未命中任何保留 Tag 的 .bundle 文件。"
+                    : "未指定保留 Tag。构建后会删除本包 StreamingAssets 中全部 .bundle 文件，保留清单。",
+                    MessageType.Warning);
             }
-
-            EditorGUILayout.EndFoldoutHeaderGroup();
-            EditorGUILayout.Space(3f);
         }
 
         private void DrawPlayerSettings()
         {
-            m_showPlayerSettings = EditorGUILayout.BeginFoldoutHeaderGroup(m_showPlayerSettings,
-                new GUIContent("Player 设置", EditorGUIUtility.IconContent("UnityLogo").image));
-
-            if (m_showPlayerSettings)
+            using (new EditorGUILayout.HorizontalScope())
             {
-                using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+                m_config.PlayerOutputPath = EditorGUILayout.TextField("Player 输出路径",
+                    m_config.PlayerOutputPath);
+
+                if (GUILayout.Button("浏览", DGameEditorGUI.CompactButton,
+                        GUILayout.Width(52f)))
                 {
-                    EditorGUILayout.LabelField(
-                        $"Player 与 AssetBundle 使用同一目标平台：{m_config.BuildTarget}",
-                        EditorStyles.wordWrappedLabel);
-
-                    using (new EditorGUILayout.HorizontalScope())
+                    string selectedPath = SelectPlayerOutputPath();
+                    if (!string.IsNullOrEmpty(selectedPath))
                     {
-                        m_config.PlayerOutputPath = EditorGUILayout.TextField("Player 输出路径",
-                            m_config.PlayerOutputPath);
-
-                        if (GUILayout.Button("浏览", GUILayout.Width(52f)))
-                        {
-                            string selectedPath = SelectPlayerOutputPath();
-                            if (!string.IsNullOrEmpty(selectedPath))
-                            {
-                                m_config.PlayerOutputPath = MakeProjectRelativePath(selectedPath);
-                            }
-                        }
-
-                        if (GUILayout.Button("默认", GUILayout.Width(52f)))
-                        {
-                            m_config.PlayerOutputPath = BuildPipelineConfig.GetDefaultPlayerOutputPath(
-                                m_config.BuildTarget, m_config.PackageVersion);
-                        }
+                        m_config.PlayerOutputPath = MakeProjectRelativePath(selectedPath);
                     }
+                }
 
-                    EditorGUILayout.HelpBox("Player 使用 Build Settings 中配置的场景；构建前会自动切换到所选平台。",
-                        MessageType.Info);
+                if (GUILayout.Button("默认", DGameEditorGUI.CompactButton,
+                        GUILayout.Width(52f)))
+                {
+                    m_config.PlayerOutputPath = BuildPipelineConfig.GetDefaultPlayerOutputPath(
+                        m_config.BuildTarget, m_config.PackageVersion);
                 }
             }
-
-            EditorGUILayout.EndFoldoutHeaderGroup();
-            EditorGUILayout.Space(3f);
         }
 
         private void DrawActionButtons()
         {
-            EditorGUILayout.LabelField(string.Empty, GUI.skin.horizontalSlider);
+            using var panel = DGameEditorGUI.Panel("执行构建", PLATFORM_NAMES[GetPlatformIndex(m_config.BuildTarget)]);
+            DGameEditorGUI.KeyValue("资源包版本", $"{m_config.PackageName} / {m_config.PackageVersion}");
+            if (string.IsNullOrWhiteSpace(m_config.PackageVersion) || string.IsNullOrWhiteSpace(m_config.AssetBundleOutputRoot))
+            {
+                DGameEditorGUI.Note("基础设置中的资源版本号和 AB 输出目录都需要填写。", MessageType.Error);
+            }
+            if (m_config.CopyToBuildAddress && string.IsNullOrWhiteSpace(m_config.BuildAddress))
+            {
+                DGameEditorGUI.Note("已启用内置资源同步，请在构建链路中填写 BuildAddress。", MessageType.Error);
+            }
+            if (string.IsNullOrWhiteSpace(m_config.PlayerOutputPath))
+            {
+                DGameEditorGUI.Note("Player 输出路径为空。", MessageType.Error);
+            }
 
             bool canBuild = !m_isBuilding && !EditorApplication.isCompiling
                                              && !EditorApplication.isPlayingOrWillChangePlaymode;
@@ -418,73 +372,85 @@ namespace DGame
             {
                 using (new EditorGUILayout.HorizontalScope())
                 {
-                    if (GUILayout.Button("仅编译热更 DLL", GUILayout.Height(32f)))
+                    if (GUILayout.Button("仅编译热更 DLL", DGameEditorGUI.Button, GUILayout.Height(30f)))
                     {
                         QueueBuild("热更 DLL", () => ReleaseTools.BuildHotFixDll(m_config.BuildTarget));
                     }
 
-                    if (GUILayout.Button("构建 AssetBundle", GUILayout.Height(32f)))
+                    if (GUILayout.Button("构建 AssetBundle", DGameEditorGUI.Button, GUILayout.Height(30f)))
                     {
                         QueueBuild("AssetBundle", () => ReleaseTools.BuildAssetBundles(m_config));
                     }
 
-                    if (GUILayout.Button("仅构建 Player", GUILayout.Height(32f)))
+                    if (GUILayout.Button("仅构建 Player", DGameEditorGUI.Button, GUILayout.Height(30f)))
                     {
                         QueueBuild("Player", () => ReleaseTools.BuildPlayer(m_config));
                     }
                 }
 
-                Color oldColor = GUI.backgroundColor;
-                GUI.backgroundColor = new Color(0.35f, 0.7f, 1f);
                 string fullBuildLabel = m_config.BuildHotFixDll
                     ? "一键构建（DLL + AssetBundle + Player）"
                     : "一键构建（AssetBundle + Player）";
-                if (GUILayout.Button(fullBuildLabel, GUILayout.Height(38f)))
+                if (GUILayout.Button(fullBuildLabel, DGameEditorGUI.PrimaryButton, GUILayout.Height(34f)))
                 {
                     QueueBuild("完整构建", () => ReleaseTools.BuildAll(m_config));
                 }
-
-                GUI.backgroundColor = oldColor;
             }
 
             if (!canBuild)
             {
-                EditorGUILayout.HelpBox("Unity 正在编译、运行或已有构建任务执行中。", MessageType.Info);
+                DGameEditorGUI.Note(m_isBuilding ? "已有构建任务正在执行。" : EditorApplication.isCompiling
+                    ? "请等待脚本编译完成。" : "请退出播放模式后再构建。");
             }
         }
 
         private void DrawBuildLog()
         {
-            m_showBuildLog = EditorGUILayout.BeginFoldoutHeaderGroup(m_showBuildLog,
-                $"构建日志 ({m_buildLogs.Count})");
-
-            if (m_showBuildLog)
+            string search = DGameEditorGUI.Search(m_logSearch, "搜索日志、路径或 [ERR]");
+            if (search != m_logSearch)
             {
-                using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+                m_logSearch = search;
+                m_logScrollPosition = Vector2.zero;
+            }
+
+            var visibleLogs = string.IsNullOrEmpty(m_logSearch)
+                ? m_buildLogs
+                : m_buildLogs.FindAll(line => line.Contains(m_logSearch, StringComparison.OrdinalIgnoreCase));
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                GUILayout.Label($"显示 {visibleLogs.Count} / {m_buildLogs.Count}", DGameEditorGUI.MutedLabel,
+                    GUILayout.Height(26f), GUILayout.ExpandWidth(true));
+                using (new EditorGUI.DisabledScope(visibleLogs.Count == 0))
                 {
-                    using (new EditorGUILayout.HorizontalScope())
+                    if (GUILayout.Button("复制显示内容", DGameEditorGUI.Button, GUILayout.Width(106f)))
                     {
-                        GUILayout.FlexibleSpace();
-                        if (GUILayout.Button("清空", GUILayout.Width(60f)))
-                        {
-                            m_buildLogs.Clear();
-                        }
+                        EditorGUIUtility.systemCopyBuffer = string.Join(Environment.NewLine, visibleLogs);
                     }
+                }
 
-                    m_logScrollPosition = EditorGUILayout.BeginScrollView(m_logScrollPosition,
-                        GUILayout.Height(160f));
-                    for (int i = 0; i < m_buildLogs.Count; i++)
-                    {
-                        EditorGUILayout.SelectableLabel(m_buildLogs[i], EditorStyles.miniLabel,
-                            GUILayout.Height(EditorGUIUtility.singleLineHeight));
-                    }
-
-                    EditorGUILayout.EndScrollView();
+                if (GUILayout.Button("清空", DGameEditorGUI.Button, GUILayout.Width(60f)))
+                {
+                    m_buildLogs.Clear();
                 }
             }
 
-            EditorGUILayout.EndFoldoutHeaderGroup();
-            GUILayout.Space(8f);
+            if (m_buildLogs.Count == 0 || visibleLogs.Count == 0)
+            {
+                DGameEditorGUI.Note(m_buildLogs.Count == 0 ? "暂无构建日志。" : "没有匹配的日志。");
+                return;
+            }
+
+            using var scroll = new EditorGUILayout.ScrollViewScope(m_logScrollPosition, GUILayout.Height(180f));
+            m_logScrollPosition = scroll.scrollPosition;
+            var style = new GUIStyle(EditorStyles.wordWrappedLabel) { richText = false, fixedHeight = 0f };
+            foreach (string line in visibleLogs)
+            {
+                style.normal.textColor = line.Contains("[ERR]") || line.Contains("[ASSERT]") ? DGameEditorGUI.Error
+                    : line.Contains("[WARN]") ? DGameEditorGUI.Warning : DGameEditorGUI.Text;
+                Rect rect = GUILayoutUtility.GetRect(new GUIContent(line), style,
+                    GUILayout.MinWidth(1f), GUILayout.ExpandWidth(true));
+                EditorGUI.SelectableLabel(rect, line, style);
+            }
         }
 
         private void QueueBuild(string buildName, Func<bool> buildAction)
@@ -592,7 +558,8 @@ namespace DGame
             {
                 m_config.AssetBundleOutputRoot = EditorGUILayout.TextField("AB 输出目录",
                     m_config.AssetBundleOutputRoot);
-                if (GUILayout.Button("浏览", GUILayout.Width(52f)))
+                if (GUILayout.Button("浏览", DGameEditorGUI.CompactButton,
+                        GUILayout.Width(52f)))
                 {
                     string absolutePath = GetAbsoluteProjectPath(m_config.AssetBundleOutputRoot);
                     string selectedPath = EditorUtility.OpenFolderPanel("选择 AssetBundle 输出目录", absolutePath, string.Empty);
@@ -602,7 +569,8 @@ namespace DGame
                     }
                 }
 
-                if (GUILayout.Button("默认", GUILayout.Width(52f)))
+                if (GUILayout.Button("默认", DGameEditorGUI.CompactButton,
+                        GUILayout.Width(52f)))
                 {
                     m_config.AssetBundleOutputRoot = BuildPipelineConfig.GetDefaultAssetBundleOutputRoot(
                         m_config.BuildTarget);

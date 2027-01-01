@@ -128,13 +128,14 @@ namespace DGame
         void PreLoadPutInAudioPool(List<string> list);
 
         /// <summary>
-        /// 将部分AudioClip从对象池移出。
+        /// 取消指定预载并移除缓存。仍在使用的句柄由最后一个播放声道释放。
         /// </summary>
         /// <param name="list">AudioClip的AssetPath集合。</param>
         void RemoveClipFromAudioPool(List<string> list);
 
         /// <summary>
-        /// 清空AudioClip对象池
+        /// 取消全部预载并清空缓存，不打断播放或暂停的声道。
+        /// 清池前提交的播放仍可加载、排队和续播，但不会重新写入缓存。
         /// </summary>
         void ClearSoundPool();
     }

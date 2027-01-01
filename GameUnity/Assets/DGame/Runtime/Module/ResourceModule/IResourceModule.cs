@@ -2,7 +2,9 @@ using System;
 using System.Threading;
 using Cysharp.Threading.Tasks;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 using YooAsset;
+using SceneHandle = YooAsset.SceneHandle;
 
 namespace DGame
 {
@@ -121,8 +123,14 @@ namespace DGame
         void UnloadUnusedAssets();
 
         /// <summary>
-        /// 强制回收所有资源
+        /// 立即发起 Unity 未使用资源清理，不依赖下一帧的驱动更新。
         /// </summary>
+        AsyncOperation UnloadUnusedUnityAssets();
+
+        /// <summary>默认包清单切换或强制卸载时，通知使用方归还缓存的资源。</summary>
+        event Action DefaultPackageInvalidated;
+
+        /// <summary>强制回收所有资源。完成前加载入口不交付资源或句柄。</summary>
         void ForceUnloadAllAssets();
 
         /// <summary>
@@ -176,6 +184,11 @@ namespace DGame
         #endregion
 
         #region LoadAssetAsync
+
+        /// <summary>
+        /// 异步预载默认包 WEBGL_PRELOAD 资源，保留至换版或模块销毁。返回 false 时应重试，不能开始同步读表。
+        /// </summary>
+        UniTask<bool> PreloadWebGLAssetsAsync(Action<string> onLoaded = null);
 
         /// <summary>
         /// 异步加载资源
@@ -321,6 +334,17 @@ namespace DGame
         /// <returns>资源操作句柄</returns>
         AssetHandle LoadAssetAsyncHandle(string location, Type assetType, string packageName = "");
 
+        /// <summary>
+        /// 异步加载指定类型的子资源，由调用方释放句柄。
+        /// </summary>
+        SubAssetsHandle LoadSubAssetsAsyncHandle<T>(string location, string packageName = "") where T : UnityEngine.Object;
+
+        /// <summary>
+        /// 异步加载场景，由场景模块管理激活和卸载。
+        /// </summary>
+        SceneHandle LoadSceneAsyncHandle(string location, LoadSceneMode sceneMode = LoadSceneMode.Single,
+            bool suspendLoad = false, uint priority = 100, string packageName = "");
+
         #endregion
 
         /// <summary>
@@ -371,12 +395,13 @@ namespace DGame
             string customPackageName = "");
 
         /// <summary>
-        /// 异步请求更新资源清单文件
+        /// 安装或更新清单。同版本保留缓存和在途请求，换版前先安全清理旧包。
         /// </summary>
         /// <param name="packageVersion">更新的包裹版本</param>
         /// <param name="timeout">超时时间（默认值：60秒）</param>
         /// <param name="customPackageName">指定资源包的名称。不传使用默认资源包</param>
-        UpdatePackageManifestOperation UpdatePackageManifestAsync(string packageVersion, int timeout = 60,
+        /// <returns>已完成的清单操作，需检查 Status。包不可用、仍有引用、操作冲突或旧包清理失败时返回 null。</returns>
+        UniTask<UpdatePackageManifestOperation> UpdatePackageManifestAsync(string packageVersion, int timeout = 60,
             string customPackageName = "");
 
         /// <summary>

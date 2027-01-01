@@ -1,5 +1,4 @@
 using System;
-using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
@@ -31,22 +30,75 @@ namespace DGame
         private readonly HashSet<string> _brotherAssetIsAdd = new HashSet<string>();
         private readonly HashSet<string> _parentAssetIsAdd = new HashSet<string>();
         private readonly HashSet<string> _updatedAssetSet = new HashSet<string>();
-        private Dictionary<string, ListInfo> _artInfo = new Dictionary<string, ListInfo>();
-        private bool _initializedGUIStyle;
+        private readonly Dictionary<string, ListInfo> _artInfo = new Dictionary<string, ListInfo>();
         private bool _isDepend;
-        private GUIStyle _toolbarButtonGUIStyle;
-        private GUIStyle _toolbarGUIStyle;
+        private string m_searchText = string.Empty;
+        private int m_assetCount;
+        private int m_issueCount;
         public AssetTreeView mAssetTreeView;
 
-        private void OnEnable() => _isDepend = PlayerPrefs.GetInt(IS_DEPEND_PREF_KEY, 0) == 1;
+        private void OnEnable()
+        {
+            _isDepend = PlayerPrefs.GetInt(IS_DEPEND_PREF_KEY, 0) == 1;
+            minSize = new Vector2(420f, 300f);
+        }
 
         private void OnGUI()
         {
-            UpdateDragAssets();
-            InitGUIStyleIfNeeded();
-            DrawOptionBar();
-            UpdateAssetTree();
-            mAssetTreeView?.OnGUI(new Rect(0, _toolbarGUIStyle.fixedHeight, position.width, position.height - _toolbarGUIStyle.fixedHeight));
+            using (DGameEditorGUI.Page())
+            {
+                UpdateDragAssets();
+                UpdateAssetTree();
+                bool hasIssues = mAssetTreeView != null && needUpdateState && m_issueCount > 0;
+                var status = mAssetTreeView == null ? "等待选择" : hasIssues ? $"{m_issueCount} 项缓存异常" : $"{selectedAssetGuid.Count} 个起点";
+                DGameEditorGUI.Header("查找资产引用", status, hasIssues ? MessageType.Warning : MessageType.None, "Search Icon");
+                DrawOptionBar();
+                if (mAssetTreeView == null)
+                {
+                    DGameEditorGUI.Note("拖入资源或文件夹，或在 Project 中选中后按 F10。");
+                    return;
+                }
+
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    m_searchText = DGameEditorGUI.Search(m_searchText, "按资源名称或路径搜索");
+                    if (mAssetTreeView.searchString != m_searchText)
+                        mAssetTreeView.searchString = m_searchText;
+
+                    using (new EditorGUI.DisabledScope(!string.IsNullOrEmpty(m_searchText)))
+                    {
+                        if (GUILayout.Button("展开", DGameEditorGUI.Button, GUILayout.Width(54f)))
+                            mAssetTreeView.ExpandAll();
+                        if (GUILayout.Button("折叠", DGameEditorGUI.Button, GUILayout.Width(54f)))
+                            mAssetTreeView.CollapseAll();
+                    }
+                }
+
+                int rows = mAssetTreeView.GetRows().Count;
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    var scope = string.IsNullOrEmpty(m_searchText) ? "可见" : "匹配";
+                    var summary = $"{scope} {rows} 行";
+                    if (needUpdateState)
+                        summary += $"    全树去重 {m_assetCount} 项";
+                    if (hasIssues)
+                        summary += $"    {selectedAssetGuid.Count} 个起点";
+                    GUILayout.Label(summary, DGameEditorGUI.MutedLabel, GUILayout.ExpandWidth(false));
+                    if (position.width >= 550f)
+                    {
+                        GUILayout.FlexibleSpace();
+                        GUILayout.Label("双击定位 · 右键复制路径或 GUID", DGameEditorGUI.MutedLabel, GUILayout.ExpandWidth(false));
+                    }
+                }
+
+                var rect = GUILayoutUtility.GetRect(0f, 0f, GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true));
+                mAssetTreeView.OnGUI(rect);
+                if (rows == 0 && !string.IsNullOrEmpty(m_searchText))
+                {
+                    rect.yMin += mAssetTreeView.multiColumnHeader.height + 12f;
+                    GUI.Label(rect, "没有匹配的资源。", EditorStyles.centeredGreyMiniLabel);
+                }
+            }
         }
 
         [MenuItem("DGame Tools/性能分析工具/查找资产引用 _F10", false, 100)]
@@ -55,7 +107,7 @@ namespace DGame
             InitDataIfNeeded();
             OpenWindow();
             ResourceReferenceInfo window = GetWindow<ResourceReferenceInfo>();
-            window.UpdateSelectedAssets();
+            window.UpdateSelectedAssets(Selection.objects);
         }
 
         private static void OpenWindow()
@@ -78,95 +130,76 @@ namespace DGame
             }
         }
 
-        private void InitGUIStyleIfNeeded()
+        private void UpdateSelectedAssets(Object[] objects)
         {
-            if (!_initializedGUIStyle)
-            {
-                _toolbarButtonGUIStyle = new GUIStyle("ToolbarButton");
-                _toolbarGUIStyle = new GUIStyle("Toolbar");
-                _initializedGUIStyle = true;
-            }
-        }
-
-        private void UpdateSelectedAssets()
-        {
-            _artInfo = new Dictionary<string, ListInfo>();
-            selectedAssetGuid.Clear();
-            foreach (Object obj in Selection.objects)
+            var selection = new List<string>();
+            foreach (Object obj in objects)
             {
                 string path = AssetDatabase.GetAssetPath(obj);
+                if (string.IsNullOrEmpty(path))
+                    continue;
+
                 if (Directory.Exists(path))
                 {
                     string[] folder = { path };
                     string[] guids = AssetDatabase.FindAssets(null, folder);
                     foreach (string guid in guids)
                     {
-                        if (!selectedAssetGuid.Contains(guid) && !Directory.Exists(AssetDatabase.GUIDToAssetPath(guid)))
-                            selectedAssetGuid.Add(guid);
+                        if (!selection.Contains(guid) && !Directory.Exists(AssetDatabase.GUIDToAssetPath(guid)))
+                            selection.Add(guid);
                     }
                 }
                 else
                 {
                     string guid = AssetDatabase.AssetPathToGUID(path);
-                    selectedAssetGuid.Add(guid);
+                    if (!string.IsNullOrEmpty(guid))
+                        selection.Add(guid);
                 }
             }
 
+            if (selection.Count == 0)
+            {
+                ShowNotification(new GUIContent("请在 Project 中选择资源或文件夹"));
+                return;
+            }
+            selectedAssetGuid = selection;
+            m_searchText = string.Empty;
             needUpdateAssetTree = true;
+            Repaint();
         }
 
         private void UpdateDragAssets()
         {
-            if (mouseOverWindow)
-            {
-                Object[] tempObj = DragAreaGetObject.GetObjects();
-                if (tempObj != null)
-                {
-                    InitDataIfNeeded();
-                    selectedAssetGuid.Clear();
-                    foreach (Object obj in tempObj)
-                    {
-                        string path = AssetDatabase.GetAssetPath(obj);
-                        if (Directory.Exists(path))
-                        {
-                            string[] folder = { path };
-                            string[] guids = AssetDatabase.FindAssets(null, folder);
-                            foreach (string guid in guids)
-                            {
-                                if (!selectedAssetGuid.Contains(guid) && !Directory.Exists(AssetDatabase.GUIDToAssetPath(guid)))
-                                    selectedAssetGuid.Add(guid);
-                            }
-                        }
-                        else
-                        {
-                            string guid = AssetDatabase.AssetPathToGUID(path);
-                            selectedAssetGuid.Add(guid);
-                        }
-                    }
+            if (mouseOverWindow != this || Event.current.type is not (EventType.DragUpdated or EventType.DragPerform))
+                return;
 
-                    needUpdateAssetTree = true;
-                }
+            var previousColor = GUI.contentColor;
+            Object[] objects = DragAreaGetObject.GetObjects();
+            GUI.contentColor = previousColor;
+            if (objects != null)
+            {
+                InitDataIfNeeded();
+                UpdateSelectedAssets(objects);
             }
         }
 
         private void UpdateAssetTree()
         {
-            if (needUpdateAssetTree && selectedAssetGuid.Count != 0)
+            if (needUpdateAssetTree && selectedAssetGuid.Count == 0)
+            {
+                mAssetTreeView = null;
+                needUpdateAssetTree = false;
+                return;
+            }
+
+            if (needUpdateAssetTree)
             {
                 AssetViewItem root = SelectedAssetGuidToRootItem(selectedAssetGuid);
-                if (mAssetTreeView == null)
+                if (mAssetTreeView == null || mAssetTreeView.multiColumnHeader.state.columns.Length != (_isDepend ? 3 : 4))
                 {
-                    if (_treeViewState == null)
-                        _treeViewState = new TreeViewState();
-                    MultiColumnHeaderState headerState = AssetTreeView.CreateDefaultMultiColumnHeaderState(position.width, _isDepend);
-                    ClickColumn multiColumnHeader = new ClickColumn(headerState);
-                    mAssetTreeView = new AssetTreeView(_treeViewState, multiColumnHeader);
-                }
-                else
-                {
-                    MultiColumnHeaderState headerState = AssetTreeView.CreateDefaultMultiColumnHeaderState(position.width, _isDepend);
-                    ClickColumn multiColumnHeader = new ClickColumn(headerState);
-                    mAssetTreeView.multiColumnHeader = multiColumnHeader;
+                    _treeViewState ??= new TreeViewState();
+                    var headerState = AssetTreeView.CreateDefaultMultiColumnHeaderState(position.width, _isDepend);
+                    mAssetTreeView = new AssetTreeView(_treeViewState, new ClickColumn(headerState));
                 }
 
                 mAssetTreeView.assetRoot = root;
@@ -210,23 +243,31 @@ namespace DGame
 
         public void DrawOptionBar()
         {
-            EditorGUILayout.BeginHorizontal(_toolbarGUIStyle);
-            if (GUILayout.Button("点击更新本地缓存", _toolbarButtonGUIStyle))
+            var nextMode = DGameEditorGUI.Tabs(_isDepend ? 1 : 0, "引用来源", "依赖资源") == 1;
+            if (nextMode != _isDepend)
             {
-                Data.CollectDependenciesInfo();
-                needUpdateAssetTree = true;
-                GUIUtility.ExitGUI();
+                _isDepend = nextMode;
+                OnModelSelect();
             }
 
-            bool preIsDepend = _isDepend;
-            _isDepend = GUILayout.Toggle(_isDepend, _isDepend ? "依赖模式" : "引用模式", _toolbarButtonGUIStyle, GUILayout.Width(100));
-            if (preIsDepend != _isDepend)
-                OnModelSelect();
-            if (GUILayout.Button("展开", _toolbarButtonGUIStyle))
-                mAssetTreeView?.ExpandAll();
-            if (GUILayout.Button("折叠", _toolbarButtonGUIStyle))
-                mAssetTreeView?.CollapseAll();
-            EditorGUILayout.EndHorizontal();
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                using (new EditorGUI.DisabledScope(Selection.activeObject == null))
+                {
+                    if (GUILayout.Button("分析当前选择  F10", DGameEditorGUI.PrimaryButton))
+                    {
+                        FindRef();
+                        GUIUtility.ExitGUI();
+                    }
+                }
+
+                if (GUILayout.Button("更新本地缓存", DGameEditorGUI.Button))
+                {
+                    Data.CollectDependenciesInfo();
+                    needUpdateAssetTree = true;
+                    GUIUtility.ExitGUI();
+                }
+            }
         }
 
         private void OnModelSelect()
@@ -242,6 +283,7 @@ namespace DGame
             _parentAssetIsAdd.Clear();
             _brotherAssetIsAdd.Clear();
             _artInfo.Clear();
+            m_issueCount = 0;
             int elementCount = 0;
             AssetViewItem root = new AssetViewItem { id = elementCount, depth = -1, displayName = "Root", data = null };
             const int depth = 0;
@@ -251,6 +293,7 @@ namespace DGame
                 root.AddChild(rs);
             }
 
+            m_assetCount = _updatedAssetSet.Count;
             _updatedAssetSet.Clear();
             return root;
         }
@@ -263,6 +306,8 @@ namespace DGame
             {
                 Data.UpdateAssetState(guid);
                 _updatedAssetSet.Add(guid);
+                if (Data.assetDict[guid].state != ReferenceFinderData.AssetState.Normal)
+                    m_issueCount++;
             }
 
             ++elementCount;

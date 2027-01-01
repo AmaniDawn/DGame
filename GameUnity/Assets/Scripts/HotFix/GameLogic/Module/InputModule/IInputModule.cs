@@ -1,5 +1,3 @@
-#if ENABLE_INPUT_SYSTEM
-
 using System;
 using System.Collections.Generic;
 
@@ -7,6 +5,14 @@ namespace GameLogic
 {
     public interface IInputModule
     {
+        /// <summary>本帧是否按下键盘、鼠标按钮或触屏。查询不会消费输入或启用玩法动作。</summary>
+        bool WasAnyPressedThisFrame();
+
+        bool WasEscapePressedThisFrame();
+
+        bool WasF1PressedThisFrame();
+
+#if ENABLE_INPUT_SYSTEM
         /// <summary>
         /// 添加输入处理器实例
         /// </summary>
@@ -123,7 +129,6 @@ namespace GameLogic
         /// 重置所有绑定覆盖
         /// </summary>
         void ResetAllBindingOverrides();
+#endif
     }
 }
-
-#endif

@@ -53,6 +53,13 @@ namespace DGame
 
         #region GetModule
 
+        // 注销回调时只查找现有实例。手动注册以接口为键，自动创建以实现类型为键。
+        internal static T GetLoadedModule<T, TModule>() where T : class where TModule : Module, T
+        {
+            if (m_moduleMaps.TryGetValue(typeof(T), out var registered)) return registered as T;
+            return m_moduleMaps.TryGetValue(typeof(TModule), out var module) ? module as T : null;
+        }
+
         public static T GetModule<T>() where T : class
         {
             Type type = typeof(T);

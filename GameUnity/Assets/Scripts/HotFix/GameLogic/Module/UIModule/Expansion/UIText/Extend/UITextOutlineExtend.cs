@@ -13,6 +13,7 @@ namespace GameLogic
     {
         private static readonly Dictionary<string, MaterialCacheEntry> s_materialCache = new Dictionary<string, MaterialCacheEntry>();
         private static Material s_baseMaterial;
+        private static DGame.IResourceModule s_materialOwner;
 
         private class MaterialCacheEntry
         {
@@ -29,9 +30,13 @@ namespace GameLogic
 
         public static Material GetOrCreateMaterial(string shaderName, Texture fontTexture)
         {
+            if (s_materialOwner != null && s_baseMaterial == null)
+            {
+                ClearCache();
+            }
             string cacheKey = GetCacheKey(shaderName, fontTexture);
 
-            if (s_materialCache.TryGetValue(cacheKey, out var entry))
+            if (s_materialCache.TryGetValue(cacheKey, out var entry) && entry.Material != null)
             {
                 entry.ReferenceCount++;
                 return entry.Material;
@@ -42,7 +47,13 @@ namespace GameLogic
             {
                 try
                 {
-                    s_baseMaterial = GameModule.ResourceModule.LoadAsset<Material>(UITextMaterialAddress);
+                    var resources = GameModule.ResourceModule;
+                    s_baseMaterial = resources.LoadAsset<Material>(UITextMaterialAddress);
+                    if (s_baseMaterial != null)
+                    {
+                        s_materialOwner = resources;
+                        resources.DefaultPackageInvalidated += ClearCache;
+                    }
                 }
                 catch (System.Exception e)
                 {
@@ -74,10 +85,15 @@ namespace GameLogic
         }
 
         public static void ReleaseMaterial(string shaderName, Texture fontTexture)
+            => ReleaseMaterial(shaderName, fontTexture, null);
+
+        internal static void ReleaseMaterial(string shaderName, Texture fontTexture, Material expected)
         {
             string cacheKey = GetCacheKey(shaderName, fontTexture);
 
-            if (s_materialCache.TryGetValue(cacheKey, out var entry))
+            // 旧组件可能在同键的新材质创建后才销毁，不能扣减新版本的引用。
+            if (s_materialCache.TryGetValue(cacheKey, out var entry) &&
+                (ReferenceEquals(expected, null) || ReferenceEquals(entry.Material, expected)))
             {
                 entry.ReferenceCount--;
                 if (entry.ReferenceCount <= 0)
@@ -101,6 +117,13 @@ namespace GameLogic
                 }
             }
             s_materialCache.Clear();
+            if (s_materialOwner != null)
+            {
+                s_materialOwner.DefaultPackageInvalidated -= ClearCache;
+                s_materialOwner.UnloadAsset(s_baseMaterial);
+                s_materialOwner = null;
+                s_baseMaterial = null;
+            }
         }
 
         private static string GetCacheKey(string shaderName, Texture fontTexture)
@@ -110,7 +133,7 @@ namespace GameLogic
                 return shaderName;
             }
 
-#if UNITY_6000_1_OR_NEWER
+#if UNITY_6000_2_OR_NEWER
             return $"{shaderName}_{fontTexture.GetEntityId()}";
 #else
             return $"{shaderName}_{fontTexture.GetInstanceID()}";
@@ -136,6 +159,7 @@ namespace GameLogic
         private const string OutLineShaderName = "UIText";
         private bool m_initParams;
         private Texture m_cachedFontTexture;
+        private Material m_cachedOutlineMaterial;
         private bool m_materialFromCache;
 
         public bool UseTextOutline
@@ -432,6 +456,7 @@ namespace GameLogic
                 {
                     m_text.material = cachedMaterial;
                     m_cachedFontTexture = fontTexture;
+                    m_cachedOutlineMaterial = cachedMaterial;
                     m_materialFromCache = true;
                 }
             }
@@ -461,6 +486,7 @@ namespace GameLogic
                     {
                         m_text.material = cachedMaterial;
                         m_cachedFontTexture = fontTexture;
+                        m_cachedOutlineMaterial = cachedMaterial;
                         m_materialFromCache = true;
                     }
                 }
@@ -472,7 +498,8 @@ namespace GameLogic
         {
             if (m_materialFromCache)
             {
-                OutlineMaterialCache.ReleaseMaterial(OutLineShaderName, m_cachedFontTexture);
+                OutlineMaterialCache.ReleaseMaterial(OutLineShaderName, m_cachedFontTexture, m_cachedOutlineMaterial);
+                m_cachedOutlineMaterial = null;
                 m_materialFromCache = false;
                 m_cachedFontTexture = null;
             }

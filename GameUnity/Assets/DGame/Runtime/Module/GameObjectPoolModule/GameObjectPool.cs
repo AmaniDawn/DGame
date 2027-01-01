@@ -210,10 +210,20 @@ namespace DGame
             {
                 SceneManager.MoveGameObjectToScene(go, SceneManager.GetActiveScene());
             }
-            go.transform.SetLocalPositionAndRotation(position, rotation);
+            SetLocalPose(go.transform, position, rotation);
             go.SetActive(true);
             m_spawnedNodeDict[go] = m_spawnedPool.AddLast(go);
             return go;
+        }
+
+        private static void SetLocalPose(Transform target, Vector3 position, Quaternion rotation)
+        {
+#if UNITY_2022_2_OR_NEWER
+            target.SetLocalPositionAndRotation(position, rotation);
+#else
+            target.localPosition = position;
+            target.localRotation = rotation;
+#endif
         }
 
         /// <summary>
@@ -245,7 +255,7 @@ namespace DGame
             {
                 go.SetActive(false);
                 go.transform.SetParent(m_parent.transform, false);
-                go.transform.SetLocalPositionAndRotation(Vector3.zero, Quaternion.identity);
+                SetLocalPose(go.transform, Vector3.zero, Quaternion.identity);
                 m_goPool.Enqueue(go);
             }
             else
@@ -287,7 +297,7 @@ namespace DGame
         {
             if (SpawnedCount <= 0)
             {
-                m_lastRecycleTime = Time.realtimeSinceStartup;
+                m_lastRecycleTime = GameTime.RealtimeSinceStartup;
             }
         }
 
@@ -314,7 +324,7 @@ namespace DGame
 
             if (m_lastRecycleTime > 0 && SpawnedCount <= 0)
             {
-                return Time.realtimeSinceStartup - m_lastRecycleTime > m_autoDestroyTime;
+                return GameTime.RealtimeSinceStartup - m_lastRecycleTime > m_autoDestroyTime;
             }
             return false;
         }
@@ -333,7 +343,7 @@ namespace DGame
             info.MaxCapacity = m_maxCapacity;
             info.AutoDestroyTime = m_autoDestroyTime;
             info.IdleTime = m_lastRecycleTime > 0f && SpawnedCount <= 0
-                ? Time.realtimeSinceStartup - m_lastRecycleTime
+                ? GameTime.RealtimeSinceStartup - m_lastRecycleTime
                 : 0f;
             info.DontDestroy = DontDestroy;
             info.MarkedForDestroy = MarkedForDestroy;

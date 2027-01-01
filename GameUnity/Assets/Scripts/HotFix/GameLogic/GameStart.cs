@@ -23,14 +23,20 @@ using Obfuz;
 public partial class GameStart
 {
     private static List<Assembly> m_hotfixAssembly;
+    private static IMonoDriver s_driver;
+    private static IResourceModule s_resources;
 
     public static void Entrance(object[] objects)
     {
         m_hotfixAssembly = (List<Assembly>)objects[0];
         GameEventLauncher.Init();
+        UnbindLifecycle();
+        s_resources = GameModule.ResourceModule;
+        s_resources.DefaultPackageInvalidated += ConfigSystem.Instance.Reload;
+        s_driver = GameModule.MonoDriver;
+        s_driver.AddDestroyListener(OnDestroy);
         // HybridCLR 不支持的特性
         // RuntimeInitializeOnLoadMethodCollector.ExecuteMethods();
-        DGame.Utility.UnityUtil.AddDestroyListener(OnDestroy);
         DLogger.Warning("======= 看到此条日志代表你成功运行了热更新代码 =======");
         DLogger.Warning("======= Entrance GameStart =======");
         DLogger.Warning("======= 开始游戏 =======");
@@ -41,56 +47,8 @@ public partial class GameStart
     private static void InitLanguageSettings()
     {
         ILocalizationModule localizationModule = GameModule.LocalizationModule;
-        DGameLocalizationHelper localizationHelper = new DGameLocalizationHelper();
-        localizationModule.SetLocalizationHelper(localizationHelper);
-
-        if (GameModule.ResourceModule.PlayMode == EPlayMode.EditorSimulateMode)
-        {
-            // 设置编辑器资源模式使用的语言
-            localizationModule.SetLanguage(LocalAreaType.CN);
-            return;
-        }
-
-        LocalAreaType language = localizationModule.CurrentLanguage;
-        if (DGame.Utility.PlayerPrefsUtil.HasSetting(Constant.Settings.LANGUAGE))
-        {
-            try
-            {
-                int languageIndex = DGame.Utility.PlayerPrefsUtil.GetInt(Constant.Settings.LANGUAGE);
-                language = (LocalAreaType)languageIndex;
-                // string languageString = DGame.Utility.PlayerPrefsUtil.GetString(Constant.Settings.LANGUAGE);
-                // language = (DGame.Language)System.Enum.Parse(typeof(DGame.Language), languageString);
-                // System.Enum.TryParse(languageString, out language);
-                CheckLanguageIsSupport(ref language);
-            }
-            catch(System.Exception exception)
-            {
-                DLogger.Error("Init language error, reason {0}", exception.ToString());
-            }
-        }
-        else
-        {
-            language = localizationModule.SystemLanguage;
-            CheckLanguageIsSupport(ref language);
-        }
-
-        localizationModule.SetLanguage(language);
-        DGame.Utility.PlayerPrefsUtil.SetInt(Constant.Settings.LANGUAGE, (int)language);
-        // DGame.Utility.PlayerPrefsUtil.SetString(Constant.Settings.LANGUAGE, language.ToString());
-        // DGame.Utility.PlayerPrefsUtil.Save();
-        DLogger.Info("Init language settings complete, current language is '{0}'.", language.ToString());
-    }
-
-    private static bool CheckLanguageIsSupport(ref LocalAreaType language)
-    {
-        if (language >= LocalAreaType.MAX)
-        {
-            // 若是暂不支持的语言，则使用英语
-            language = LocalAreaType.EN;
-            return false;
-        }
-
-        return true;
+        localizationModule.SetLocalizationHelper(new DGameLocalizationHelper());
+        localizationModule.InitializeLanguage(s_resources.PlayMode == EPlayMode.EditorSimulateMode);
     }
 
     private static void StartGame()
@@ -107,10 +65,21 @@ public partial class GameStart
         }
     }
 
+    private static void UnbindLifecycle()
+    {
+        s_driver?.RemoveDestroyListener(OnDestroy);
+        s_driver = null;
+        if (s_resources != null)
+        {
+            s_resources.DefaultPackageInvalidated -= ConfigSystem.Instance.Reload;
+            s_resources = null;
+        }
+    }
+
     private static void OnDestroy()
     {
+        UnbindLifecycle();
         SingletonSystem.Destroy();
-        UIImageEffect.ClearCache();
         GameModule.Destroy();
         DLogger.Warning("====== Destroy GameStart =======");
     }

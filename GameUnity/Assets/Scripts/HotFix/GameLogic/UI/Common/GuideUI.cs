@@ -1,9 +1,6 @@
 using DGame;
 using GameProto;
 using UnityEngine;
-#if ENABLE_INPUT_SYSTEM
-using UnityEngine.InputSystem;
-#endif
 
 namespace GameLogic
 {
@@ -95,7 +92,7 @@ namespace GameLogic
                 return;
             }
 
-            if (m_waitWeakGuideInput && IsGuideTimeReady() && HasWeakGuideInput())
+            if (m_waitWeakGuideInput && IsGuideTimeReady() && GameModule.Input.WasAnyPressedThisFrame())
             {
                 m_pendingWeakGuideComplete = true;
             }
@@ -346,7 +343,7 @@ namespace GameLogic
         {
             if (m_guideElapsedTime < m_guideMinTime)
             {
-                m_guideElapsedTime = Mathf.Min(m_guideElapsedTime + Time.deltaTime, m_guideMinTime);
+                m_guideElapsedTime = Mathf.Min(m_guideElapsedTime + GameTime.DeltaTime, m_guideMinTime);
             }
 
             if (IsGuideTimeReady())
@@ -734,7 +731,7 @@ namespace GameLogic
 
             if (m_waitLoopArrow)
             {
-                m_arrowLoopDelayTimer += Time.deltaTime;
+                m_arrowLoopDelayTimer += GameTime.DeltaTime;
                 if (m_arrowLoopDelayTimer < m_arrowLoopDelayTime)
                 {
                     return;
@@ -746,7 +743,7 @@ namespace GameLogic
                 m_rectArrow.anchoredPosition = m_arrowStartPos;
             }
 
-            m_arrowMoveTimer += Time.deltaTime;
+            m_arrowMoveTimer += GameTime.DeltaTime;
             var progress = Mathf.Clamp01(m_arrowMoveTimer / ARROW_MOVE_TIME);
             m_rectArrow.anchoredPosition = Vector2.Lerp(m_arrowStartPos, m_arrowTargetPos, progress);
 
@@ -814,59 +811,6 @@ namespace GameLogic
         }
 
         private static Vector2 ToVector2(Pos pos) => new Vector2(pos.X, pos.Y);
-
-        private static bool HasWeakGuideInput()
-        {
-#if ENABLE_INPUT_SYSTEM
-            if (Keyboard.current != null && Keyboard.current.anyKey.wasPressedThisFrame)
-            {
-                return true;
-            }
-
-            if (Mouse.current != null &&
-                (Mouse.current.leftButton.wasPressedThisFrame ||
-                 Mouse.current.rightButton.wasPressedThisFrame ||
-                 Mouse.current.middleButton.wasPressedThisFrame))
-            {
-                return true;
-            }
-
-            if (Touchscreen.current != null)
-            {
-                foreach (var touchControl in Touchscreen.current.touches)
-                {
-                    if (touchControl.press.wasPressedThisFrame)
-                    {
-                        return true;
-                    }
-                }
-            }
-#else
-            if (Input.GetMouseButtonDown(0) ||
-                Input.GetMouseButtonDown(1) ||
-                Input.GetMouseButtonDown(2))
-            {
-                return true;
-            }
-
-            if (Input.touchCount > 0)
-            {
-                for (int i = 0; i < Input.touchCount; i++)
-                {
-                    if (Input.GetTouch(i).phase == UnityEngine.TouchPhase.Began)
-                    {
-                        return true;
-                    }
-                }
-            }
-
-            if (Input.anyKeyDown)
-            {
-                return true;
-            }
-#endif
-            return false;
-        }
 
         #endregion
 
