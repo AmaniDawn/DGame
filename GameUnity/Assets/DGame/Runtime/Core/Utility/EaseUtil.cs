@@ -38,7 +38,7 @@ namespace DGame
                             return canvasGroup;
                         }
 
-                        elapsedTime += ignoreTimeScale ? Time.unscaledDeltaTime : Time.deltaTime;
+                        elapsedTime += ignoreTimeScale ? GameTime.UnscaledDeltaTime : GameTime.DeltaTime;
                         float progress = Mathf.Clamp01(elapsedTime / duration);
                         float easedProgress = Evaluate(easeType, progress);
                         canvasGroup.alpha = Mathf.Lerp(startAlpha, targetAlpha, easedProgress);
@@ -88,7 +88,7 @@ namespace DGame
                             return slider;
                         }
 
-                        elapsedTime += ignoreTimeScale ? Time.unscaledDeltaTime : Time.deltaTime;
+                        elapsedTime += ignoreTimeScale ? GameTime.UnscaledDeltaTime : GameTime.DeltaTime;
                         float progress = Mathf.Clamp01(elapsedTime / duration);
                         float easedProgress = Evaluate(easeType, progress);
                         slider.value = Mathf.Lerp(startValue, targetValue, easedProgress);
@@ -138,7 +138,7 @@ namespace DGame
                             return image;
                         }
 
-                        elapsedTime += ignoreTimeScale ? Time.unscaledDeltaTime : Time.deltaTime;
+                        elapsedTime += ignoreTimeScale ? GameTime.UnscaledDeltaTime : GameTime.DeltaTime;
                         float progress = Mathf.Clamp01(elapsedTime / duration);
                         float easedProgress = Evaluate(easeType, progress);
                         image.fillAmount = Mathf.Lerp(startValue, targetValue, easedProgress);
@@ -188,7 +188,7 @@ namespace DGame
                             return scrollbar;
                         }
 
-                        elapsedTime += ignoreTimeScale ? Time.unscaledDeltaTime : Time.deltaTime;
+                        elapsedTime += ignoreTimeScale ? GameTime.UnscaledDeltaTime : GameTime.DeltaTime;
                         float progress = Mathf.Clamp01(elapsedTime / duration);
                         float easedProgress = Evaluate(easeType, progress);
                         scrollbar.value = Mathf.Lerp(startValue, targetValue, easedProgress);
@@ -233,7 +233,7 @@ namespace DGame
                             return;
                         }
 
-                        elapsedTime += ignoreTimeScale ? Time.unscaledDeltaTime : Time.deltaTime;
+                        elapsedTime += ignoreTimeScale ? GameTime.UnscaledDeltaTime : GameTime.DeltaTime;
                         float progress = Mathf.Clamp01(elapsedTime / duration);
                         float easedProgress = Evaluate(easeType, progress);
                         var curValue = Mathf.Lerp(startValue, to, easedProgress);

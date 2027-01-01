@@ -70,7 +70,7 @@ DGame 保留了上游的模块化和热更思路。评估差异时，可以拿�
 | 计时器 | `GameModule.GameTimerModule` | Runtime | [限次循环与显式销毁](Books/3-7-实用模块与美术资产管线.md#pools) |
 | 实例池 | `GameModule.GameObjectPool` | Runtime | [预热、借出、归还与丢弃](Books/3-7-实用模块与美术资产管线.md#pools) |
 | 敏感词 | `GameModule.SensitiveWordModule` | Runtime | [词库检查与替换](Books/3-7-实用模块与美术资产管线.md) |
-| 输入 | `GameModule.Input` | GameLogic | [输入组件、上下文与改键](Books/3-7-实用模块与美术资产管线.md#services)；需 `ENABLE_INPUT_SYSTEM` |
+| 输入 | `GameModule.Input` | GameLogic | 按键查询兼容新旧输入，[玩法组件、上下文与改键](Books/3-7-实用模块与美术资产管线.md#services)需 `ENABLE_INPUT_SYSTEM` |
 | 本地化 | `GameModule.LocalizationModule` | GameLogic | [语言选择和通知](Books/3-4-多语言与本地化工具链.md#language) |
 | UI | `GameModule.UIModule` | GameLogic | [窗口栈、Widget 与控制器](Books/3-3-UI框架与工业化工作流.md#windows) |
 | 红点 | `GameModule.RedDotModule` | GameLogic | [叶子更新、父节点聚合与绑定](Books/3-5-红点系统与源生成.md#runtime) |

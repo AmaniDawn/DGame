@@ -33,7 +33,11 @@ public static void Entrance(object[] objects)
 {
     m_hotfixAssembly = (List<Assembly>)objects[0];
     GameEventLauncher.Init();
-    DGame.Utility.UnityUtil.AddDestroyListener(OnDestroy);
+    UnbindLifecycle();
+    s_resources = GameModule.ResourceModule;
+    s_resources.DefaultPackageInvalidated += ConfigSystem.Instance.Reload;
+    s_driver = GameModule.MonoDriver;
+    s_driver.AddDestroyListener(OnDestroy);
     InitLanguageSettings();
     StartGame();
 }

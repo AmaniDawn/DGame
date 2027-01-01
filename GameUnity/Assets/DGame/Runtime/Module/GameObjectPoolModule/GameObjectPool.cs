@@ -287,7 +287,7 @@ namespace DGame
         {
             if (SpawnedCount <= 0)
             {
-                m_lastRecycleTime = Time.realtimeSinceStartup;
+                m_lastRecycleTime = GameTime.RealtimeSinceStartup;
             }
         }
 
@@ -314,7 +314,7 @@ namespace DGame
 
             if (m_lastRecycleTime > 0 && SpawnedCount <= 0)
             {
-                return Time.realtimeSinceStartup - m_lastRecycleTime > m_autoDestroyTime;
+                return GameTime.RealtimeSinceStartup - m_lastRecycleTime > m_autoDestroyTime;
             }
             return false;
         }
@@ -333,7 +333,7 @@ namespace DGame
             info.MaxCapacity = m_maxCapacity;
             info.AutoDestroyTime = m_autoDestroyTime;
             info.IdleTime = m_lastRecycleTime > 0f && SpawnedCount <= 0
-                ? Time.realtimeSinceStartup - m_lastRecycleTime
+                ? GameTime.RealtimeSinceStartup - m_lastRecycleTime
                 : 0f;
             info.DontDestroy = DontDestroy;
             info.MarkedForDestroy = MarkedForDestroy;

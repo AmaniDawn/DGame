@@ -16,7 +16,7 @@ GameModule.ResourceModule      // IResourceModule
 GameModule.AudioModule         // IAudioModule
 GameModule.SceneModule         // ISceneModule
 GameModule.GameTimerModule     // IGameTimerModule
-GameModule.Input               // GameLogic.IInputModule，ENABLE_INPUT_SYSTEM 下可用
+GameModule.Input               // GameLogic.IInputModule，按键查询适配新旧输入
 GameModule.LocalizationModule  // ILocalizationModule
 GameModule.GameObjectPool      // IGameObjectPoolModule
 GameModule.UIModule            // UIModule.Instance
@@ -30,6 +30,19 @@ GameModule.Destroy()           // 清空缓存，仅退出/热更销毁时调用
 ---
 
 ## 使用模式
+
+### 时间与帧驱动
+
+模块轮询优先使用传入的 `elapseSeconds`、`realElapseSeconds`。其他主线程代码通过 `GameTime` 读取当前阶段的缓存。Unity 更新时钟后采样一次，每个物理步单独采样，步末恢复渲染帧时间。`FrameCount` 为 `int`，同一帧的物理步共用帧号。`RealtimeSinceStartup` 始终直读。首次采样前也直接读取，无需手动调用 `StartFrame`。
+
+更改 PlayerLoop 时基于 `PlayerLoop.GetCurrentPlayerLoop()` 保留 GameTime 和 UniTask 的节点。时序验证运行 `RuntimeEntryTests`，测量读取和采样成本时显式运行 `CompareGameTimeReads`。引擎时间写入和原始诊断保留 Unity API。
+
+`GameModule.MonoDriver` 的 Update、FixedUpdate 和 LateUpdate 监听同步注册，可在同帧移除。驱动退出时按注册顺序派发一次销毁通知，单个监听异常会记录错误并继续清理。
+
+### 输入和偏好
+
+- 弱引导、关闭窗口和 GM 快捷键分别用 `GameModule.Input.WasAnyPressedThisFrame()`、`WasEscapePressedThisFrame()` 和 `WasF1PressedThisFrame()`。同帧可重复查询，不启用玩法动作。Both 优先新输入。玩法组件、轴和改键仍要求 `ENABLE_INPUT_SYSTEM`。
+- 本地偏好使用 `DGame.Utility.PlayerPrefsUtil`。SetInt、SetFloat 和 SetString 默认保存，批量写入可传 `save: false` 后统一 `Save()`。
 
 ### GameTimerModule 计时器
 
@@ -102,11 +115,10 @@ GameModule.AudioModule.VoiceVolume = 1.0f;
 ### LocalizationModule 本地化
 
 ```csharp
-GameModule.LocalizationModule.SetLocalizationHelper(new DGameLocalizationHelper());
-GameModule.LocalizationModule.SetLanguage(LocalAreaType.CN);
+GameModule.LocalizationModule.SetLanguage(LocalAreaType.EN);
 ```
 
-语言变化通过 `ILocalization_Event.OnLanguageChanged` 通知 UI。
+`GameStart` 安装辅助器后调用 `InitializeLanguage`。模拟启动固定中文，其他模式优先恢复偏好。切换语言时先尝试保存，写入失败仍通过 `ILocalization_Event.OnLanguageChanged` 通知 UI。再次传入当前语言只补存未成功的偏好，不重复发事件。`SetLanguage` 仅在语言变化时返回 true。
 
 ### SensitiveWordModule 敏感词
 

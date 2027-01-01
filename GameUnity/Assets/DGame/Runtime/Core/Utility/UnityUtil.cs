@@ -3,7 +3,6 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Text.RegularExpressions;
 using UnityEngine.Internal;
-using Cysharp.Threading.Tasks;
 using UnityEngine;
 using UnityEngine.Events;
 using UnityEngine.EventSystems;
@@ -17,7 +16,8 @@ namespace DGame
     {
         public static class UnityUtil
         {
-            private static IMonoDriver m_monoDriver;
+            private static IMonoDriver LoadedDriver => ModuleSystem.GetLoadedModule<IMonoDriver, MonoDriver>();
+            private static IMonoDriver Driver => LoadedDriver ?? ModuleSystem.GetModule<IMonoDriver>();
 
             #region 控制协程Coroutine
 
@@ -105,8 +105,7 @@ namespace DGame
                     return null;
                 }
 
-                _MakeEntity();
-                return m_monoDriver.StartCoroutine(methodName);
+                return Driver.StartCoroutine(methodName);
             }
 
             public static Coroutine StartCoroutine(IEnumerator routine)
@@ -116,8 +115,7 @@ namespace DGame
                     return null;
                 }
 
-                _MakeEntity();
-                return m_monoDriver.StartCoroutine(routine);
+                return Driver.StartCoroutine(routine);
             }
 
             public static Coroutine StartCoroutine(string methodName, [DefaultValue("null")] object value)
@@ -127,8 +125,7 @@ namespace DGame
                     return null;
                 }
 
-                _MakeEntity();
-                return m_monoDriver.StartCoroutine(methodName, value);
+                return Driver.StartCoroutine(methodName, value);
             }
 
             public static void StopCoroutine(string methodName)
@@ -138,8 +135,7 @@ namespace DGame
                     return;
                 }
 
-                _MakeEntity();
-                m_monoDriver.StopCoroutine(methodName);
+                LoadedDriver?.StopCoroutine(methodName);
             }
 
             public static void StopCoroutine(IEnumerator routine)
@@ -149,8 +145,7 @@ namespace DGame
                     return;
                 }
 
-                _MakeEntity();
-                m_monoDriver.StopCoroutine(routine);
+                LoadedDriver?.StopCoroutine(routine);
             }
 
             public static void StopCoroutine(Coroutine routine)
@@ -160,15 +155,13 @@ namespace DGame
                     return;
                 }
 
-                _MakeEntity();
-                m_monoDriver.StopCoroutine(routine);
+                LoadedDriver?.StopCoroutine(routine);
                 routine = null;
             }
 
             public static void StopAllCoroutines()
             {
-                _MakeEntity();
-                m_monoDriver.StopAllCoroutines();
+                LoadedDriver?.StopAllCoroutines();
             }
 
             #endregion
@@ -181,14 +174,7 @@ namespace DGame
             /// <param name="fun"></param>
             public static void AddUpdateListener(Action fun)
             {
-                _MakeEntity();
-                AddUpdateListenerImp(fun).Forget();
-            }
-
-            private static async UniTaskVoid AddUpdateListenerImp(Action fun)
-            {
-                await UniTask.Yield( /*PlayerLoopTiming.LastPreUpdate*/);
-                m_monoDriver.AddUpdateListener(fun);
+                Driver.AddUpdateListener(fun);
             }
 
             /// <summary>
@@ -197,14 +183,7 @@ namespace DGame
             /// <param name="fun"></param>
             public static void AddFixedUpdateListener(Action fun)
             {
-                _MakeEntity();
-                AddFixedUpdateListenerImp(fun).Forget();
-            }
-
-            private static async UniTaskVoid AddFixedUpdateListenerImp(Action fun)
-            {
-                await UniTask.Yield(PlayerLoopTiming.LastEarlyUpdate);
-                m_monoDriver.AddFixedUpdateListener(fun);
+                Driver.AddFixedUpdateListener(fun);
             }
 
             /// <summary>
@@ -213,14 +192,7 @@ namespace DGame
             /// <param name="fun"></param>
             public static void AddLateUpdateListener(Action fun)
             {
-                _MakeEntity();
-                AddLateUpdateListenerImp(fun).Forget();
-            }
-
-            private static async UniTaskVoid AddLateUpdateListenerImp(Action fun)
-            {
-                await UniTask.Yield( /*PlayerLoopTiming.LastPreLateUpdate*/);
-                m_monoDriver.AddLateUpdateListener(fun);
+                Driver.AddLateUpdateListener(fun);
             }
 
             /// <summary>
@@ -229,8 +201,7 @@ namespace DGame
             /// <param name="fun"></param>
             public static void RemoveUpdateListener(Action fun)
             {
-                _MakeEntity();
-                m_monoDriver.RemoveUpdateListener(fun);
+                LoadedDriver?.RemoveUpdateListener(fun);
             }
 
             /// <summary>
@@ -239,8 +210,7 @@ namespace DGame
             /// <param name="fun"></param>
             public static void RemoveFixedUpdateListener(Action fun)
             {
-                _MakeEntity();
-                m_monoDriver.RemoveFixedUpdateListener(fun);
+                LoadedDriver?.RemoveFixedUpdateListener(fun);
             }
 
             /// <summary>
@@ -249,8 +219,7 @@ namespace DGame
             /// <param name="fun"></param>
             public static void RemoveLateUpdateListener(Action fun)
             {
-                _MakeEntity();
-                m_monoDriver.RemoveLateUpdateListener(fun);
+                LoadedDriver?.RemoveLateUpdateListener(fun);
             }
 
             #endregion
@@ -263,8 +232,7 @@ namespace DGame
             /// <param name="fun"></param>
             public static void AddDestroyListener(Action fun)
             {
-                _MakeEntity();
-                m_monoDriver.AddDestroyListener(fun);
+                Driver.AddDestroyListener(fun);
             }
 
             /// <summary>
@@ -273,8 +241,7 @@ namespace DGame
             /// <param name="fun"></param>
             public static void RemoveDestroyListener(Action fun)
             {
-                _MakeEntity();
-                m_monoDriver.RemoveDestroyListener(fun);
+                LoadedDriver?.RemoveDestroyListener(fun);
             }
 
             /// <summary>
@@ -283,8 +250,7 @@ namespace DGame
             /// <param name="fun"></param>
             public static void AddOnDrawGizmosListener(Action fun)
             {
-                _MakeEntity();
-                m_monoDriver.AddOnDrawGizmosListener(fun);
+                Driver.AddOnDrawGizmosListener(fun);
             }
 
             /// <summary>
@@ -293,8 +259,7 @@ namespace DGame
             /// <param name="fun"></param>
             public static void RemoveOnDrawGizmosListener(Action fun)
             {
-                _MakeEntity();
-                m_monoDriver.RemoveOnDrawGizmosListener(fun);
+                LoadedDriver?.RemoveOnDrawGizmosListener(fun);
             }
 
             /// <summary>
@@ -303,8 +268,7 @@ namespace DGame
             /// <param name="fun"></param>
             public static void AddOnApplicationPauseListener(Action<bool> fun)
             {
-                _MakeEntity();
-                m_monoDriver.AddOnApplicationPauseListener(fun);
+                Driver.AddOnApplicationPauseListener(fun);
             }
 
             /// <summary>
@@ -313,21 +277,10 @@ namespace DGame
             /// <param name="fun"></param>
             public static void RemoveOnApplicationPauseListener(Action<bool> fun)
             {
-                _MakeEntity();
-                m_monoDriver.RemoveOnApplicationPauseListener(fun);
+                LoadedDriver?.RemoveOnApplicationPauseListener(fun);
             }
 
             #endregion
-
-            private static void _MakeEntity()
-            {
-                if (m_monoDriver != null)
-                {
-                    return;
-                }
-
-                m_monoDriver = ModuleSystem.GetModule<IMonoDriver>();
-            }
 
             #region FindObjectOfType
 

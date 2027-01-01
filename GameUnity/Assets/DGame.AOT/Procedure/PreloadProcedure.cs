@@ -160,7 +160,7 @@ namespace Procedure
             float time = 0f;
             while (time < duration)
             {
-                time += Time.deltaTime;
+                time += GameTime.DeltaTime;
                 var result = Mathf.Lerp(0, value, time / duration);
                 m_progress = result;
                 await UniTask.Yield();

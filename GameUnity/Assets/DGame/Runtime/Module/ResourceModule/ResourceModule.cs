@@ -937,7 +937,7 @@ namespace DGame
                 return;
             }
 
-            float start = Time.time;
+            float start = GameTime.Time;
             UnityEngine.Object asset = null;
             var status = LoadResourceStatus.NotReady;
             string error = null;
@@ -976,7 +976,7 @@ namespace DGame
                 }
                 return;
             }
-            callbacks.LoadAssetSuccessCallback(location, asset, Time.time - start, userData);
+            callbacks.LoadAssetSuccessCallback(location, asset, GameTime.Time - start, userData);
         }
 
         public async UniTaskVoid LoadAssetAsync<T>(string location, Action<T> callback, string packageName = "")

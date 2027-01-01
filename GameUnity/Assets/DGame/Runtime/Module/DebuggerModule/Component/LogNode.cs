@@ -23,7 +23,7 @@ namespace DGame
             {
                 LogNode logNode = MemoryObject.Spawn<LogNode>();
                 logNode.m_logTime = DateTime.Now;
-                logNode.m_logFrameCount = Time.frameCount;
+                logNode.m_logFrameCount = GameTime.FrameCount;
                 logNode.m_logType = logType;
                 logNode.m_logMessage = logMessage;
                 logNode.m_stackTrace = stackTrace;
@@ -58,7 +58,7 @@ namespace DGame
             {
                 var node = MemoryObject.Spawn<PrintLogNode>();
                 node.m_logTime = DateTime.Now;
-                node.m_logFrameCount = Time.frameCount;
+                node.m_logFrameCount = GameTime.FrameCount;
                 node.m_logType = logType;
                 node.m_logMessage = logMessage;
                 node.m_stackTrace = stackTrace;

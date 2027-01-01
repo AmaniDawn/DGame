@@ -522,7 +522,7 @@ namespace GameLogic
                 return;
 
             float frameInterval = 1f / m_emojiFPS;
-            m_emojiTimer += Time.unscaledDeltaTime; // 使用 unscaledDeltaTime，不受时间缩放影响
+            m_emojiTimer += GameTime.UnscaledDeltaTime; // 使用 unscaledDeltaTime，不受时间缩放影响
 
             if (m_emojiTimer >= frameInterval)
             {

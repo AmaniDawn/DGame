@@ -269,7 +269,7 @@ namespace DGame
         private void Update()
         {
             (m_resourceModule as ResourceModule)?.PruneExternalHandles();
-            float delta = Time.unscaledDeltaTime;
+            float delta = GameTime.UnscaledDeltaTime;
             m_lastUnloadUnusedAssetsOperationElapsedSeconds += delta;
             m_referenceCheckElapsed += delta;
             if (m_asyncOperation != null)

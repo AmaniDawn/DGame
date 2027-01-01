@@ -78,15 +78,13 @@ namespace GameLogic
         public static IGameTimerModule GameTimerModule => m_gameTimerModule == null
             ? m_gameTimerModule = GetModule<IGameTimerModule>() : m_gameTimerModule;
 
-#if ENABLE_INPUT_SYSTEM
         private static GameLogic.IInputModule m_input;
 
         /// <summary>
-        /// 新输入模块
+        /// 输入模块
         /// </summary>
         public static GameLogic.IInputModule Input => m_input == null
             ? m_input = GetModule<GameLogic.IInputModule>() : m_input;
-#endif
 
         private static ILocalizationModule m_localizationModule;
 
@@ -149,9 +147,7 @@ namespace GameLogic
             m_sensitiveWordModule = null;
             m_uiModule = null;
             m_redDotModule = null;
-#if ENABLE_INPUT_SYSTEM
             m_input = null;
-#endif
         }
     }
 }

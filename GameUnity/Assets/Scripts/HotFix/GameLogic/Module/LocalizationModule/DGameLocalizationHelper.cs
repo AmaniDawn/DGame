@@ -1,5 +1,4 @@
-﻿using DGame;
-using GameProto;
+﻿using GameProto;
 
 namespace GameLogic
 {
@@ -9,30 +8,17 @@ namespace GameLogic
 
         public LocalAreaType SystemLanguage => LocalizationUtil.SystemLanguage;
 
-        public bool ContainsLanguage(LocalAreaType language) => (int)language < (int)LocalAreaType.MAX;
+        public bool ContainsLanguage(LocalAreaType language) => ContainsLanguage((int)language);
 
-        public bool ContainsLanguage(int language) => language < (int)LocalAreaType.MAX;
+        public bool ContainsLanguage(int language) => language >= 0 && language < (int)LocalAreaType.MAX;
 
         public bool SetLanguage(LocalAreaType language)
         {
-            if (ContainsLanguage(language) && language != CurrentLanguage)
-            {
-                CurrentLanguage = language;
-                GameEvent.Get<ILocalization>().OnLanguageChanged((int)language);
-                return true;
-            }
-            return false;
+            if (!ContainsLanguage(language) || language == CurrentLanguage) return false;
+            CurrentLanguage = language;
+            return true;
         }
 
-        public bool SetLanguage(int language)
-        {
-            if (ContainsLanguage(language) && language != (int)CurrentLanguage)
-            {
-                CurrentLanguage = (LocalAreaType)language;
-                GameEvent.Get<ILocalization>().OnLanguageChanged(language);
-                return true;
-            }
-            return false;
-        }
+        public bool SetLanguage(int language) => SetLanguage((LocalAreaType)language);
     }
 }

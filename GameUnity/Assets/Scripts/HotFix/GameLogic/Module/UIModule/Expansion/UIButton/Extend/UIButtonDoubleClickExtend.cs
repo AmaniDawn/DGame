@@ -1,5 +1,6 @@
 ﻿using UnityEngine;
 using UnityEngine.Events;
+using DGame;
 
 namespace GameLogic
 {
@@ -19,7 +20,8 @@ namespace GameLogic
                 return;
             }
 
-            m_lastPointDownTime = Time.realtimeSinceStartup - m_lastPointDownTime < m_clickInterval ? 0 : Time.realtimeSinceStartup;
+            float now = GameTime.RealtimeSinceStartup;
+            m_lastPointDownTime = now - m_lastPointDownTime < m_clickInterval ? 0 : now;
             if (m_lastPointDownTime == 0)
             {
                 m_onDoubleClickEvent?.Invoke();

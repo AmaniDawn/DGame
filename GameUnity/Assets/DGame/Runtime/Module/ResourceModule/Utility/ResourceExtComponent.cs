@@ -94,7 +94,7 @@ namespace DGame
         private void Update()
         {
             CheckPendingTargets(m_maxProcessPerFrame);
-            m_checkCanReleaseTime += Time.unscaledDeltaTime;
+            m_checkCanReleaseTime += GameTime.UnscaledDeltaTime;
 
             if (m_checkCanReleaseTime < (double)checkCanReleaseInternal)
             {
