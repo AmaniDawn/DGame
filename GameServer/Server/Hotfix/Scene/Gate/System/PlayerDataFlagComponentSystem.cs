@@ -1,126 +1,122 @@
 using Fantasy;
 using Fantasy.Tasks;
 using Fantasy.Entitas;
+using Fantasy.Exceptions;
+using Fantasy.Network;
 using GameProto;
-
-// ReSharper disable ConditionIsAlwaysTrueOrFalseAccordingToNullableAPIContract
-#pragma warning disable CS8625 // 无法将 null 字面量转换为非 null 的引用类型。
 
 namespace Hotfix;
 
-/// <summary>
-/// 会话标记组件销毁时的房间清理与玩家下线逻辑。
-/// </summary>
+[Entity("Gate")]
 public sealed class PlayerDataFlagComponentDestroySystem : DestroySystem<PlayerDataFlagComponent>
 {
     protected override void Destroy(PlayerDataFlagComponent self)
     {
-        if (self.CurrentRoomId > 0)
-        {
-            self.LeaveCurrentRoom().Coroutine();
-        }
-
-        PlayerData playerData = self.playerData;
-        if (playerData == null)
+        var player = self.playerData.Value;
+        var roomId = self.CurrentRoomId;
+        self.Unbind();
+        if (player == null)
         {
             return;
         }
 
-        // 执行下线操作 延迟5秒下线
-        playerData.Offline(TbFuncParamConfig.DelayOfflineTime).Coroutine();
+        // 组件即将回池，异步退房只使用销毁前的快照。
+        if (RoomIdHelper.IsValid(roomId))
+        {
+            LeaveCurrentRoom(self.Scene, roomId, player.Id).Coroutine();
+        }
+
+        player.Session = default;
+        player.Offline(TbFuncParamConfig.DelayOfflineTime).Coroutine();
+    }
+
+    private static async FTask LeaveCurrentRoom(Scene scene, int roomId, long roleId)
+    {
+        var game = RoomGateHelper.GetGameSceneConfigByRoomId(roomId);
+        if (game == null)
+        {
+            return;
+        }
+
+        var request = G2Game_LeaveRoomRequest.Create();
+        request.RoomId = roomId;
+        request.RoleId = roleId;
+        try
+        {
+            using var response = await scene.PeerMessenger.Call(game.PeerId, request);
+            if (response.ErrorCode != ErrorCode.SUCCESS)
+            {
+                Log.Warning($"断线退房失败，房间 {roomId}，错误码 {response.ErrorCode}");
+            }
+        }
+        catch (Exception e) when (e is PeerDisconnectedException or TimeoutException)
+        {
+            Log.Warning($"断线退房未收到回执，房间 {roomId}，{e.GetType().Name}");
+        }
     }
 }
 
-/// <summary>
-/// PlayerDataFlagComponent 的会话房间状态扩展方法。
-/// </summary>
 public static class PlayerDataFlagComponentSystem
 {
     /// <summary>
-    /// 设置标记组件的账号数据实体。
+    /// 登记 Gate 会话。顶号时，Game 记录的入房地址也要转交给新连接。
     /// </summary>
-    /// <param name="self">会话标记组件。</param>
-    /// <param name="playerData">账号数据实体。</param>
-    public static void SetPlayerData(this PlayerDataFlagComponent self, PlayerData playerData)
+    public static void Bind(this PlayerDataFlagComponent self, PlayerData player, PlayerDataFlagComponent? previous)
     {
-        self.playerData = playerData;
+        if (previous != null)
+        {
+            if (previous.HasRoom())
+            {
+                self.CurrentRoomId = previous.CurrentRoomId;
+                self.PreviousRoomPeerId = previous.PreviousRoomPeerId != 0
+                    ? previous.PreviousRoomPeerId
+                    : previous.GetHost<Session>().PeerId;
+            }
+
+            previous.Unbind();
+        }
+
+        var session = self.GetHost<Session>();
+        self.playerData = player;
+        player.RecordSession(session);
+        var sessions = self.Scene.GetComponent<PlayerManagerComponent>().Sessions;
+        sessions.Add(session.PeerId, session);
+        if (self.PreviousRoomPeerId != 0)
+        {
+            sessions.Add(self.PreviousRoomPeerId, session);
+        }
     }
 
-    /// <summary>
-    /// 设置当前会话所在房间。
-    /// </summary>
-    /// <param name="self">会话标记组件。</param>
-    /// <param name="roomId">房间 ID。</param>
+    public static void Unbind(this PlayerDataFlagComponent self)
+    {
+        var session = self.GetHost<Session>();
+        var sessions = self.Scene.GetComponent<PlayerManagerComponent>().Sessions;
+        // 旧连接延迟销毁时，原地址可能已经转交给新连接。
+        if (sessions.TryGetValue(session.PeerId, out var current) && current.Value == session)
+        {
+            sessions.Remove(session.PeerId);
+        }
+
+        self.ClearRoom();
+        self.playerData = default;
+    }
+
     public static void SetRoom(this PlayerDataFlagComponent self, int roomId)
     {
         self.CurrentRoomId = roomId;
     }
 
-    /// <summary>
-    /// 清空当前会话所在房间。
-    /// </summary>
-    /// <param name="self">会话标记组件。</param>
     public static void ClearRoom(this PlayerDataFlagComponent self)
     {
+        if (self.PreviousRoomPeerId != 0)
+        {
+            self.Scene.GetComponent<PlayerManagerComponent>().Sessions.Remove(self.PreviousRoomPeerId);
+            self.PreviousRoomPeerId = 0;
+        }
+
         self.CurrentRoomId = 0;
     }
 
-    /// <summary>
-    /// 判断当前会话是否已经在房间中。
-    /// </summary>
-    /// <param name="self">会话标记组件。</param>
-    /// <returns>已在房间中时返回 true。</returns>
     public static bool HasRoom(this PlayerDataFlagComponent self)
         => self.CurrentRoomId > 0;
-
-    /// <summary>
-    /// 复制旧会话的房间状态到当前会话。
-    /// </summary>
-    /// <param name="self">当前会话标记组件。</param>
-    /// <param name="other">旧会话标记组件。</param>
-    public static void CopyRoomState(this PlayerDataFlagComponent self, PlayerDataFlagComponent? other)
-    {
-        self.CurrentRoomId = other?.CurrentRoomId ?? 0;
-    }
-
-    /// <summary>
-    /// 通知目标 GameScene 将当前玩家从房间中移除。
-    /// </summary>
-    /// <param name="self">会话标记组件。</param>
-    /// <returns>异步任务。</returns>
-    public static async FTask LeaveCurrentRoom(this PlayerDataFlagComponent self)
-    {
-        var roomId = self.CurrentRoomId;
-        if (!RoomIdHelper.IsValid(roomId))
-        {
-            self.ClearRoom();
-            return;
-        }
-
-        PlayerData playerData = self.playerData;
-        if (playerData == null || playerData.IsDisposed)
-        {
-            self.ClearRoom();
-            return;
-        }
-
-        var gameSceneConfig = RoomGateHelper.GetGameSceneConfigByRoomId(roomId);
-        if (gameSceneConfig == null)
-        {
-            self.ClearRoom();
-            return;
-        }
-
-        var leaveRequest = G2Game_LeaveRoomRequest.Create();
-        leaveRequest.RoomId = roomId;
-        leaveRequest.RoleId = playerData.Id;
-        var response = await self.Scene.PeerMessenger.Call(gameSceneConfig.PeerId, leaveRequest);
-
-        if (response is not G2Game_LeaveRoomResponse leaveResponse || leaveResponse.ErrorCode != ErrorCode.SUCCESS)
-        {
-            return;
-        }
-
-        self.ClearRoom();
-    }
 }

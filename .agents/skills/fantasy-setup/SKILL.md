@@ -14,6 +14,7 @@ description: 新建或接入 Fantasy 项目的完整流程：给 .NET 解决方�
 - **已有 DGame 服务端已接入 Fantasy。** 新增服务端业务类库时，通过项目引用 `GameServer/Server/Entity/Entity.csproj` 获取框架（`net10.0`）；加入 `GameServer/Server/Server.sln`。只有实际由服务端加载、含协议或处理器等注册内容的程序集，才在 `GameServer/Server/Main/Program.cs` 中于 `Host.Run` 前初始化。
 - **独立 .NET 客户端**（机器人、压测工具）使用 `Fantasy-Next.DotNet`。由工具自己的入口执行客户端程序集的初始化器，再连接 DGame 的 Authentication 或 Gate（KCP）；即使放在同一解决方案，也不要在服务器 Main 注册它。启动示例见 [独立客户端](../fantasy/references/startup-dotnet-client.md)。
 - 已有的 `GameServer/Server/Main/Fantasy.jsonc` 不要覆盖。
+- 框架和协议工具独立发版。按 `framework-v*` 核对服务端、导出器的 NuGet 引用与 Unity 源码，按 `export-v*` 核对命令行工具和桌面编辑器。双端导出后核对协议号和响应字段号，见[协议导出](../fantasy/references/protocol-export.md)。
 
 ## 0. 先弄清楚这几件事
 

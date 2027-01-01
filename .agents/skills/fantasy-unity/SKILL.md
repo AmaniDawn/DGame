@@ -13,6 +13,7 @@ UI 通过网络模块 `XxxNetMgr`（位于 `Assets/Scripts/HotFix/GameLogic/Netw
 - `GameProto` 和 `GameLogic` 的 `csc.rsp` 各含 `-define:FANTASY`。热更 DLL 加载后，`GameClient.InitAsync` 按生成器命名规则逐个查找并执行热更程序集中的 `*_AssemblyInitializer`，跳过 Fantasy 框架自身及无初始化器的程序集，最后启动客户端。Editor 列表为空时按 `UpdateSettings.HotUpdateAssemblies` 从当前域查找。新增需要注册的热更程序集只需纳入热更配置并启用生成器；本工程不依赖 `FantasySettings.asset`，无需再维护注册名称列表。
 - `GameStart` 在显示登录界面前调用 `DataCenterSys.Instance.Active()`，各网络模块在自己的 `OnInit` 中订阅推送。
 - 连接、断开和重连由 `GameClient` 在 Unity 主线程处理。登录先用 `ConnectAsync(address, port)` 连 Authentication，认证成功后再用选服地址、端口连 Gate；两者都是 KCP。业务不用自行创建 Session 或重挂心跳。WebGL 需要 WebSocket；当前 KCP 配置不会自动切换。
+- KCP 和 TCP 支持每帧多次读取 Socket。`Session.Connect` 的 `maxReceivePerFrame` 限制读取次数，默认 0 表示不限。当前 `GameClient` 沿用默认值。排查房间推送缺失时，同时核对 [Gate 的会话登记](../fantasy/references/session.md) 与客户端订阅。
 
 ## 业务范例：请求/响应、推送与事件分发
 

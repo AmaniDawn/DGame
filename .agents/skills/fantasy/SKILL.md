@@ -5,7 +5,7 @@ description: Fantasy C# 游戏服务器框架最新版本（代号 Next，含 .N
 
 # Fantasy
 
-Fantasy 是一个 C# 分布式游戏服务器框架。本 skill 讲的是它的最新版本（代号 Next，包名是 `Fantasy-Next.*`），API 和旧版本的 Fantasy 差别很大。写代码前先建立下面的思维模型，它决定了几乎所有 API 的行为；细节按第 4 节的索引去读 `references/` 里对应的文档。**以 `references/` 和项目里现有的代码为准**，不要凭记忆写旧版本 Fantasy 或 ET、Orleans 的 API。
+本仓库使用 Fantasy-Next（`Fantasy-Next.*`）。按第 4 节查阅对应的 `references/`，用当前工程的源码和调用点核对 API。
 
 ## 1. 思维模型
 
@@ -38,16 +38,9 @@ Fantasy 是一个 C# 分布式游戏服务器框架。本 skill 讲的是它的�
 
 这些错误多数**不报错、只是静默不工作**，写完代码对照检查一遍。
 
-**别写旧版本的 API**：网上和记忆里的 Fantasy 代码大多是旧版本，下面这些写法在新版本里不存在或不能用，写出来要么编译不过，要么不工作：
-
-| 旧版本的写法 | 新版本的写法 |
-|-------------|-------------|
-| `Fantasy.Platform.*.Entry.Start()` / `Entry.Initialize()` | 服务器 `await new Xxx_AssemblyInitializer().Initialize(); Host.Run(args);`；DGame Unity 由 `GameStart` 调用 `GameClient.InitAsync` |
-| `Scene.Create(...)` + `scene.Connect(..., 回调)` | DGame Unity：`await GameClient.Instance.ConnectAsync(address, port)`（KCP） |
-| `NetworkMessagingComponent.Call`、`scene.Call(...)` | `scene.PeerMessenger.Call(peerId, ...)` |
-| 内网协议用 `IRequest` + `MessageRPC` | `IPeerRequest` + `PeerRPC<TEntity, 请求, 响应>` |
-| `Fantasy.config`（XML）、包名 `Fantasy-Net` | `Fantasy.jsonc`（首次构建自动生成）、包名 `Fantasy-Next.Server` / `Fantasy-Next.DotNet` |
-| `using Fantasy.Async` | `using Fantasy.Tasks` |
+**DGame 调用入口**
+- Unity 通过 `GameClient.Instance.ConnectAsync(address, port)` 连接 KCP。Gate 通过 `PlayerManagerComponent.GetSessions` 查找本地收件人，见 [Session 与推送](references/session.md)。
+- 内网 RPC 使用 `IPeerRequest`、`PeerRPC<TEntity, 请求, 响应>` 和 `scene.PeerMessenger.Call(peerId, request)`。异步类型来自 `Fantasy.Tasks`。
 
 **注册与匹配**
 - 处理器必须**直接**继承 `Message<T>` / `MessageRPC<,>` / `Peer<,>` / `PeerRPC<,,>` / `Roaming<,>` / `RoamingRPC<,,>`，中间夹一层自己的抽象基类就不会被注册。实体系统类、事件处理器必须标 `[Entity]` / `[Event]`。**实体类本身不标 `[Entity]`**，继承 `Entity` 就会被发现。
@@ -66,7 +59,7 @@ Fantasy 是一个 C# 分布式游戏服务器框架。本 skill 讲的是它的�
 - `MessageRPC` / `PeerRPC` / `RoamingRPC`：填好 `response` 就行，`Run` 结束时框架自动回复，**一般不用调用 `reply()`**；只有想在 `Run` 结束前提前回复（后面还有耗时 await）时才调用，调用后不要再改 `response`。业务失败用 `response.ErrorCode` 表达，不要抛异常（抛了会变成 `ErrRpcFail` = 100000002）。
 - 服务器间 `Call` 收到响应就算完成，不管 `ErrorCode`。**先查 `ErrorCode`，再用模式匹配取具体类型**：`if (result.ErrorCode != 0 || result is not XxxResponse r) ...`，不要直接强转（目标没注册这个协议时回的是通用 `PeerResponse`，强转会抛异常）。
 - `Call` 还会抛 `TimeoutException`（固定 20 秒）和 `PeerDisconnectedException`（目标进程挂了、重启或下线）。**在处理器里把它们捕获下来，转成业务错误码回给调用方**。不要指望“没捕获的异常框架会回 `ErrRpcFail`”：那样客户端只拿到一个笼统的“服务器出错”，分不清是自己的请求有问题还是服务暂时不可用、可以重试；服务器日志里还会因为一次正常的重启记下一串异常。断线时请求可能已经在对端执行过，扣款、发奖这类操作不要盲目重试。
-- 消息用生成的 `Xxx.Create()` 创建，发出后归框架所有，不要再读写；同一个对象发给多个 Session 时用 `Create(false)`，发完自己 `Dispose()`。响应用完 `Dispose`（`using var response = ...`）。
+- 消息用生成的 `Xxx.Create()` 创建，发出后归框架所有，不要再读写；同一条消息发给多个 Session 时用 `Session.Broadcast(sessions, Xxx.Create())`，只序列化一次，不要循环 `Send`；发给多个内网地址用 `scene.PeerMessenger.Broadcast(peerIds, Xxx.Create())`（不等回执）；推给多个漫游玩家用 `Terminus.BroadcastToClient(termini, Xxx.Create())`。响应用完 `Dispose`（`using var response = ...`）。
 - 推送按发送方命名，如 `G2C_`、`S2C_`；客户端模板按 `^[A-Za-z0-9]+2C_` 跳过推送的发送扩展。DGame Unity 在 `XxxNetMgr.OnInit` 中用 `RegisterMsgHandler<T>` 订阅，回调将需要保留的数据写入 `XxxDataMgr`。
 
 **事件、定时器、生命周期**

@@ -2,6 +2,7 @@
 using Fantasy.Tasks;
 using Fantasy.Entitas;
 using Fantasy.Helper;
+using Fantasy.Network;
 using GameProto;
 
 #pragma warning disable CS8600 // 将 null 字面量或可能为 null 的值转换为非 null 类型。
@@ -13,16 +14,29 @@ using GameProto;
 
 namespace Hotfix;
 
+[Entity("Gate")]
 public sealed class PlayerManagerComponentDestroySystem : DestroySystem<PlayerManagerComponent>
 {
     protected override void Destroy(PlayerManagerComponent self)
     {
         self.PlayerDataDict.Clear();
+        self.Sessions.Clear();
     }
 }
 
 public static class PlayerManagerComponentSystem
 {
+    public static IEnumerable<Session> GetSessions(this PlayerManagerComponent self, IEnumerable<UInt128> peerIds)
+    {
+        foreach (var peerId in peerIds)
+        {
+            if (self.Sessions.TryGetValue(peerId, out var reference) && reference.Value is { IsDisposed: false } session)
+            {
+                yield return session;
+            }
+        }
+    }
+
     private static (long AccountID, int ServerID) GetCacheKey(long accountID, int serverID)
         => (accountID, serverID);
 

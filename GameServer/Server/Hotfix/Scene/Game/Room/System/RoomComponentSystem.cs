@@ -6,6 +6,7 @@ using System.Diagnostics.CodeAnalysis;
 
 namespace Hotfix;
 
+[Entity("Game")]
 public sealed class RoomComponentDestroySystem : DestroySystem<RoomComponent>
 {
     protected override void Destroy(RoomComponent self)

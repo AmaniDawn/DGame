@@ -7,11 +7,12 @@ using GameProto;
 
 namespace Hotfix;
 
+[Entity("Gate")]
 public sealed class PlayerFuncOpenComponentDestroySystem : DestroySystem<PlayerFuncOpenComponent>
 {
     protected override void Destroy(PlayerFuncOpenComponent self)
     {
-        self.PlayerData = null;
+        self.PlayerData = default;
         self.OpenFuncSet.Clear();
         self.IsInitialized = false;
     }

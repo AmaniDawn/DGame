@@ -17,4 +17,7 @@ public sealed class PlayerDataFlagComponent : Entity
     /// 当前所在房间 ID。
     /// </summary>
     public int CurrentRoomId { get; set; }
+
+    // 顶号后，Game 仍使用最初入房的连接地址，退房时解除该映射。
+    public UInt128 PreviousRoomPeerId { get; set; }
 }

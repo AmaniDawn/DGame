@@ -22,18 +22,15 @@ public static class RoomNotifyHelper
             return;
         }
 
+        var message = G2Gate_RoomPlayerInfoChangedMessage.Create();
+        message.SessionPeerIds.AddRange(sessionPeerIds);
+        message.RoomId = roomComponent.RoomId;
+        message.RoomSeq = roomComponent.RoomSeq;
+        message.PlayerCount = playerCount;
+        message.PlayerInfos.AddRange(playerInfos);
+        message.CaptainRoleId = captainRoleId;
         var gates = Config.Server.GetSceneBySceneType("Gate");
-        foreach (var gate in gates)
-        {
-            var message = G2Gate_RoomPlayerInfoChangedMessage.Create();
-            message.SessionPeerIds.AddRange(sessionPeerIds);
-            message.RoomId = roomComponent.RoomId;
-            message.RoomSeq = roomComponent.RoomSeq;
-            message.PlayerCount = playerCount;
-            message.PlayerInfos.AddRange(playerInfos);
-            message.CaptainRoleId = captainRoleId;
-            scene.Send(gate.PeerId, message);
-        }
+        scene.PeerMessenger.Broadcast(gates.Select(static gate => gate.PeerId), message);
     }
 
     public static void BroadcastRoomPlayerInfos(this Scene scene, RoomComponent roomComponent)

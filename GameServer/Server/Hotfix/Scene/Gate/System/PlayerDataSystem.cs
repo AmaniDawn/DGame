@@ -10,6 +10,7 @@ using GameProto;
 
 namespace Hotfix;
 
+[Entity("Gate")]
 public sealed class PlayerDataDestroySystem : DestroySystem<PlayerData>
 {
     protected override void Destroy(PlayerData self)
@@ -122,8 +123,14 @@ public static class PlayerDataSystem
             return;
         }
 
-        // 保存当前账号数据到数据库
+        // 保存期间可能重连，不能移除已重新上线或开始下一次延迟下线的玩家。
+        EntityReference<PlayerData> pending = self;
         await scene.World.Database.Save(self);
+        if (!pending.IsValid || self.Session.IsValid || self.OfflineTimerId != 0)
+        {
+            return;
+        }
+
         // 在缓存中移除自己 并执行自己的Dispose销毁方法
         scene.GetComponent<PlayerManagerComponent>().Remove(self);
     }

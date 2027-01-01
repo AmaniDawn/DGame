@@ -11,7 +11,7 @@ description: 在 DGame 中新增或修改 Fantasy 外网、内网协议：双端
 | --- | --- | --- |
 | Unity → Gate / Authentication，有回包 | Outer：`IRequest,响应名` 和 `IResponse`；服务端 `MessageRPC<,>` | Unity：`GameClient.Instance.Call(request)` |
 | Unity → Gate，无回包 | Outer：`IMessage`；服务端 `Message<T>` | Unity：`GameClient.Instance.Send(message)` |
-| Gate → Unity 推送 | Outer：`IMessage`；在 `XxxNetMgr.OnInit` 中调用 `RegisterMsgHandler<T>` | Gate：`session.Send(notify)` |
+| Gate → Unity 推送 | Outer：`IMessage`；在 `XxxNetMgr.OnInit` 中调用 `RegisterMsgHandler<T>` | 单发用 `session.Send(notify)`，群发用 `Session.Broadcast(sessions, notify)` |
 | Scene → Scene | Inner：`IPeerRequest,响应名` / `IPeerResponse` 或 `IPeerMessage`；服务端 `PeerRPC<,,>` 或 `Peer<,>` | 服务端：`scene.PeerMessenger.Call/Send` |
 
 ## 1. 定义协议并导出两端
@@ -41,7 +41,7 @@ message G2C_RoomPlayerInfoChangedNotify // IMessage
 }
 ```
 
-`ErrorCode` 由导出器生成。文件头的 `option (NetworkProtocol)` 要包含实际处理协议的 Scene，如 `"Gate"`。推送沿用发送方前缀，如 `G2C_`、`S2C_`。Inner 可嵌入 Outer 类型，导出器会自动处理序列化，见 [网络协议定义](../fantasy/references/protocol.md)；现有独立内部结构保持现状即可。
+`ErrorCode` 由导出器生成。给 Outer 响应新增字段时，避开 `Outer.Cache` 为它保留的 `errorCode` 编号。文件头的 `option (NetworkProtocol)` 要包含实际处理协议的 Scene，如 `"Gate"`。推送沿用发送方前缀，如 `G2C_`、`S2C_`。Inner 可嵌入 Outer 类型，导出器会自动处理序列化，见 [网络协议定义](../fantasy/references/protocol.md)；现有独立内部结构保持现状即可。
 
 从仓库根目录执行（会更新两端生成物和协议缓存）：
 
@@ -95,7 +95,7 @@ Outer 建房请求由 `[Message("Gate")]` 的 `MessageRPC<C2G_CreateRoomRequest,
 static async FTask ForwardCreateRoom(Session session, UInt128 gamePeerId,
     G2Game_CreateRoomRequest inner, G2C_CreateRoomResponse outer)
 {
-    var result = await session.Scene.PeerMessenger.Call(gamePeerId, inner);
+    using var result = await session.Scene.PeerMessenger.Call(gamePeerId, inner);
     if (result.ErrorCode != 0)
     {
         outer.ErrorCode = result.ErrorCode;
@@ -128,11 +128,12 @@ Game 侧的接收类型是 `PeerRPC<Scene, G2Game_CreateRoomRequest, G2Game_Crea
 
 ## 4. Gate 发送推送，Unity 接收
 
-**Gate** 逐个向仍在线的目标会话发送。以下简例发布房间 ID 和成员 ID；若客户端需要显示名字、等级等字段，发送时同样填入。每个会话用一条新消息。
+**Game** 用 `scene.PeerMessenger.Broadcast` 向 Gate 场景分发房间变更。**Gate** 用 `PlayerManagerComponent.GetSessions` 解析本地连接，再调用 `Session.Broadcast`。下面的简例只填房间 ID 和成员 ID。
 
 ```csharp
-static void NotifyRoom(Session target, int roomId, IReadOnlyList<ulong> memberIds)
+static void NotifyRoom(Scene gate, IEnumerable<UInt128> peerIds, int roomId, IReadOnlyList<ulong> memberIds)
 {
+    var sessions = gate.GetComponent<PlayerManagerComponent>().GetSessions(peerIds);
     var notice = G2C_RoomPlayerInfoChangedNotify.Create();
     notice.RoomInfo = CSRoomInfo.Create();
     notice.RoomInfo.RoomId = roomId;
@@ -143,7 +144,7 @@ static void NotifyRoom(Session target, int roomId, IReadOnlyList<ulong> memberId
         member.RoleId = id;
         notice.PlayerInfos.Add(member);
     }
-    target.Send(notice);
+    Session.Broadcast(sessions, notice);
 }
 ```
 

@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+using System.Linq;
 using Fantasy;
 using Fantasy.Tasks;
 using Fantasy.Network;
@@ -13,33 +13,37 @@ public sealed class G2Gate_RoomPlayerInfoChangedMessageHandler : Peer<Scene, G2G
 {
     protected override async FTask Run(Scene entity, G2Gate_RoomPlayerInfoChangedMessage message)
     {
-        // 只通知仍连接在本 Gate 上的会话。
-        var sessions = new List<Session>();
-        foreach (var sessionPeerId in message.SessionPeerIds)
+        var sessions = entity.GetComponent<PlayerManagerComponent>().GetSessions(message.SessionPeerIds).ToList();
+        if (sessions.Count == 0)
         {
-            if (entity.TryGetEntity<Session>(sessionPeerId, out var session))
-            {
-                sessions.Add(session);
-            }
+            return;
         }
 
-        foreach (var session in sessions)
+        var notify = G2C_RoomPlayerInfoChangedNotify.Create();
+        notify.PlayerCount = message.PlayerCount;
+        if (message.PlayerCount == 0)
         {
-            var notify = G2C_RoomPlayerInfoChangedNotify.Create();
-            notify.PlayerCount = message.PlayerCount;
-            if (message.RoomId > 0)
+            // 房主解散房间后，其他成员也可以再次建房。
+            foreach (var session in sessions)
             {
-                var roomInfo = CSRoomInfo.Create();
-                roomInfo.RoomId = message.RoomId;
-                roomInfo.RoomSeq = message.RoomSeq;
-                roomInfo.CaptainRoleId = (ulong)message.CaptainRoleId;
-                notify.RoomInfo = roomInfo;
+                var flag = session.GetComponent<PlayerDataFlagComponent>();
+                if (flag?.CurrentRoomId == message.RoomId)
+                {
+                    flag.ClearRoom();
+                }
             }
-
-            notify.PlayerInfos.AddRange(message.PlayerInfos.ToCSRoomPlayerInfos());
-            session.Send(notify);
+        }
+        else
+        {
+            var roomInfo = CSRoomInfo.Create();
+            roomInfo.RoomId = message.RoomId;
+            roomInfo.RoomSeq = message.RoomSeq;
+            roomInfo.CaptainRoleId = (ulong)message.CaptainRoleId;
+            notify.RoomInfo = roomInfo;
         }
 
+        notify.PlayerInfos.AddRange(message.PlayerInfos.ToCSRoomPlayerInfos());
+        Session.Broadcast(sessions, notify);
         await FTask.CompletedTask;
     }
 }

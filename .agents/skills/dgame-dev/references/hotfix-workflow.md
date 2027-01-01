@@ -16,7 +16,7 @@
 
 | 字段 | 当前值 |
 |------|--------|
-| `HotUpdateAssemblies` | `GameProto.dll`、`GameBattle.dll`、`GameLogic.dll` |
+| `HotUpdateAssemblies` | `Fantasy-Next.Unity.dll`、`GameProto.dll`、`GameBattle.dll`、`GameLogic.dll` |
 | `LogicMainDllName` | `GameLogic.dll` |
 | `AssemblyTextAssetPath` | `BundleAssets/DLL` |
 | `AssemblyTextAssetExtension` | `.bytes` |
@@ -49,7 +49,7 @@ public static void Entrance(object[] objects)
 - 入口方法必须是 public static `Entrance(object[] objects)`。
 - `GameEventLauncher.Init()` 是 DGame 接口事件初始化入口。
 
-> **热更层无 Procedure**：启动状态机（`XxxProcedure`）全在 `DGame.AOT`，热更业务不写 Procedure。`GameStart.StartGame()` 直接 `GameModule.UIModule.ShowWindow<MainWindow>()` 驱动首屏，新流程从这里往下接，不要去热更层找热更域状态机。
+> **热更层无 Procedure**：启动状态机（`XxxProcedure`）在 `DGame.AOT`。`GameStart.StartGame()` 等待 `GameClient.Instance.InitAsync(m_hotfixAssembly)` 完成，调用 `DataCenterSys.Instance.Active()` 注册推送，再通过 `ShowWindowAsync<MainLoginUI>()` 打开登录界面。
 
 ---
 
@@ -110,7 +110,7 @@ HybridCLR.RuntimeApi.LoadMetadataForAOTAssembly(
 3. 使用菜单 `DGame Tools/Build/Build Dll And CopyTo AssemblyTextAssetPath` 编译并复制热更 DLL 与 AOT metadata。
 4. 确认 DLL 已复制到 `GameUnity/Assets/BundleAssets/DLL/*.dll.bytes`。
 5. 重新构建 YooAsset 资源包，保证 DLL bytes 进入包体或远端资源。
-6. 真机运行时由 `LoadAssemblyProcedure` 先加载 AOT metadata，再加载 `GameProto.dll`、`GameBattle.dll`、`GameLogic.dll`。
+6. 真机运行时由 `LoadAssemblyProcedure` 先加载 AOT metadata，再加载 `HotUpdateAssemblies` 列出的热更程序集。
 
 如果仍缺失泛型，补显式泛型引用或生成对应 AOTGenericReferences，再重复上述步骤。
 

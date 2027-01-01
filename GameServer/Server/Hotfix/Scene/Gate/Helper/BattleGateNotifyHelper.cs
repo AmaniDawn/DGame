@@ -13,13 +13,8 @@ public static class BattleGateNotifyHelper
             return;
         }
 
-        foreach (var sessionPeerId in sessionPeerIds)
-        {
-            if (scene.TryGetEntity<Session>(sessionPeerId, out var targetSession))
-            {
-                targetSession.Send(S2C_NotifyBattleLoading.Create());
-            }
-        }
+        var sessions = scene.GetComponent<PlayerManagerComponent>().GetSessions(sessionPeerIds);
+        Session.Broadcast(sessions, S2C_NotifyBattleLoading.Create());
     }
 
     public static void BroadcastEnterBattle(this Scene scene, G2Game_StartBattleResponse response)
@@ -29,13 +24,8 @@ public static class BattleGateNotifyHelper
             return;
         }
 
-        foreach (var sessionPeerId in response.SessionPeerIds)
-        {
-            if (scene.TryGetEntity<Session>(sessionPeerId, out var targetSession))
-            {
-                targetSession.Send(response.ToEnterBattleNotify());
-            }
-        }
+        var sessions = scene.GetComponent<PlayerManagerComponent>().GetSessions(response.SessionPeerIds);
+        Session.Broadcast(sessions, response.ToEnterBattleNotify());
     }
 
     private static S2C_NotifyEnterBattle ToEnterBattleNotify(this G2Game_StartBattleResponse response)

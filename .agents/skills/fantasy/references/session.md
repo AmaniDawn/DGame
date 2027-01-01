@@ -43,21 +43,17 @@ public sealed class C2G_LoginRequestHandler : MessageRPC<C2G_LoginRequest, G2C_L
 }
 ```
 
-同一个消息对象要发给多个 Session（广播）时，用 `Create(false)` 关掉自动归还，发完自己 `Dispose()`：
+同一条消息要发给多个 Session（广播）时，用 `Session.Broadcast`：消息只序列化一次，发完按 `AutoReturn` 归还一次。
 
 ```csharp
-var message = G2C_Kick.Create(false);
-try
-{
-    foreach (var session in sessions) session.Send(message);
-}
-finally
-{
-    message.Dispose(); // 忘了不会出错，只是不回对象池；Dispose 之后不要再发送它
-}
+// 在这些 Session 所属的 Scene 线程调用；已断开的 Session 自动跳过，某个连接发送失败不影响其他连接。
+// 只支持外网 Session；同一个 Session 在集合里出现几次就会收到几次。
+Session.Broadcast(sessions, G2C_Kick.Create());
 ```
 
-要给某个玩家推送，就要先拿到他的 Session：登录时把 Session 记到你自己的管理组件里（比如挂在 Gate Scene 上的玩家表），在下面的断线处理里移除。已经进入 Map 的玩家，用漫游的 `Terminus.SendToClient` 推送，见 [漫游与传送](roaming.md)。
+**DGame Gate** 的 `Session` 有 `PeerId`，但 Fantasy-Next 不会将它自动登记到 Scene 的实体表。推送时用 `scene.GetComponent<PlayerManagerComponent>().GetSessions(peerIds)` 查本地连接。`PlayerDataFlagComponent.Bind` 在登录时登记，同 Gate 顶号时转交入房地址，退房时解除旧地址。断线由标注了 `[Entity("Gate")]` 的销毁系统清理，延迟关闭的旧连接不能移除新连接。
+
+使用漫游的项目可通过 `Terminus.SendToClient` 推送，见 [漫游与传送](roaming.md)。
 
 > **注意**：WebSocket 连接的 `RemoteEndPoint` 依次取请求头 `X-Real-IP`、`X-Forwarded-For` 的第一个地址、`CF-Connecting-IP`，都没有才用 Socket 的对端地址。这些头客户端自己能伪造，前面没有反向代理时，不要拿它做封禁、限流等安全判断。TCP / KCP 始终是 Socket 的对端地址。
 
